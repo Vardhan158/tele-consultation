@@ -885,7 +885,6 @@ async def create_doctor_shift(
                     for item in existing
                     if item.get("starts_at") and item.get("ends_at")
                 )
-                )
                 if not overlaps_break and not overlaps_existing:
                     slot_id = f"slot-{secrets.token_hex(6)}"
                     slot_doc = {
