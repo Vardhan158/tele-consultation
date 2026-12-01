@@ -3202,7 +3202,7 @@ async def sign_teleconsent_by_patient(
         "resource_id": consent["id"],
         "metadata": {
             "appointment_id": appointment_id,
-            "signature_name": payload.signature_name.strip(),
+            "signature_name": sig_name,
             "seal_sha256": seal_sha256,
         },
         "occurred_at": now_iso,
@@ -3212,7 +3212,7 @@ async def sign_teleconsent_by_patient(
     return {
         "status": "signed",
         "consent_id": consent["id"],
-        "signature_name": payload.signature_name.strip(),
+        "signature_name": sig_name,
         "signed_at": now_iso,
         "cryptographic_seal_sha256": seal_sha256,
         "verification_url": f"/public/consents/verify/{seal_sha256[:16]}",
