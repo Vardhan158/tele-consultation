@@ -33,6 +33,26 @@ async def consultation_config(principal: Principal = Depends(require("consultati
     return {"ice_servers": servers}
 
 
+async def _find_video_session(db, tenant_id: str, session_id: UUID | str, patient_id: str | None = None) -> dict | None:
+    s_str = str(session_id)
+    query: dict[str, Any] = {"tenant_id": str(tenant_id)}
+    if patient_id:
+        query["patient_id"] = str(patient_id)
+
+    video = await db["video_sessions"].find_one({**query, "$or": [{"id": s_str}, {"appointment_id": s_str}]})
+    if video:
+        return video
+
+    cursor = db["video_sessions"].find(query)
+    async for doc in cursor:
+        vid = doc.get("id")
+        if vid:
+            computed_uuid = UUID(int=hash(str(vid)) & 0xffffffffffffffffffffffffffffffff) if len(str(vid)) != 36 else UUID(str(vid))
+            if str(computed_uuid) == s_str:
+                return doc
+    return None
+
+
 @router.get("/{session_id}/status", response_model=VideoStatusResponse)
 async def consultation_status(
     session_id: UUID | str,
@@ -41,17 +61,7 @@ async def consultation_status(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    video = await db["video_sessions"].find_one({
-        "id": str(session_id),
-        "tenant_id": str(principal.tenant_id),
-        "patient_id": str(principal.user_id),
-    })
-    if not video:
-        video = await db["video_sessions"].find_one({
-            "appointment_id": str(session_id),
-            "tenant_id": str(principal.tenant_id),
-            "patient_id": str(principal.user_id),
-        })
+    video = await _find_video_session(db, principal.tenant_id, session_id, patient_id=principal.user_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video session not found")
     v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
@@ -134,10 +144,7 @@ async def mark_connected(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    video = await db["video_sessions"].find_one({
-        "$or": [{"id": str(session_id)}, {"appointment_id": str(session_id)}],
-        "tenant_id": str(principal.tenant_id),
-    })
+    video = await _find_video_session(db, principal.tenant_id, session_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video session not found")
     if video.get("status") not in {"waiting", "disconnected"}:
@@ -159,10 +166,7 @@ async def admit_patient(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    video = await db["video_sessions"].find_one({
-        "$or": [{"id": str(session_id)}, {"appointment_id": str(session_id)}],
-        "tenant_id": str(principal.tenant_id),
-    })
+    video = await _find_video_session(db, principal.tenant_id, session_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video session not found")
     if video.get("status") not in {"connecting", "waiting"}:
@@ -188,10 +192,7 @@ async def complete_consultation(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    video = await db["video_sessions"].find_one({
-        "$or": [{"id": str(session_id)}, {"appointment_id": str(session_id)}],
-        "tenant_id": str(principal.tenant_id),
-    })
+    video = await _find_video_session(db, principal.tenant_id, session_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video session not found")
     if video.get("status") != "in_progress":
@@ -218,10 +219,7 @@ async def mark_disconnected(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    video = await db["video_sessions"].find_one({
-        "$or": [{"id": str(session_id)}, {"appointment_id": str(session_id)}],
-        "tenant_id": str(principal.tenant_id),
-    })
+    video = await _find_video_session(db, principal.tenant_id, session_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video session not found")
     now_iso = datetime.now(UTC).isoformat()
