@@ -173,7 +173,7 @@ async def compute_doctor_pricing(
 
 
 @public_router.get("/doctors/{doctor_id}/pricing")
-async def doctor_pricing(doctor_id: UUID, appointment_type: str = Query(min_length=1)) -> dict:
+async def doctor_pricing(doctor_id: str, appointment_type: str = Query(min_length=1)) -> dict:
     settings = get_settings()
     if not settings.mongodb_enabled:
         raise HTTPException(status_code=503, detail="Service pricing is unavailable")
@@ -258,7 +258,7 @@ async def public_list_doctors(
 
 @public_router.get("/doctors/{doctor_id}/availability", response_model=list[AvailabilityResponse])
 async def public_doctor_availability(
-    doctor_id: UUID,
+    doctor_id: str,
 ) -> list[AvailabilityResponse]:
     """Expose available slots only for an active, approved public-directory doctor."""
     tenant_id = public_tenant_id()
@@ -1640,7 +1640,7 @@ async def list_doctors(
 
 @router.get("/doctors/{doctor_id}/availability", response_model=list[AvailabilityResponse])
 async def doctor_availability(
-    doctor_id: UUID,
+    doctor_id: str,
     principal: Principal = Depends(require("directory:read")),
 ) -> list[AvailabilityResponse]:
     if get_settings().mongodb_enabled:
