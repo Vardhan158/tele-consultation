@@ -26,10 +26,12 @@ export async function apiRequest(path, options = {}) {
     headers,
   });
 
-  const contentType = (response.headers.get("content-type") || "").toLowerCase();
+  const contentType = (
+    response.headers.get("content-type") || ""
+  ).toLowerCase();
   if (contentType.includes("text/html")) {
     throw new Error(
-      `API returned HTML instead of JSON from ${url}. Check VITE_API_BASE_URL (currently "${API_BASE_URL}") and verify that your FastAPI backend service is running and accessible.`
+      `API returned HTML instead of JSON from ${url}. Check VITE_API_BASE_URL (currently "${API_BASE_URL}") and verify that your FastAPI backend service is running and accessible.`,
     );
   }
 
@@ -53,7 +55,10 @@ export async function apiRequest(path, options = {}) {
     throw new Error(message || `Request failed (${response.status})`);
   }
   if (response.status === 204) return null;
-  if (!contentType.includes("application/json") && !contentType.includes("+json")) {
+  if (
+    !contentType.includes("application/json") &&
+    !contentType.includes("+json")
+  ) {
     throw new Error(
       `API returned an unexpected response (HTTP ${response.status}, ${contentType || "unknown content type"}) for ${response.url || url}. Check VITE_API_BASE_URL and that the FastAPI backend is running; the request may be reaching the frontend HTML server instead.`,
     );
@@ -129,7 +134,9 @@ export const patientApi = {
   doctorAvailability: (doctorId) =>
     apiRequest(`/patient/doctors/${doctorId}/availability`),
   pricing: (doctorId, appointmentType) =>
-    apiRequest(`/api/v1/patient/doctors/${doctorId}/pricing?${new URLSearchParams({ appointment_type: appointmentType })}`),
+    apiRequest(
+      `/api/v1/patient/doctors/${doctorId}/pricing?${new URLSearchParams({ appointment_type: appointmentType })}`,
+    ),
   createProfile: (profile) =>
     apiRequest("/patient/profile", {
       method: "POST",
@@ -160,7 +167,9 @@ export const patientApi = {
   rescheduleAppointment: (id, payload) =>
     apiRequest(`/patient/appointments/${id}/reschedule`, {
       method: "POST",
-      body: JSON.stringify(typeof payload === "object" ? payload : { starts_at: payload }),
+      body: JSON.stringify(
+        typeof payload === "object" ? payload : { starts_at: payload },
+      ),
     }),
   getFamilyMembers: () => apiRequest("/patient/family-members"),
   createFamilyMember: (payload) =>
@@ -219,11 +228,15 @@ export const doctorApi = {
       Object.entries(payload).forEach(([key, value]) => {
         if (value instanceof File) form.append(key, value);
         else if (Array.isArray(value)) form.append(key, value.join(","));
-        else if (value !== undefined && value !== null) form.append(key, String(value));
+        else if (value !== undefined && value !== null)
+          form.append(key, String(value));
       });
       return apiRequest("/doctor/register", { method: "POST", body: form });
     }
-    return apiRequest("/doctor/register", { method: "POST", body: JSON.stringify(payload) });
+    return apiRequest("/doctor/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
   documents: (doctorId) => apiRequest(`/doctor/${doctorId}/documents`),
   downloadDocument: async (doctorId, documentType, inline = false) => {
@@ -240,7 +253,10 @@ export const doctorApi = {
   uploadDocument: (doctorId, documentType, file) => {
     const form = new FormData();
     form.append("file", file);
-    return apiRequest(`/doctor/${doctorId}/documents/${documentType}`, { method: "POST", body: form });
+    return apiRequest(`/doctor/${doctorId}/documents/${documentType}`, {
+      method: "POST",
+      body: form,
+    });
   },
   dashboard: () => apiRequest("/doctor/dashboard"),
   notifications: () => apiRequest("/doctor/notifications"),
@@ -295,7 +311,8 @@ export const doctorApi = {
       body: JSON.stringify({ content_reference, reason }),
     }),
   enrollMfa: () => apiRequest("/doctor/mfa/enroll", { method: "POST" }),
-  cancelMfaEnrollment: () => apiRequest("/doctor/mfa/enroll/cancel", { method: "POST" }),
+  cancelMfaEnrollment: () =>
+    apiRequest("/doctor/mfa/enroll/cancel", { method: "POST" }),
   verifyMfa: (code) =>
     apiRequest("/doctor/mfa/verify", {
       method: "POST",
@@ -413,9 +430,12 @@ export const paymentApi = {
   list: () => apiRequest("/patient/payments"),
   getReceipt: (id) => apiRequest(`/patient/payments/${id}`),
   downloadReceipt: async (id) => {
-    const response = await fetch(`${API_BASE_URL}/patient/payments/${id}/download`, {
-      credentials: "include",
-    });
+    const response = await fetch(
+      `${API_BASE_URL}/patient/payments/${id}/download`,
+      {
+        credentials: "include",
+      },
+    );
     if (!response.ok) throw new Error("Unable to download payment receipt.");
     return response.blob();
   },
@@ -476,9 +496,13 @@ export const adminNotificationApi = {
       body: JSON.stringify(data),
     }),
   checkExpiringPolicies: () =>
-    apiRequest("/clinic-admin/notifications/check-expiring-policies", { method: "POST" }),
+    apiRequest("/clinic-admin/notifications/check-expiring-policies", {
+      method: "POST",
+    }),
   checkPendingClaims: () =>
-    apiRequest("/clinic-admin/notifications/check-pending-claims", { method: "POST" }),
+    apiRequest("/clinic-admin/notifications/check-pending-claims", {
+      method: "POST",
+    }),
 };
 
 export const consultationApi = {
@@ -540,15 +564,22 @@ export const clinicalApi = {
     return response.blob();
   },
   getGenericSubstitutes: (prescriptionId) =>
-    apiRequest(`/patient/clinical-outputs/prescriptions/${prescriptionId}/generic-substitutes`),
+    apiRequest(
+      `/patient/clinical-outputs/prescriptions/${prescriptionId}/generic-substitutes`,
+    ),
   orderPharmacy: (prescriptionId, payload) =>
-    apiRequest(`/patient/clinical-outputs/prescriptions/${prescriptionId}/order-pharmacy`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    apiRequest(
+      `/patient/clinical-outputs/prescriptions/${prescriptionId}/order-pharmacy`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
   pharmacyOrders: () => apiRequest("/patient/clinical-outputs/pharmacy-orders"),
   verifySignature: (prescriptionId) =>
-    apiRequest(`/patient/clinical-outputs/prescriptions/${prescriptionId}/verify-signature`),
+    apiRequest(
+      `/patient/clinical-outputs/prescriptions/${prescriptionId}/verify-signature`,
+    ),
   checkDrugSafety: (payload) =>
     apiRequest("/clinician/clinical-outputs/check-drug-safety", {
       method: "POST",
@@ -632,14 +663,19 @@ export const adminApi = {
     );
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
-      throw new Error(errJson.detail || "Credential document content is unavailable.");
+      throw new Error(
+        errJson.detail || "Credential document content is unavailable.",
+      );
     }
     return response.blob();
   },
   uploadDoctorCredential: (id, file) => {
     const form = new FormData();
     form.append("credential_document", file);
-    return apiRequest(`/doctor/${id}/credentials`, { method: "POST", body: form });
+    return apiRequest(`/doctor/${id}/credentials`, {
+      method: "POST",
+      body: form,
+    });
   },
   doctorDocuments: (id) => apiRequest(`/doctor/${id}/documents`),
   downloadDoctorDocument: async (id, documentType, inline = false) => {
@@ -656,7 +692,10 @@ export const adminApi = {
   uploadDoctorDocument: (id, documentType, file) => {
     const form = new FormData();
     form.append("file", file);
-    return apiRequest(`/doctor/${id}/documents/${documentType}`, { method: "POST", body: form });
+    return apiRequest(`/doctor/${id}/documents/${documentType}`, {
+      method: "POST",
+      body: form,
+    });
   },
   toggleDoctorStatus: (id, active, reason = "") =>
     apiRequest(`/admin/doctors/${id}/status`, {
@@ -674,9 +713,7 @@ export const adminApi = {
       method: "DELETE",
     }),
   schedules: (doctorId = null) =>
-    apiRequest(
-      `/admin/schedules${doctorId ? `?doctor_id=${doctorId}` : ""}`,
-    ),
+    apiRequest(`/admin/schedules${doctorId ? `?doctor_id=${doctorId}` : ""}`),
   blockDate: (payload) =>
     apiRequest("/admin/schedules/block-date", {
       method: "POST",
@@ -712,7 +749,9 @@ export const adminApi = {
     }),
   payoutLedger: () => apiRequest("/admin/payout-ledger"),
   payments: (status = "all") =>
-    apiRequest(`/admin/payments?${new URLSearchParams({ status_filter: status })}`),
+    apiRequest(
+      `/admin/payments?${new URLSearchParams({ status_filter: status })}`,
+    ),
   refundPayment: (id, reason = "Administrative refund") =>
     apiRequest(`/admin/payments/${id}/refund`, {
       method: "POST",
@@ -766,8 +805,10 @@ export const insuranceApi = {
   listProviders: (params = {}) => {
     const query = new URLSearchParams();
     if (params.search) query.set("search", params.search);
-    if (params.status && params.status !== "all") query.set("status", params.status);
-    if (params.provider_type && params.provider_type !== "all") query.set("provider_type", params.provider_type);
+    if (params.status && params.status !== "all")
+      query.set("status", params.status);
+    if (params.provider_type && params.provider_type !== "all")
+      query.set("provider_type", params.provider_type);
     if (params.page) query.set("page", params.page);
     if (params.limit) query.set("limit", params.limit);
     const qs = query.toString();
@@ -791,7 +832,8 @@ export const insuranceApi = {
     }),
   // Patient Portal Insurance methods (Checkpoint 2 & 3)
   getPatientPolicies: () => apiRequest("/patient/insurance/policies"),
-  getPatientPolicy: (policyId) => apiRequest(`/patient/insurance/policies/${policyId}`),
+  getPatientPolicy: (policyId) =>
+    apiRequest(`/patient/insurance/policies/${policyId}`),
   getActiveProviders: () => apiRequest("/patient/insurance/providers"),
   registerPolicy: (formData) =>
     apiRequest("/patient/insurance/policies", {
@@ -809,9 +851,12 @@ export const insuranceApi = {
       body: JSON.stringify({ status }),
     }),
   downloadDocument: async (docId, fileName) => {
-    const res = await fetch(`${API_BASE_URL}/patient/insurance/documents/${docId}/download`, {
-      credentials: "include",
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/patient/insurance/documents/${docId}/download`,
+      {
+        credentials: "include",
+      },
+    );
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error(errJson.detail || "Failed to download document");
@@ -827,9 +872,12 @@ export const insuranceApi = {
     document.body.removeChild(link);
   },
   fetchDocumentPreviewBlob: async (docId) => {
-    const res = await fetch(`${API_BASE_URL}/patient/insurance/documents/${docId}/preview`, {
-      credentials: "include",
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/patient/insurance/documents/${docId}/preview`,
+      {
+        credentials: "include",
+      },
+    );
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error(errJson.detail || "Failed to preview document");
@@ -838,7 +886,8 @@ export const insuranceApi = {
     const objectUrl = window.URL.createObjectURL(blob);
     return {
       objectUrl,
-      contentType: res.headers.get("content-type") || "application/octet-stream",
+      contentType:
+        res.headers.get("content-type") || "application/octet-stream",
     };
   },
   // Post-Consultation Insurance Claim (Checkpoint 4 & 5)
@@ -848,32 +897,47 @@ export const insuranceApi = {
       body: JSON.stringify(payload),
     }),
   checkClaimEligibility: (appointmentId) =>
-    apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-eligibility`),
+    apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-eligibility`,
+    ),
   initiateClaim: (appointmentId, payload) =>
-    apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-initiate`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-initiate`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
   getClaimDossier: (appointmentId, policyId = null) => {
     const qs = policyId ? `?policy_id=${encodeURIComponent(policyId)}` : "";
-    return apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-dossier${qs}`);
+    return apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-dossier${qs}`,
+    );
   },
   uploadSupportingDocument: (appointmentId, formData) =>
-    apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-documents`, {
-      method: "POST",
-      body: formData,
-    }),
+    apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-documents`,
+      {
+        method: "POST",
+        body: formData,
+      },
+    ),
   deleteDocument: (docId) =>
     apiRequest(`/patient/insurance/documents/${docId}`, {
       method: "DELETE",
     }),
   downloadClaimInvoice: async (appointmentId, fileName) => {
-    const res = await fetch(`${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/invoice/download`, {
-      credentials: "include",
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/invoice/download`,
+      {
+        credentials: "include",
+      },
+    );
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
-      throw new Error(errJson.detail || "Failed to download consultation invoice");
+      throw new Error(
+        errJson.detail || "Failed to download consultation invoice",
+      );
     }
     const blob = await res.blob();
     const url = window.URL.createObjectURL(blob);
@@ -886,9 +950,12 @@ export const insuranceApi = {
     document.body.removeChild(link);
   },
   fetchInvoicePreviewBlob: async (appointmentId) => {
-    const res = await fetch(`${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/invoice/preview`, {
-      credentials: "include",
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/invoice/preview`,
+      {
+        credentials: "include",
+      },
+    );
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error(errJson.detail || "Failed to preview invoice");
@@ -901,9 +968,12 @@ export const insuranceApi = {
     };
   },
   downloadClaimReceipt: async (appointmentId, fileName) => {
-    const res = await fetch(`${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/receipt/download`, {
-      credentials: "include",
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/receipt/download`,
+      {
+        credentials: "include",
+      },
+    );
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error(errJson.detail || "Failed to download payment receipt");
@@ -919,9 +989,12 @@ export const insuranceApi = {
     document.body.removeChild(link);
   },
   fetchReceiptPreviewBlob: async (appointmentId) => {
-    const res = await fetch(`${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/receipt/preview`, {
-      credentials: "include",
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/patient/insurance/appointments/${appointmentId}/receipt/preview`,
+      {
+        credentials: "include",
+      },
+    );
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error(errJson.detail || "Failed to preview payment receipt");
@@ -934,7 +1007,9 @@ export const insuranceApi = {
     };
   },
   fetchClinicalDocBlob: async (downloadUrl) => {
-    const fullUrl = downloadUrl.startsWith("http") ? downloadUrl : `${API_BASE_URL}${downloadUrl.replace(/^\/api/, "")}`;
+    const fullUrl = downloadUrl.startsWith("http")
+      ? downloadUrl
+      : `${API_BASE_URL}${downloadUrl.replace(/^\/api/, "")}`;
     const res = await fetch(fullUrl, { credentials: "include" });
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
@@ -950,27 +1025,39 @@ export const insuranceApi = {
   // Checkpoint 6: Insurance Data Sharing Consent methods
   getClaimConsent: (appointmentId, policyId = null) => {
     const qs = policyId ? `?policy_id=${encodeURIComponent(policyId)}` : "";
-    return apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-consent${qs}`);
+    return apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-consent${qs}`,
+    );
   },
   grantClaimConsent: (appointmentId, payload) =>
-    apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-consent`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-consent`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
   withdrawClaimConsent: (appointmentId) =>
-    apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-consent/withdraw`, {
-      method: "POST",
-    }),
+    apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-consent/withdraw`,
+      {
+        method: "POST",
+      },
+    ),
   getClaimConsentDocument: () =>
     apiRequest("/patient/insurance/claim-consent/document"),
   // Checkpoint 7: Patient Insurance Claim Submission & Details
   submitClaim: (appointmentId, payload) =>
-    apiRequest(`/patient/insurance/appointments/${appointmentId}/claim-submit`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    apiRequest(
+      `/patient/insurance/appointments/${appointmentId}/claim-submit`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
   getPatientClaims: () => apiRequest("/patient/insurance/claims"),
-  getPatientClaimDetail: (claimId) => apiRequest(`/patient/insurance/claims/${claimId}`),
+  getPatientClaimDetail: (claimId) =>
+    apiRequest(`/patient/insurance/claims/${claimId}`),
   resubmitPatientClaim: (claimId, payload) =>
     apiRequest(`/patient/insurance/claims/${claimId}/resubmit`, {
       method: "POST",
@@ -980,14 +1067,17 @@ export const insuranceApi = {
   listClinicAdminClaims: (params = {}) => {
     const qs = new URLSearchParams();
     if (params.search) qs.append("search", params.search);
-    if (params.status && params.status !== "all") qs.append("status", params.status);
-    if (params.provider_id && params.provider_id !== "all") qs.append("provider_id", params.provider_id);
+    if (params.status && params.status !== "all")
+      qs.append("status", params.status);
+    if (params.provider_id && params.provider_id !== "all")
+      qs.append("provider_id", params.provider_id);
     if (params.page) qs.append("page", params.page);
     if (params.limit) qs.append("limit", params.limit);
     const q = qs.toString();
     return apiRequest(`/clinic-admin/insurance/claims${q ? `?${q}` : ""}`);
   },
-  getClinicAdminClaimDetail: (claimId) => apiRequest(`/clinic-admin/insurance/claims/${claimId}`),
+  getClinicAdminClaimDetail: (claimId) =>
+    apiRequest(`/clinic-admin/insurance/claims/${claimId}`),
   verifyClinicAdminClaim: (claimId, payload) =>
     apiRequest(`/clinic-admin/insurance/claims/${claimId}/verify`, {
       method: "POST",
@@ -1018,10 +1108,13 @@ export const insuranceApi = {
     }),
   // Checkpoint 10: Patient Reimbursement Tracking
   uploadReimbursementEvidence: (claimId, formData) =>
-    apiRequest(`/clinic-admin/insurance/claims/${claimId}/reimbursement-evidence`, {
-      method: "POST",
-      body: formData,
-    }),
+    apiRequest(
+      `/clinic-admin/insurance/claims/${claimId}/reimbursement-evidence`,
+      {
+        method: "POST",
+        body: formData,
+      },
+    ),
   recordClaimReimbursement: (claimId, payload) =>
     apiRequest(`/clinic-admin/insurance/claims/${claimId}/reimbursements`, {
       method: "POST",
@@ -1037,54 +1130,104 @@ export const supportDashboardApi = {
   overview: () => apiRequest("/api/v1/support-dashboard/overview"),
   agents: () => apiRequest("/api/v1/support-dashboard/agents"),
   accountDiagnostics: (query) =>
-    apiRequest(`/api/v1/support-dashboard/account-diagnostics?query=${encodeURIComponent(query)}`),
+    apiRequest(
+      `/api/v1/support-dashboard/account-diagnostics?query=${encodeURIComponent(query)}`,
+    ),
   accountAction: (userId, action, ticketId = null, note = null) =>
     apiRequest("/api/v1/support-dashboard/account-action", {
       method: "POST",
-      body: JSON.stringify({ user_id: userId, action, ticket_id: ticketId, note }),
+      body: JSON.stringify({
+        user_id: userId,
+        action,
+        ticket_id: ticketId,
+        note,
+      }),
     }),
   bookingDiagnostics: (query) =>
-    apiRequest(`/api/v1/support-dashboard/booking-diagnostics?query=${encodeURIComponent(query)}`),
-  bookingAction: (appointmentId, action, reason, startsAt = null, ticketId = null) =>
+    apiRequest(
+      `/api/v1/support-dashboard/booking-diagnostics?query=${encodeURIComponent(query)}`,
+    ),
+  bookingAction: (
+    appointmentId,
+    action,
+    reason,
+    startsAt = null,
+    ticketId = null,
+  ) =>
     apiRequest("/api/v1/support-dashboard/booking-action", {
       method: "POST",
-      body: JSON.stringify({ appointment_id: appointmentId, action, reason, starts_at: startsAt, ticket_id: ticketId }),
+      body: JSON.stringify({
+        appointment_id: appointmentId,
+        action,
+        reason,
+        starts_at: startsAt,
+        ticket_id: ticketId,
+      }),
     }),
   patients: (search = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/support-dashboard/patients?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`),
+    apiRequest(
+      `/api/v1/support-dashboard/patients?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`,
+    ),
   patientDetail: (id) => apiRequest(`/api/v1/support-dashboard/patients/${id}`),
   doctors: (search = "", status = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/support-dashboard/doctors?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&offset=${offset}&limit=${limit}`),
+    apiRequest(
+      `/api/v1/support-dashboard/doctors?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&offset=${offset}&limit=${limit}`,
+    ),
   doctorDetail: (id) => apiRequest(`/api/v1/support-dashboard/doctors/${id}`),
   appointments: (search = "", status = "", date = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/support-dashboard/appointments?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&date=${encodeURIComponent(date)}&offset=${offset}&limit=${limit}`),
+    apiRequest(
+      `/api/v1/support-dashboard/appointments?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&date=${encodeURIComponent(date)}&offset=${offset}&limit=${limit}`,
+    ),
   appointmentAction: (id, action, reason, startsAt = null) =>
     apiRequest(`/api/v1/support-dashboard/appointments/${id}/action`, {
       method: "POST",
-      body: JSON.stringify({ action, reason, ...(startsAt ? { starts_at: startsAt } : {}) }),
+      body: JSON.stringify({
+        action,
+        reason,
+        ...(startsAt ? { starts_at: startsAt } : {}),
+      }),
     }),
   payments: (search = "", status = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/support-dashboard/payments?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&offset=${offset}&limit=${limit}`),
+    apiRequest(
+      `/api/v1/support-dashboard/payments?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&offset=${offset}&limit=${limit}`,
+    ),
   refundPayment: (id, reason, amount = null) =>
     apiRequest(`/api/v1/support-dashboard/payments/${id}/refund`, {
       method: "POST",
       body: JSON.stringify({ reason, amount }),
     }),
   videoSessions: (status = "") =>
-    apiRequest(`/api/v1/support-dashboard/video-sessions?status=${encodeURIComponent(status)}`),
+    apiRequest(
+      `/api/v1/support-dashboard/video-sessions?status=${encodeURIComponent(status)}`,
+    ),
   videoDiagnostics: (query) =>
-    apiRequest(`/api/v1/support-dashboard/video-diagnostics?query=${encodeURIComponent(query)}`),
+    apiRequest(
+      `/api/v1/support-dashboard/video-diagnostics?query=${encodeURIComponent(query)}`,
+    ),
   videoAction: (sessionId, action, ticketId = null, note = null) =>
     apiRequest("/api/v1/support-dashboard/video-action", {
       method: "POST",
-      body: JSON.stringify({ session_id: sessionId, action, ticket_id: ticketId, note }),
+      body: JSON.stringify({
+        session_id: sessionId,
+        action,
+        ticket_id: ticketId,
+        note,
+      }),
     }),
   endVideoSession: (id) =>
     apiRequest(`/api/v1/support-dashboard/video-sessions/${id}/end`, {
       method: "POST",
     }),
-  tickets: (status = "", priority = "", category = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/support-dashboard/tickets?status=${encodeURIComponent(status)}&priority=${encodeURIComponent(priority)}&category=${encodeURIComponent(category)}&offset=${offset}&limit=${limit}`),
+  tickets: (
+    status = "",
+    priority = "",
+    category = "",
+    offset = 0,
+    limit = 25,
+  ) =>
+    apiRequest(
+      `/api/v1/support-dashboard/tickets?status=${encodeURIComponent(status)}&priority=${encodeURIComponent(priority)}&category=${encodeURIComponent(category)}&offset=${offset}&limit=${limit}`,
+    ),
   createTicket: (payload) =>
     apiRequest("/api/v1/support-dashboard/tickets", {
       method: "POST",
@@ -1096,8 +1239,17 @@ export const supportDashboardApi = {
       body: JSON.stringify(payload),
     }),
   ticketDetails: (id) => apiRequest(`/api/v1/support-dashboard/tickets/${id}`),
-  escalations: (status = "", team = "", priority = "", ticketId = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/support-dashboard/escalations?status=${encodeURIComponent(status)}&destination_team=${encodeURIComponent(team)}&priority=${encodeURIComponent(priority)}&ticket_id=${encodeURIComponent(ticketId)}&offset=${offset}&limit=${limit}`),
+  escalations: (
+    status = "",
+    team = "",
+    priority = "",
+    ticketId = "",
+    offset = 0,
+    limit = 25,
+  ) =>
+    apiRequest(
+      `/api/v1/support-dashboard/escalations?status=${encodeURIComponent(status)}&destination_team=${encodeURIComponent(team)}&priority=${encodeURIComponent(priority)}&ticket_id=${encodeURIComponent(ticketId)}&offset=${offset}&limit=${limit}`,
+    ),
   createEscalation: (payload) =>
     apiRequest("/api/v1/support-dashboard/escalations", {
       method: "POST",
@@ -1108,12 +1260,35 @@ export const supportDashboardApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
-  auditHistory: (startDate = "", endDate = "", actorId = "", ticketId = "", action = "", resource = "", resultFilter = "", offset = 0, limit = 50) =>
-    apiRequest(`/api/v1/support-dashboard/audit-history?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&actor_id=${encodeURIComponent(actorId)}&ticket_id=${encodeURIComponent(ticketId)}&action=${encodeURIComponent(action)}&resource=${encodeURIComponent(resource)}&result_filter=${encodeURIComponent(resultFilter)}&offset=${offset}&limit=${limit}`),
-  auditExport: (startDate = "", endDate = "", actorId = "", ticketId = "", action = "", resource = "", resultFilter = "") =>
-    apiRequest(`/api/v1/support-dashboard/audit-export?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&actor_id=${encodeURIComponent(actorId)}&ticket_id=${encodeURIComponent(ticketId)}&action=${encodeURIComponent(action)}&resource=${encodeURIComponent(resource)}&result_filter=${encodeURIComponent(resultFilter)}`, {
-      method: "POST",
-    }),
+  auditHistory: (
+    startDate = "",
+    endDate = "",
+    actorId = "",
+    ticketId = "",
+    action = "",
+    resource = "",
+    resultFilter = "",
+    offset = 0,
+    limit = 50,
+  ) =>
+    apiRequest(
+      `/api/v1/support-dashboard/audit-history?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&actor_id=${encodeURIComponent(actorId)}&ticket_id=${encodeURIComponent(ticketId)}&action=${encodeURIComponent(action)}&resource=${encodeURIComponent(resource)}&result_filter=${encodeURIComponent(resultFilter)}&offset=${offset}&limit=${limit}`,
+    ),
+  auditExport: (
+    startDate = "",
+    endDate = "",
+    actorId = "",
+    ticketId = "",
+    action = "",
+    resource = "",
+    resultFilter = "",
+  ) =>
+    apiRequest(
+      `/api/v1/support-dashboard/audit-export?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&actor_id=${encodeURIComponent(actorId)}&ticket_id=${encodeURIComponent(ticketId)}&action=${encodeURIComponent(action)}&resource=${encodeURIComponent(resource)}&result_filter=${encodeURIComponent(resultFilter)}`,
+      {
+        method: "POST",
+      },
+    ),
   slaConfig: () => apiRequest("/api/v1/support-dashboard/sla-config"),
   updateSlaConfig: (payload) =>
     apiRequest("/api/v1/support-dashboard/sla-config", {
@@ -1123,10 +1298,13 @@ export const supportDashboardApi = {
   uploadAttachment: (ticketId, file) => {
     const formData = new FormData();
     formData.append("file", file);
-    return apiRequest(`/api/v1/support-dashboard/tickets/${ticketId}/attachments`, {
-      method: "POST",
-      body: formData,
-    });
+    return apiRequest(
+      `/api/v1/support-dashboard/tickets/${ticketId}/attachments`,
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
   },
 };
 
@@ -1134,8 +1312,19 @@ export const secopsDashboardApi = {
   healthOverview: () => apiRequest("/api/v1/secops-dashboard/health-overview"),
   triggerHealthCheck: () =>
     apiRequest("/api/v1/secops-dashboard/health/check", { method: "POST" }),
-  securityEvents: (severity = "", search = "", eventType = "", status = "", startDate = "", endDate = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/secops-dashboard/security/events?severity=${encodeURIComponent(severity)}&search=${encodeURIComponent(search)}&event_type=${encodeURIComponent(eventType)}&status=${encodeURIComponent(status)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&offset=${offset}&limit=${limit}`),
+  securityEvents: (
+    severity = "",
+    search = "",
+    eventType = "",
+    status = "",
+    startDate = "",
+    endDate = "",
+    offset = 0,
+    limit = 25,
+  ) =>
+    apiRequest(
+      `/api/v1/secops-dashboard/security/events?severity=${encodeURIComponent(severity)}&search=${encodeURIComponent(search)}&event_type=${encodeURIComponent(eventType)}&status=${encodeURIComponent(status)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&offset=${offset}&limit=${limit}`,
+    ),
   updateSecurityEvent: (id, payload) =>
     apiRequest(`/api/v1/secops-dashboard/security/events/${id}`, {
       method: "PATCH",
@@ -1146,12 +1335,32 @@ export const secopsDashboardApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  auditLogs: (startDate = "", endDate = "", actorId = "", action = "", resource = "", resultFilter = "", correlationId = "", offset = 0, limit = 50) =>
-    apiRequest(`/api/v1/secops-dashboard/audit-logs?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&actor_id=${encodeURIComponent(actorId)}&action=${encodeURIComponent(action)}&resource=${encodeURIComponent(resource)}&result_filter=${encodeURIComponent(resultFilter)}&correlation_id=${encodeURIComponent(correlationId)}&offset=${offset}&limit=${limit}`),
+  auditLogs: (
+    startDate = "",
+    endDate = "",
+    actorId = "",
+    action = "",
+    resource = "",
+    resultFilter = "",
+    correlationId = "",
+    offset = 0,
+    limit = 50,
+  ) =>
+    apiRequest(
+      `/api/v1/secops-dashboard/audit-logs?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&actor_id=${encodeURIComponent(actorId)}&action=${encodeURIComponent(action)}&resource=${encodeURIComponent(resource)}&result_filter=${encodeURIComponent(resultFilter)}&correlation_id=${encodeURIComponent(correlationId)}&offset=${offset}&limit=${limit}`,
+    ),
   exportAuditLogs: () =>
     apiRequest("/api/v1/secops-dashboard/audit/export", { method: "POST" }),
-  incidents: (status = "", severity = "", category = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/secops-dashboard/incidents?status=${encodeURIComponent(status)}&severity=${encodeURIComponent(severity)}&category=${encodeURIComponent(category)}&offset=${offset}&limit=${limit}`),
+  incidents: (
+    status = "",
+    severity = "",
+    category = "",
+    offset = 0,
+    limit = 25,
+  ) =>
+    apiRequest(
+      `/api/v1/secops-dashboard/incidents?status=${encodeURIComponent(status)}&severity=${encodeURIComponent(severity)}&category=${encodeURIComponent(category)}&offset=${offset}&limit=${limit}`,
+    ),
   createIncident: (payload) =>
     apiRequest("/api/v1/secops-dashboard/incidents", {
       method: "POST",
@@ -1164,7 +1373,9 @@ export const secopsDashboardApi = {
     }),
   providers: () => apiRequest("/api/v1/secops-dashboard/providers"),
   probeProvider: (providerKey) =>
-    apiRequest(`/api/v1/secops-dashboard/providers/${providerKey}/check`, { method: "POST" }),
+    apiRequest(`/api/v1/secops-dashboard/providers/${providerKey}/check`, {
+      method: "POST",
+    }),
   recordProviderMaintenance: (payload) =>
     apiRequest("/api/v1/secops-dashboard/providers/maintenance", {
       method: "POST",
@@ -1174,7 +1385,9 @@ export const secopsDashboardApi = {
   triggerBackup: () =>
     apiRequest("/api/v1/secops-dashboard/backups/trigger", { method: "POST" }),
   verifyBackupArtifact: (id) =>
-    apiRequest(`/api/v1/secops-dashboard/backups/${id}/verify`, { method: "POST" }),
+    apiRequest(`/api/v1/secops-dashboard/backups/${id}/verify`, {
+      method: "POST",
+    }),
   createRecoveryRequest: (payload) =>
     apiRequest("/api/v1/secops-dashboard/backups/recovery-requests", {
       method: "POST",
@@ -1186,9 +1399,13 @@ export const secopsDashboardApi = {
       body: JSON.stringify(payload),
     }),
   alerts: (status = "", severity = "", offset = 0, limit = 25) =>
-    apiRequest(`/api/v1/secops-dashboard/alerts?status=${encodeURIComponent(status)}&severity=${encodeURIComponent(severity)}&offset=${offset}&limit=${limit}`),
+    apiRequest(
+      `/api/v1/secops-dashboard/alerts?status=${encodeURIComponent(status)}&severity=${encodeURIComponent(severity)}&offset=${offset}&limit=${limit}`,
+    ),
   acknowledgeAlert: (alertId) =>
-    apiRequest(`/api/v1/secops-dashboard/alerts/${alertId}/acknowledge`, { method: "POST" }),
+    apiRequest(`/api/v1/secops-dashboard/alerts/${alertId}/acknowledge`, {
+      method: "POST",
+    }),
   updateAlertAction: (alertId, payload) =>
     apiRequest(`/api/v1/secops-dashboard/alerts/${alertId}`, {
       method: "PATCH",

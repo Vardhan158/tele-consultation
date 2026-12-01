@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from 'react';
-import { Vector3 } from 'three';
-import { useFrame, useThree } from '@react-three/fiber';
-import { createCameraScratch, sampleJourneyCamera } from './cameraJourney';
+import { useEffect, useMemo } from "react";
+import { Vector3 } from "three";
+import { useFrame, useThree } from "@react-three/fiber";
+import { createCameraScratch, sampleJourneyCamera } from "./cameraJourney";
 
 export default function CameraRig({ controller }) {
   const invalidate = useThree((state) => state.invalidate);
@@ -11,7 +11,13 @@ export default function CameraRig({ controller }) {
 
   useFrame(({ camera, size }) => {
     if (size.width <= 0 || size.height <= 0) return;
-    const fov = sampleJourneyCamera(controller.progress, size.width / size.height, camera.position, lookAt, scratch);
+    const fov = sampleJourneyCamera(
+      controller.progress,
+      size.width / size.height,
+      camera.position,
+      lookAt,
+      scratch,
+    );
     if (camera.fov !== fov) {
       camera.fov = fov;
       camera.updateProjectionMatrix();

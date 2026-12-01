@@ -26,7 +26,10 @@ export default function DoctorManagementTab() {
         setDoctors(Array.isArray(res) ? res : []);
       })
       .catch((err) => {
-        showToast(err.message || "Failed to load clinicians directory.", "error");
+        showToast(
+          err.message || "Failed to load clinicians directory.",
+          "error",
+        );
       })
       .finally(() => setLoading(false));
   };
@@ -46,7 +49,10 @@ export default function DoctorManagementTab() {
     try {
       if (type === "approve") {
         await adminApi.approveDoctor(doctorId, reasonText);
-        showToast("Doctor account verified & approved successfully.", "success");
+        showToast(
+          "Doctor account verified & approved successfully.",
+          "success",
+        );
       } else {
         await adminApi.rejectDoctor(doctorId, reasonText);
         showToast("Doctor application rejected.", "info");
@@ -70,7 +76,11 @@ export default function DoctorManagementTab() {
     if (!suspendModal) return;
     setActionLoading(suspendModal.doctorId);
     try {
-      await adminApi.toggleDoctorStatus(suspendModal.doctorId, false, suspendReason);
+      await adminApi.toggleDoctorStatus(
+        suspendModal.doctorId,
+        false,
+        suspendReason,
+      );
       showToast("Clinician access suspended successfully.", "warning");
       setSuspendModal(null);
       setSuspendReason("");
@@ -85,7 +95,11 @@ export default function DoctorManagementTab() {
   const handleReactivateDoctor = async (doc) => {
     setActionLoading(doc.id);
     try {
-      await adminApi.toggleDoctorStatus(doc.id, true, "Administrative reactivation");
+      await adminApi.toggleDoctorStatus(
+        doc.id,
+        true,
+        "Administrative reactivation",
+      );
       showToast("Clinician access reactivated successfully.", "success");
       loadDoctors();
     } catch (err) {
@@ -101,7 +115,7 @@ export default function DoctorManagementTab() {
       const res = await adminApi.reverifyDoctorLicense(doctor.id);
       showToast(
         `Registry verification updated for ${doctor.full_name}: ${res.status_label || "Verified Active"}`,
-        "success"
+        "success",
       );
       loadDoctors();
       if (selectedDoctor && selectedDoctor.id === doctor.id) {
@@ -121,14 +135,18 @@ export default function DoctorManagementTab() {
 
   const filteredDoctors = doctors.filter((doc) => {
     if (filter === "pending" && doc.approval_status !== "pending") return false;
-    if (filter === "approved" && doc.approval_status !== "approved") return false;
-    if (filter === "rejected" && doc.approval_status !== "rejected") return false;
+    if (filter === "approved" && doc.approval_status !== "approved")
+      return false;
+    if (filter === "rejected" && doc.approval_status !== "rejected")
+      return false;
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const nameMatch = (doc.full_name || "").toLowerCase().includes(q);
       const specMatch = (doc.specialty || "").toLowerCase().includes(q);
-      const regMatch = (doc.registration_number || "").toLowerCase().includes(q);
+      const regMatch = (doc.registration_number || "")
+        .toLowerCase()
+        .includes(q);
       const emailMatch = (doc.email || "").toLowerCase().includes(q);
       return nameMatch || specMatch || regMatch || emailMatch;
     }
@@ -141,7 +159,9 @@ export default function DoctorManagementTab() {
     currentPage * ITEMS_PER_PAGE,
   );
 
-  const pendingCount = doctors.filter((d) => d.approval_status === "pending").length;
+  const pendingCount = doctors.filter(
+    (d) => d.approval_status === "pending",
+  ).length;
 
   return (
     <div className="space-y-6 font-sans">
@@ -152,7 +172,10 @@ export default function DoctorManagementTab() {
         <div className="absolute -bottom-24 -right-24 h-64 w-64 rounded-full bg-teal-400/20 blur-3xl animate-glow pointer-events-none" />
 
         {/* Animated Light Waves Overlay */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+        <div
+          className="absolute inset-0 overflow-hidden pointer-events-none"
+          aria-hidden="true"
+        >
           <div className="cinematic-wave cinematic-wave-one" />
           <div className="cinematic-wave cinematic-wave-two" />
         </div>
@@ -176,7 +199,8 @@ export default function DoctorManagementTab() {
               Doctor Verification & Credential Management
             </h1>
             <p className="text-xs text-teal-100/90 sm:text-sm leading-relaxed max-w-xl">
-              Review clinician credentials, manage approvals, and maintain trusted clinical access.
+              Review clinician credentials, manage approvals, and maintain
+              trusted clinical access.
             </p>
           </div>
 
@@ -186,7 +210,9 @@ export default function DoctorManagementTab() {
             <div className="relative flex items-center gap-3 rounded-2xl bg-white/10 p-3.5 backdrop-blur-md border border-white/20 shadow-lg min-w-[200px]">
               <div className="pending-kpi-glow" aria-hidden="true" />
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300 border border-amber-300/30">
-                <span className="material-symbols-outlined text-xl">pending_actions</span>
+                <span className="material-symbols-outlined text-xl">
+                  pending_actions
+                </span>
               </div>
               <div>
                 <div className="text-xl font-extrabold text-white leading-tight">
@@ -207,7 +233,9 @@ export default function DoctorManagementTab() {
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-bold text-[#25836F] shadow-md transition-all hover:bg-[#F0F5F7] hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
             >
               <span>Review Pending ({pendingCount})</span>
-              <span className="material-symbols-outlined text-sm">arrow_forward</span>
+              <span className="material-symbols-outlined text-sm">
+                arrow_forward
+              </span>
             </button>
           </div>
         </div>
@@ -220,7 +248,8 @@ export default function DoctorManagementTab() {
             Clinicians Directory ({filteredDoctors.length})
           </h2>
           <p className="text-xs text-[#577877]">
-            Showing {filter === "all" ? "all registered" : filter} clinician records.
+            Showing {filter === "all" ? "all registered" : filter} clinician
+            records.
           </p>
         </div>
 
@@ -229,7 +258,9 @@ export default function DoctorManagementTab() {
           <button
             onClick={() => setFilter("all")}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              filter === "all" ? "bg-white text-[#25836F] shadow-sm" : "text-[#577877]"
+              filter === "all"
+                ? "bg-white text-[#25836F] shadow-sm"
+                : "text-[#577877]"
             }`}
           >
             All ({doctors.length})
@@ -237,7 +268,9 @@ export default function DoctorManagementTab() {
           <button
             onClick={() => setFilter("pending")}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              filter === "pending" ? "bg-white text-amber-700 shadow-sm" : "text-[#577877]"
+              filter === "pending"
+                ? "bg-white text-amber-700 shadow-sm"
+                : "text-[#577877]"
             }`}
           >
             Pending ({pendingCount})
@@ -245,7 +278,9 @@ export default function DoctorManagementTab() {
           <button
             onClick={() => setFilter("approved")}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              filter === "approved" ? "bg-white text-emerald-700 shadow-sm" : "text-[#577877]"
+              filter === "approved"
+                ? "bg-white text-emerald-700 shadow-sm"
+                : "text-[#577877]"
             }`}
           >
             Approved
@@ -287,49 +322,128 @@ export default function DoctorManagementTab() {
 
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-sm text-[#25836F]">{selectedDoctor.full_name}</span>
+                <span className="font-bold text-sm text-[#25836F]">
+                  {selectedDoctor.full_name}
+                </span>
                 <span className="rounded-full bg-teal-100 px-2.5 py-0.5 font-bold uppercase text-[#25836F]">
                   {selectedDoctor.approval_status}
                 </span>
               </div>
 
               <div className="rounded-xl bg-[#F0F5F7] p-3 space-y-1.5">
-                <div><strong>Specialty:</strong> {selectedDoctor.specialty}</div>
-                <div><strong>Clinic Affiliation:</strong> {selectedDoctor.clinic_name}</div>
-                <div><strong>Professional Registration #:</strong> {selectedDoctor.registration_number}</div>
-                <div><strong>Medical Council:</strong> {selectedDoctor.medical_council || "N/A"}</div>
-                <div><strong>State of Practice:</strong> {selectedDoctor.state_of_practice || selectedDoctor.state || "N/A"}</div>
-                <div><strong>Date of Birth:</strong> {selectedDoctor.date_of_birth || "N/A"}</div>
-                <div><strong>Gender:</strong> {selectedDoctor.gender || "N/A"}</div>
-                <div><strong>Experience:</strong> {selectedDoctor.experience_years} Years</div>
-                <div><strong>Qualifications:</strong> {Array.isArray(selectedDoctor.qualifications) ? selectedDoctor.qualifications.join(", ") : selectedDoctor.qualifications}</div>
-                <div><strong>Languages:</strong> {Array.isArray(selectedDoctor.languages) ? selectedDoctor.languages.join(", ") : selectedDoctor.languages}</div>
-                <div><strong>Contact Email:</strong> {selectedDoctor.email || "N/A"}</div>
-                <div><strong>Mobile Number:</strong> {selectedDoctor.mobile_number || "N/A"}</div>
-                <div><strong>Email Verification:</strong> {selectedDoctor.email_verified ? "Verified ✅" : "Pending ⏳"}</div>
+                <div>
+                  <strong>Specialty:</strong> {selectedDoctor.specialty}
+                </div>
+                <div>
+                  <strong>Clinic Affiliation:</strong>{" "}
+                  {selectedDoctor.clinic_name}
+                </div>
+                <div>
+                  <strong>Professional Registration #:</strong>{" "}
+                  {selectedDoctor.registration_number}
+                </div>
+                <div>
+                  <strong>Medical Council:</strong>{" "}
+                  {selectedDoctor.medical_council || "N/A"}
+                </div>
+                <div>
+                  <strong>State of Practice:</strong>{" "}
+                  {selectedDoctor.state_of_practice ||
+                    selectedDoctor.state ||
+                    "N/A"}
+                </div>
+                <div>
+                  <strong>Date of Birth:</strong>{" "}
+                  {selectedDoctor.date_of_birth || "N/A"}
+                </div>
+                <div>
+                  <strong>Gender:</strong> {selectedDoctor.gender || "N/A"}
+                </div>
+                <div>
+                  <strong>Experience:</strong> {selectedDoctor.experience_years}{" "}
+                  Years
+                </div>
+                <div>
+                  <strong>Qualifications:</strong>{" "}
+                  {Array.isArray(selectedDoctor.qualifications)
+                    ? selectedDoctor.qualifications.join(", ")
+                    : selectedDoctor.qualifications}
+                </div>
+                <div>
+                  <strong>Languages:</strong>{" "}
+                  {Array.isArray(selectedDoctor.languages)
+                    ? selectedDoctor.languages.join(", ")
+                    : selectedDoctor.languages}
+                </div>
+                <div>
+                  <strong>Contact Email:</strong>{" "}
+                  {selectedDoctor.email || "N/A"}
+                </div>
+                <div>
+                  <strong>Mobile Number:</strong>{" "}
+                  {selectedDoctor.mobile_number || "N/A"}
+                </div>
+                <div>
+                  <strong>Email Verification:</strong>{" "}
+                  {selectedDoctor.email_verified ? "Verified ✅" : "Pending ⏳"}
+                </div>
               </div>
 
               {/* NMC & State Council Statutory Registry Verification Card */}
-              {selectedDoctor.verification_status === "verified_active" && selectedDoctor.verification_details?.status === "VERIFIED_ACTIVE" ? (
+              {selectedDoctor.verification_status === "verified_active" &&
+              selectedDoctor.verification_details?.status ===
+                "VERIFIED_ACTIVE" ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 font-bold text-emerald-950 text-xs">
-                      <span className="material-symbols-outlined text-sm text-emerald-700">verified_user</span>
-                      <span>Statutory Medical Council Verification (NMC / SMC / ABDM)</span>
+                      <span className="material-symbols-outlined text-sm text-emerald-700">
+                        verified_user
+                      </span>
+                      <span>
+                        Statutory Medical Council Verification (NMC / SMC /
+                        ABDM)
+                      </span>
                     </div>
                     <span className="rounded-full bg-emerald-200/80 px-2 py-0.5 text-[10px] font-bold text-emerald-900 uppercase">
                       VERIFIED ACTIVE
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[11px] text-emerald-900">
-                    <div><strong>Registry Council:</strong> {selectedDoctor.verification_details?.council_name || selectedDoctor.medical_council || "State Medical Council"} ({selectedDoctor.council_code || "SMC"})</div>
-                    <div><strong>Match Confidence:</strong> {Math.round((selectedDoctor.confidence_score || 0.95) * 100)}% (Fuzzy Identity Match)</div>
-                    <div><strong>Verification Receipt:</strong> <span className="font-mono text-[10px]">{selectedDoctor.verification_details?.verification_receipt_id || selectedDoctor.verification_details?.verification_id || "NMC-VERIF-DEFAULT"}</span></div>
-                    <div><strong>ABDM HPR Status:</strong> {selectedDoctor.hpr_id ? `Linked (${selectedDoctor.hpr_id})` : "Not provided"}</div>
+                    <div>
+                      <strong>Registry Council:</strong>{" "}
+                      {selectedDoctor.verification_details?.council_name ||
+                        selectedDoctor.medical_council ||
+                        "State Medical Council"}{" "}
+                      ({selectedDoctor.council_code || "SMC"})
+                    </div>
+                    <div>
+                      <strong>Match Confidence:</strong>{" "}
+                      {Math.round(
+                        (selectedDoctor.confidence_score || 0.95) * 100,
+                      )}
+                      % (Fuzzy Identity Match)
+                    </div>
+                    <div>
+                      <strong>Verification Receipt:</strong>{" "}
+                      <span className="font-mono text-[10px]">
+                        {selectedDoctor.verification_details
+                          ?.verification_receipt_id ||
+                          selectedDoctor.verification_details
+                            ?.verification_id ||
+                          "NMC-VERIF-DEFAULT"}
+                      </span>
+                    </div>
+                    <div>
+                      <strong>ABDM HPR Status:</strong>{" "}
+                      {selectedDoctor.hpr_id
+                        ? `Linked (${selectedDoctor.hpr_id})`
+                        : "Not provided"}
+                    </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[10px] text-emerald-700 italic">
-                      Verified under India Telemedicine Practice Guidelines (2020) & NMC Act.
+                      Verified under India Telemedicine Practice Guidelines
+                      (2020) & NMC Act.
                     </span>
                     <button
                       type="button"
@@ -337,10 +451,18 @@ export default function DoctorManagementTab() {
                       onClick={() => handleReverifyLicense(selectedDoctor)}
                       className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                     >
-                      <span className={`material-symbols-outlined text-[11px] ${actionLoading === selectedDoctor.id ? "animate-spin" : ""}`}>
-                        {actionLoading === selectedDoctor.id ? "sync" : "refresh"}
+                      <span
+                        className={`material-symbols-outlined text-[11px] ${actionLoading === selectedDoctor.id ? "animate-spin" : ""}`}
+                      >
+                        {actionLoading === selectedDoctor.id
+                          ? "sync"
+                          : "refresh"}
                       </span>
-                      <span>{actionLoading === selectedDoctor.id ? "Checking…" : "Re-check Council Registry"}</span>
+                      <span>
+                        {actionLoading === selectedDoctor.id
+                          ? "Checking…"
+                          : "Re-check Council Registry"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -348,19 +470,26 @@ export default function DoctorManagementTab() {
                 <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 font-bold text-amber-950 text-xs">
-                      <span className="material-symbols-outlined text-sm text-amber-700">warning</span>
-                      <span>Statutory Medical Council Verification: UNVERIFIED</span>
+                      <span className="material-symbols-outlined text-sm text-amber-700">
+                        warning
+                      </span>
+                      <span>
+                        Statutory Medical Council Verification: UNVERIFIED
+                      </span>
                     </div>
                     <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900 uppercase">
-                      {selectedDoctor.verification_details?.status || "UNVERIFIED"}
+                      {selectedDoctor.verification_details?.status ||
+                        "UNVERIFIED"}
                     </span>
                   </div>
                   <p className="text-[11px] text-amber-900 leading-relaxed">
-                    {selectedDoctor.verification_details?.remarks || `Registration number '${selectedDoctor.registration_number}' was not found in active council records. Manual physical certificate review is required.`}
+                    {selectedDoctor.verification_details?.remarks ||
+                      `Registration number '${selectedDoctor.registration_number}' was not found in active council records. Manual physical certificate review is required.`}
                   </p>
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[10px] text-amber-800 font-semibold">
-                      Requires Clinic Administrator manual certificate inspection before approval.
+                      Requires Clinic Administrator manual certificate
+                      inspection before approval.
                     </span>
                     <button
                       type="button"
@@ -368,10 +497,18 @@ export default function DoctorManagementTab() {
                       onClick={() => handleReverifyLicense(selectedDoctor)}
                       className="inline-flex items-center gap-1 rounded bg-amber-800 px-2 py-1 text-[10px] font-semibold text-white hover:bg-amber-900 disabled:opacity-50"
                     >
-                      <span className={`material-symbols-outlined text-[11px] ${actionLoading === selectedDoctor.id ? "animate-spin" : ""}`}>
-                        {actionLoading === selectedDoctor.id ? "sync" : "refresh"}
+                      <span
+                        className={`material-symbols-outlined text-[11px] ${actionLoading === selectedDoctor.id ? "animate-spin" : ""}`}
+                      >
+                        {actionLoading === selectedDoctor.id
+                          ? "sync"
+                          : "refresh"}
                       </span>
-                      <span>{actionLoading === selectedDoctor.id ? "Checking…" : "Re-check Council Registry"}</span>
+                      <span>
+                        {actionLoading === selectedDoctor.id
+                          ? "Checking…"
+                          : "Re-check Council Registry"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -380,10 +517,14 @@ export default function DoctorManagementTab() {
               {selectedDoctor.rejection_reason && (
                 <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900">
                   <div className="font-bold text-red-950 flex items-center gap-1.5 mb-1">
-                    <span className="material-symbols-outlined text-sm text-red-700">cancel</span>
+                    <span className="material-symbols-outlined text-sm text-red-700">
+                      cancel
+                    </span>
                     Rejection Reason:
                   </div>
-                  <p className="font-mono text-[11px] bg-white p-2 rounded border border-red-200">{selectedDoctor.rejection_reason}</p>
+                  <p className="font-mono text-[11px] bg-white p-2 rounded border border-red-200">
+                    {selectedDoctor.rejection_reason}
+                  </p>
                 </div>
               )}
 
@@ -391,38 +532,67 @@ export default function DoctorManagementTab() {
                 <div className="font-semibold text-[#162623] mb-2 flex items-center justify-between">
                   <span>Uploaded Verification Documents</span>
                   <span className="text-[11px] text-[#577877] font-normal">
-                    {selectedDoctor.documents?.length || (selectedDoctor.credential_document ? 1 : 0)} Document(s)
+                    {selectedDoctor.documents?.length ||
+                      (selectedDoctor.credential_document ? 1 : 0)}{" "}
+                    Document(s)
                   </span>
                 </div>
 
-                {selectedDoctor.documents && selectedDoctor.documents.length > 0 ? (
+                {selectedDoctor.documents &&
+                selectedDoctor.documents.length > 0 ? (
                   <div className="space-y-2">
                     {selectedDoctor.documents.map((doc, dIdx) => (
-                      <div key={doc.id || dIdx} className="rounded-xl bg-[#EEF6F3] p-3 text-[11px] text-[#577877] space-y-1.5">
+                      <div
+                        key={doc.id || dIdx}
+                        className="rounded-xl bg-[#EEF6F3] p-3 text-[11px] text-[#577877] space-y-1.5"
+                      >
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-[#162623] text-xs">{doc.document_title || doc.document_type}</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            doc.status === "approved"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : doc.status === "rejected"
-                                ? "bg-red-100 text-red-800"
-                                : "bg-amber-100 text-amber-800"
-                          }`}>
+                          <span className="font-bold text-[#162623] text-xs">
+                            {doc.document_title || doc.document_type}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              doc.status === "approved"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : doc.status === "rejected"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
                             {doc.status}
                           </span>
                         </div>
-                        <div><strong>Filename:</strong> {doc.file_name} {doc.size_bytes ? `(${Math.round(doc.size_bytes / 1024)} KB)` : ""}</div>
-                        <div><strong>Uploaded:</strong> {doc.uploaded_at ? new Date(doc.uploaded_at).toLocaleString() : "Unknown"}</div>
+                        <div>
+                          <strong>Filename:</strong> {doc.file_name}{" "}
+                          {doc.size_bytes
+                            ? `(${Math.round(doc.size_bytes / 1024)} KB)`
+                            : ""}
+                        </div>
+                        <div>
+                          <strong>Uploaded:</strong>{" "}
+                          {doc.uploaded_at
+                            ? new Date(doc.uploaded_at).toLocaleString()
+                            : "Unknown"}
+                        </div>
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
                             onClick={async () => {
                               try {
-                                const blob = await adminApi.downloadDoctorDocument(selectedDoctor.id, doc.document_type || doc.id, true);
+                                const blob =
+                                  await adminApi.downloadDoctorDocument(
+                                    selectedDoctor.id,
+                                    doc.document_type || doc.id,
+                                    true,
+                                  );
                                 const url = URL.createObjectURL(blob);
                                 window.open(url, "_blank");
                               } catch (err) {
-                                showToast(err.message || "Document content unavailable.", "error");
+                                showToast(
+                                  err.message ||
+                                    "Document content unavailable.",
+                                  "error",
+                                );
                               }
                             }}
                             className="rounded-lg bg-[#25836F] px-2.5 py-1 font-semibold text-white cursor-pointer hover:bg-[#1d6e5d]"
@@ -433,17 +603,27 @@ export default function DoctorManagementTab() {
                             type="button"
                             onClick={async () => {
                               try {
-                                const blob = await adminApi.downloadDoctorDocument(selectedDoctor.id, doc.document_type || doc.id, false);
+                                const blob =
+                                  await adminApi.downloadDoctorDocument(
+                                    selectedDoctor.id,
+                                    doc.document_type || doc.id,
+                                    false,
+                                  );
                                 const url = URL.createObjectURL(blob);
                                 const link = document.createElement("a");
                                 link.href = url;
-                                link.download = doc.file_name || `${doc.document_type}.pdf`;
+                                link.download =
+                                  doc.file_name || `${doc.document_type}.pdf`;
                                 document.body.appendChild(link);
                                 link.click();
                                 document.body.removeChild(link);
                                 URL.revokeObjectURL(url);
                               } catch (err) {
-                                showToast(err.message || "Document content unavailable.", "error");
+                                showToast(
+                                  err.message ||
+                                    "Document content unavailable.",
+                                  "error",
+                                );
                               }
                             }}
                             className="rounded-lg border border-[#25836F]/30 bg-white px-2.5 py-1 font-semibold text-[#25836F] cursor-pointer hover:bg-[#F0F5F7]"
@@ -456,18 +636,36 @@ export default function DoctorManagementTab() {
                   </div>
                 ) : selectedDoctor.credential_document ? (
                   <div className="rounded-xl bg-[#EEF6F3] p-3 text-[11px] text-[#577877] space-y-2">
-                    <div><strong>Filename:</strong> {selectedDoctor.credential_document.file_name}</div>
-                    <div><strong>Uploaded:</strong> {selectedDoctor.credential_document.uploaded_at ? new Date(selectedDoctor.credential_document.uploaded_at).toLocaleString() : "Unknown"}</div>
+                    <div>
+                      <strong>Filename:</strong>{" "}
+                      {selectedDoctor.credential_document.file_name}
+                    </div>
+                    <div>
+                      <strong>Uploaded:</strong>{" "}
+                      {selectedDoctor.credential_document.uploaded_at
+                        ? new Date(
+                            selectedDoctor.credential_document.uploaded_at,
+                          ).toLocaleString()
+                        : "Unknown"}
+                    </div>
                     <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={async () => {
                           try {
-                            const blob = await adminApi.downloadDoctorCredential(selectedDoctor.id, true);
+                            const blob =
+                              await adminApi.downloadDoctorCredential(
+                                selectedDoctor.id,
+                                true,
+                              );
                             const url = URL.createObjectURL(blob);
                             window.open(url, "_blank");
                           } catch (err) {
-                            showToast(err.message || "Credential content is unavailable. Please re-upload.", "error");
+                            showToast(
+                              err.message ||
+                                "Credential content is unavailable. Please re-upload.",
+                              "error",
+                            );
                           }
                         }}
                         className="rounded-lg bg-[#25836F] px-3 py-1.5 font-semibold text-white cursor-pointer"
@@ -478,17 +676,27 @@ export default function DoctorManagementTab() {
                         type="button"
                         onClick={async () => {
                           try {
-                            const blob = await adminApi.downloadDoctorCredential(selectedDoctor.id, false);
+                            const blob =
+                              await adminApi.downloadDoctorCredential(
+                                selectedDoctor.id,
+                                false,
+                              );
                             const url = URL.createObjectURL(blob);
                             const link = document.createElement("a");
                             link.href = url;
-                            link.download = selectedDoctor.credential_document?.file_name || "credential_document.pdf";
+                            link.download =
+                              selectedDoctor.credential_document?.file_name ||
+                              "credential_document.pdf";
                             document.body.appendChild(link);
                             link.click();
                             document.body.removeChild(link);
                             URL.revokeObjectURL(url);
                           } catch (err) {
-                            showToast(err.message || "Credential content is unavailable. Please re-upload.", "error");
+                            showToast(
+                              err.message ||
+                                "Credential content is unavailable. Please re-upload.",
+                              "error",
+                            );
                           }
                         }}
                         className="rounded-lg border border-[#25836F]/30 bg-white px-3 py-1.5 font-semibold text-[#25836F] cursor-pointer"
@@ -497,18 +705,59 @@ export default function DoctorManagementTab() {
                       </button>
                     </div>
                   </div>
-                ) : <div className="text-[11px] text-[#577877]">No credential documents uploaded</div>}
+                ) : (
+                  <div className="text-[11px] text-[#577877]">
+                    No credential documents uploaded
+                  </div>
+                )}
 
                 <div className="pt-2">
                   <label className="inline-flex cursor-pointer rounded-lg border border-[#25836F]/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#25836F] hover:bg-[#F0F5F7]">
                     Upload credential document
-                    <input type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const result = await adminApi.uploadDoctorCredential(selectedDoctor.id, file); setSelectedDoctor((current) => ({ ...current, credential_document: { file_name: result.file_name, uploaded_at: result.uploaded_at, status: "pending_verification" } })); showToast("Credential document uploaded for review.", "success"); } catch (error) { showToast(error.message || "Credential upload failed.", "error"); } event.target.value = ""; }} />
+                    <input
+                      type="file"
+                      accept="application/pdf,image/jpeg,image/png"
+                      className="hidden"
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const result = await adminApi.uploadDoctorCredential(
+                            selectedDoctor.id,
+                            file,
+                          );
+                          setSelectedDoctor((current) => ({
+                            ...current,
+                            credential_document: {
+                              file_name: result.file_name,
+                              uploaded_at: result.uploaded_at,
+                              status: "pending_verification",
+                            },
+                          }));
+                          showToast(
+                            "Credential document uploaded for review.",
+                            "success",
+                          );
+                        } catch (error) {
+                          showToast(
+                            error.message || "Credential upload failed.",
+                            "error",
+                          );
+                        }
+                        event.target.value = "";
+                      }}
+                    />
                   </label>
                 </div>
 
-                <div className="font-semibold text-[#162623] mt-3 mb-1">Audit History</div>
+                <div className="font-semibold text-[#162623] mt-3 mb-1">
+                  Audit History
+                </div>
                 <div className="text-[11px] text-[#577877]">
-                  Account registered on {selectedDoctor.created_at ? new Date(selectedDoctor.created_at).toLocaleString() : "System Record"}
+                  Account registered on{" "}
+                  {selectedDoctor.created_at
+                    ? new Date(selectedDoctor.created_at).toLocaleString()
+                    : "System Record"}
                 </div>
               </div>
             </div>
@@ -559,10 +808,13 @@ export default function DoctorManagementTab() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#162623]/50 backdrop-blur-xs p-4">
           <div className="care-card max-w-md w-full p-6 space-y-4">
             <h3 className="text-sm font-bold text-[#162623]">
-              {reasonModal.type === "approve" ? "Approve Doctor Credentials" : "Reject Doctor Application"}
+              {reasonModal.type === "approve"
+                ? "Approve Doctor Credentials"
+                : "Reject Doctor Application"}
             </h3>
             <p className="text-xs text-[#577877]">
-              Optionally provide notes or reasons for this verification decision.
+              Optionally provide notes or reasons for this verification
+              decision.
             </p>
             <textarea
               value={reasonText}
@@ -580,10 +832,13 @@ export default function DoctorManagementTab() {
               <button
                 onClick={submitApprovalAction}
                 className={`rounded-xl px-4 py-2 text-xs font-semibold text-white ${
-                  reasonModal.type === "approve" ? "bg-emerald-700 hover:bg-emerald-800" : "bg-red-700 hover:bg-red-800"
+                  reasonModal.type === "approve"
+                    ? "bg-emerald-700 hover:bg-emerald-800"
+                    : "bg-red-700 hover:bg-red-800"
                 }`}
               >
-                Confirm {reasonModal.type === "approve" ? "Approval" : "Rejection"}
+                Confirm{" "}
+                {reasonModal.type === "approve" ? "Approval" : "Rejection"}
               </button>
             </div>
           </div>
@@ -596,7 +851,9 @@ export default function DoctorManagementTab() {
           <div className="care-card max-w-lg w-full p-6 space-y-5 border border-amber-200">
             <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-amber-600 text-xl">warning</span>
+                <span className="material-symbols-outlined text-amber-600 text-xl">
+                  warning
+                </span>
                 <h3 className="text-base font-bold text-[#162623]">
                   Confirm Clinician Access Suspension
                 </h3>
@@ -610,19 +867,33 @@ export default function DoctorManagementTab() {
             </div>
 
             <p className="text-xs text-[#162623]">
-              You are requesting to suspend <strong>{suspendModal.doctorName}</strong>. Please review the operational consequences of this action:
+              You are requesting to suspend{" "}
+              <strong>{suspendModal.doctorName}</strong>. Please review the
+              operational consequences of this action:
             </p>
 
             {/* Operational Consequences Box */}
             <div className="rounded-xl bg-amber-50 p-4 border border-amber-200 text-xs text-amber-900 space-y-2">
               <div className="font-bold text-amber-950 flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm text-amber-700">gavel</span>
+                <span className="material-symbols-outlined text-sm text-amber-700">
+                  gavel
+                </span>
                 Consequences of Suspension:
               </div>
               <ul className="list-disc pl-4 space-y-1 text-[11px] leading-relaxed">
-                <li><strong>Portal Lockout:</strong> The clinician will be immediately revoked from logging into the doctor workspace.</li>
-                <li><strong>Hidden Directory Profile:</strong> The clinician's profile and schedule availability will be hidden from patient search.</li>
-                <li><strong>Consultation Block:</strong> The clinician will be prevented from joining or conducting video consultations.</li>
+                <li>
+                  <strong>Portal Lockout:</strong> The clinician will be
+                  immediately revoked from logging into the doctor workspace.
+                </li>
+                <li>
+                  <strong>Hidden Directory Profile:</strong> The clinician's
+                  profile and schedule availability will be hidden from patient
+                  search.
+                </li>
+                <li>
+                  <strong>Consultation Block:</strong> The clinician will be
+                  prevented from joining or conducting video consultations.
+                </li>
               </ul>
             </div>
 
@@ -649,10 +920,15 @@ export default function DoctorManagementTab() {
               </button>
               <button
                 onClick={submitSuspensionAction}
-                disabled={!suspendReason.trim() || actionLoading === suspendModal.doctorId}
+                disabled={
+                  !suspendReason.trim() ||
+                  actionLoading === suspendModal.doctorId
+                }
                 className="rounded-xl bg-amber-800 px-5 py-2 text-xs font-bold text-white shadow hover:bg-amber-900 disabled:opacity-40"
               >
-                {actionLoading === suspendModal.doctorId ? "Suspending…" : "Confirm & Suspend Access"}
+                {actionLoading === suspendModal.doctorId
+                  ? "Suspending…"
+                  : "Confirm & Suspend Access"}
               </button>
             </div>
           </div>
@@ -662,25 +938,37 @@ export default function DoctorManagementTab() {
       {/* Doctor Cards & Meaningful Empty State */}
       {loading ? (
         <div className="flex h-48 items-center justify-center text-[#577877]">
-          <span className="material-symbols-outlined animate-spin text-3xl">sync</span>
+          <span className="material-symbols-outlined animate-spin text-3xl">
+            sync
+          </span>
         </div>
       ) : paginatedDoctors.length === 0 ? (
         <div className="care-card p-12 text-center text-[#577877] space-y-2">
-          <span className="material-symbols-outlined text-4xl text-[#577877]/60">badge</span>
-          <h3 className="text-base font-bold text-[#162623]">No Clinicians Found</h3>
+          <span className="material-symbols-outlined text-4xl text-[#577877]/60">
+            badge
+          </span>
+          <h3 className="text-base font-bold text-[#162623]">
+            No Clinicians Found
+          </h3>
           <p className="text-xs max-w-sm mx-auto">
-            No doctors match your filter <strong>"{filter}"</strong> or query <strong>"{searchQuery}"</strong>.
+            No doctors match your filter <strong>"{filter}"</strong> or query{" "}
+            <strong>"{searchQuery}"</strong>.
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           <div className="grid gap-4">
             {paginatedDoctors.map((doc, idx) => (
-              <div key={`${doc.id || doc.user_id || 'doc'}-${idx}`} className="care-card p-5 transition hover:border-[#25836F]/40">
+              <div
+                key={`${doc.id || doc.user_id || "doc"}-${idx}`}
+                className="care-card p-5 transition hover:border-[#25836F]/40"
+              >
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-base font-bold text-[#162623]">{doc.full_name}</h3>
+                      <h3 className="text-base font-bold text-[#162623]">
+                        {doc.full_name}
+                      </h3>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                           doc.approval_status === "approved"
@@ -704,31 +992,63 @@ export default function DoctorManagementTab() {
                     </div>
 
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#577877]">
-                      <div><strong>Specialty:</strong> {doc.specialty}</div>
-                      <div><strong>Reg #:</strong> {doc.registration_number}</div>
-                      <div><strong>Council:</strong> {doc.medical_council || "N/A"}</div>
-                      <div><strong>State:</strong> {doc.state_of_practice || doc.state || "N/A"}</div>
-                      {doc.date_of_birth && <div><strong>DOB:</strong> {doc.date_of_birth}</div>}
-                      {doc.gender && <div><strong>Gender:</strong> {doc.gender}</div>}
-                      <div><strong>Clinic:</strong> {doc.clinic_name}</div>
+                      <div>
+                        <strong>Specialty:</strong> {doc.specialty}
+                      </div>
+                      <div>
+                        <strong>Reg #:</strong> {doc.registration_number}
+                      </div>
+                      <div>
+                        <strong>Council:</strong> {doc.medical_council || "N/A"}
+                      </div>
+                      <div>
+                        <strong>State:</strong>{" "}
+                        {doc.state_of_practice || doc.state || "N/A"}
+                      </div>
+                      {doc.date_of_birth && (
+                        <div>
+                          <strong>DOB:</strong> {doc.date_of_birth}
+                        </div>
+                      )}
+                      {doc.gender && (
+                        <div>
+                          <strong>Gender:</strong> {doc.gender}
+                        </div>
+                      )}
+                      <div>
+                        <strong>Clinic:</strong> {doc.clinic_name}
+                      </div>
                     </div>
 
                     {/* Statutory Verification Status Badge & ABDM ID */}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {doc.verification_status === "verified_active" && doc.verification_details?.status === "VERIFIED_ACTIVE" ? (
+                      {doc.verification_status === "verified_active" &&
+                      doc.verification_details?.status === "VERIFIED_ACTIVE" ? (
                         <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 border border-emerald-200">
-                          <span className="material-symbols-outlined text-xs text-emerald-600">verified</span>
-                          <span>NMC / {doc.council_code || "SMC"} Verified Active ({Math.round((doc.confidence_score || 0.95) * 100)}% match)</span>
+                          <span className="material-symbols-outlined text-xs text-emerald-600">
+                            verified
+                          </span>
+                          <span>
+                            NMC / {doc.council_code || "SMC"} Verified Active (
+                            {Math.round((doc.confidence_score || 0.95) * 100)}%
+                            match)
+                          </span>
                         </div>
                       ) : (
                         <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 border border-amber-300">
-                          <span className="material-symbols-outlined text-xs text-amber-600">warning</span>
-                          <span>NMC: Unverified in Registry (Manual Review)</span>
+                          <span className="material-symbols-outlined text-xs text-amber-600">
+                            warning
+                          </span>
+                          <span>
+                            NMC: Unverified in Registry (Manual Review)
+                          </span>
                         </div>
                       )}
                       {doc.hpr_id && (
                         <div className="inline-flex items-center gap-1 rounded-lg bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800 border border-teal-200">
-                          <span className="material-symbols-outlined text-xs text-teal-600">badge</span>
+                          <span className="material-symbols-outlined text-xs text-teal-600">
+                            badge
+                          </span>
                           <span>ABDM: {doc.hpr_id}</span>
                         </div>
                       )}
@@ -739,10 +1059,16 @@ export default function DoctorManagementTab() {
                         className="inline-flex items-center gap-1 rounded-lg border border-[#25836F]/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#25836F] hover:bg-[#F0F5F7] transition disabled:opacity-50"
                         title="Re-verify credentials against State Medical Council & National Medical Commission registers"
                       >
-                        <span className={`material-symbols-outlined text-xs ${actionLoading === doc.id ? "animate-spin" : ""}`}>
+                        <span
+                          className={`material-symbols-outlined text-xs ${actionLoading === doc.id ? "animate-spin" : ""}`}
+                        >
                           {actionLoading === doc.id ? "sync" : "refresh"}
                         </span>
-                        <span>{actionLoading === doc.id ? "Verifying…" : "Re-verify"}</span>
+                        <span>
+                          {actionLoading === doc.id
+                            ? "Verifying…"
+                            : "Re-verify"}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -758,14 +1084,21 @@ export default function DoctorManagementTab() {
                     {doc.approval_status === "pending" && (
                       <>
                         <button
-                          onClick={() => setReasonModal({ type: "approve", doctorId: doc.id })}
+                          onClick={() =>
+                            setReasonModal({
+                              type: "approve",
+                              doctorId: doc.id,
+                            })
+                          }
                           disabled={actionLoading === doc.id}
                           className="rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-800 disabled:opacity-50"
                         >
                           Approve
                         </button>
                         <button
-                          onClick={() => setReasonModal({ type: "reject", doctorId: doc.id })}
+                          onClick={() =>
+                            setReasonModal({ type: "reject", doctorId: doc.id })
+                          }
                           disabled={actionLoading === doc.id}
                           className="rounded-xl border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
                         >
@@ -805,7 +1138,8 @@ export default function DoctorManagementTab() {
           {totalPages > 1 && (
             <div className="flex items-center justify-between border-t border-[#577877]/15 pt-4 text-xs">
               <span className="text-[#577877]">
-                Showing Page {currentPage} of {totalPages} ({filteredDoctors.length} clinicians total)
+                Showing Page {currentPage} of {totalPages} (
+                {filteredDoctors.length} clinicians total)
               </span>
               <div className="flex gap-2">
                 <button
@@ -817,7 +1151,9 @@ export default function DoctorManagementTab() {
                 </button>
                 <button
                   disabled={currentPage === totalPages}
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
                   className="rounded-lg border border-[#577877]/25 px-3 py-1.5 font-semibold text-[#25836F] hover:bg-[#F0F5F7] disabled:opacity-40"
                 >
                   Next

@@ -4,7 +4,8 @@ import { doctorApi } from "../../lib/api";
 function formatPaymentLabel(raw) {
   const p = (raw || "").toLowerCase();
   if (p === "captured" || p === "success" || p === "paid") return "Paid";
-  if (p === "not_required" || p === "no_payment_required") return "No Payment Required";
+  if (p === "not_required" || p === "no_payment_required")
+    return "No Payment Required";
   if (p === "failed") return "Payment Failed";
   if (p === "refunded") return "Refunded";
   return "Payment Pending";
@@ -13,17 +14,22 @@ function formatPaymentLabel(raw) {
 function formatAptDate(startsAt) {
   if (!startsAt) return "Time not set";
   const dt = new Date(startsAt);
-  return dt.toLocaleDateString("en-US", {
-    timeZone: "Asia/Kolkata",
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }) + ", " + dt.toLocaleTimeString("en-US", {
-    timeZone: "Asia/Kolkata",
-    hour: "numeric",
-    minute: "2-digit",
-  }) + " IST";
+  return (
+    dt.toLocaleDateString("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }) +
+    ", " +
+    dt.toLocaleTimeString("en-US", {
+      timeZone: "Asia/Kolkata",
+      hour: "numeric",
+      minute: "2-digit",
+    }) +
+    " IST"
+  );
 }
 
 export default function DoctorDashboardScreen({ onNavigate }) {
@@ -49,7 +55,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
         setAppointments(Array.isArray(items) ? items : []);
         if (qData) {
           setUrgentDuty(Boolean(qData.doctor_on_duty));
-          setUrgentQueue(Array.isArray(qData.waiting_patients) ? qData.waiting_patients : []);
+          setUrgentQueue(
+            Array.isArray(qData.waiting_patients) ? qData.waiting_patients : [],
+          );
         }
         setState("ready");
       })
@@ -68,7 +76,11 @@ export default function DoctorDashboardScreen({ onNavigate }) {
         .then((qData) => {
           if (qData) {
             setUrgentDuty(Boolean(qData.doctor_on_duty));
-            setUrgentQueue(Array.isArray(qData.waiting_patients) ? qData.waiting_patients : []);
+            setUrgentQueue(
+              Array.isArray(qData.waiting_patients)
+                ? qData.waiting_patients
+                : [],
+            );
           }
         })
         .catch(() => {});
@@ -133,7 +145,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
   const upcomingCount =
     dashboard?.upcoming ??
     appointments.filter((a) =>
-      ["confirmed", "requested", "pending_payment", "checked_in"].includes(a.status),
+      ["confirmed", "requested", "pending_payment", "checked_in"].includes(
+        a.status,
+      ),
     ).length;
 
   const completedCount =
@@ -165,7 +179,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
           {/* Urgent Care Duty Switch */}
           <div className="flex items-center gap-3 bg-white p-3 rounded-2xl border border-[#577877]/15 shadow-2xs self-start sm:self-auto">
             <div className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${urgentDuty ? "bg-emerald-500 animate-pulse" : "bg-zinc-300"}`} />
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${urgentDuty ? "bg-emerald-500 animate-pulse" : "bg-zinc-300"}`}
+              />
               <span className="text-xs font-bold text-[#162623]">
                 Express Urgent Care: {urgentDuty ? "ON DUTY" : "OFF DUTY"}
               </span>
@@ -190,12 +206,17 @@ export default function DoctorDashboardScreen({ onNavigate }) {
           <div className="care-card p-6 sm:p-7 rounded-2xl bg-gradient-to-br from-emerald-50/90 to-teal-50/50 border border-emerald-300/60 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-emerald-200/60 pb-3">
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-2xl text-[#185A4D]">bolt</span>
+                <span className="material-symbols-outlined text-2xl text-[#185A4D]">
+                  bolt
+                </span>
                 <div>
                   <h2 className="font-bold text-base text-[#185A4D]">
                     Incoming Urgent Care Queue ({urgentQueue.length})
                   </h2>
-                  <p className="text-xs text-[#577877]">Instant 5-minute consultation requests waiting for clinician claim</p>
+                  <p className="text-xs text-[#577877]">
+                    Instant 5-minute consultation requests waiting for clinician
+                    claim
+                  </p>
                 </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-emerald-600 text-white font-bold text-xs animate-pulse">
@@ -205,9 +226,15 @@ export default function DoctorDashboardScreen({ onNavigate }) {
 
             {urgentQueue.length === 0 ? (
               <div className="py-6 text-center space-y-1">
-                <span className="material-symbols-outlined text-3xl text-emerald-600">check_circle</span>
-                <p className="font-bold text-xs text-[#162623]">Queue is currently clear</p>
-                <p className="text-[11px] text-[#577877]">You are on duty. Incoming patients will appear here instantly.</p>
+                <span className="material-symbols-outlined text-3xl text-emerald-600">
+                  check_circle
+                </span>
+                <p className="font-bold text-xs text-[#162623]">
+                  Queue is currently clear
+                </p>
+                <p className="text-[11px] text-[#577877]">
+                  You are on duty. Incoming patients will appear here instantly.
+                </p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -221,16 +248,25 @@ export default function DoctorDashboardScreen({ onNavigate }) {
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] uppercase">
                           Queue #{patient.queue_position}
                         </span>
-                        <span className="font-bold text-sm text-[#162623]">{patient.patient_name}</span>
+                        <span className="font-bold text-sm text-[#162623]">
+                          {patient.patient_name}
+                        </span>
                         <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px] uppercase">
                           {patient.urgency_level}
                         </span>
                       </div>
                       <p className="text-[#577877]">
-                        <span className="font-semibold text-[#162623]">Complaint:</span> {patient.chief_complaint}
+                        <span className="font-semibold text-[#162623]">
+                          Complaint:
+                        </span>{" "}
+                        {patient.chief_complaint}
                       </p>
                       <p className="text-[11px] text-[#577877]">
-                        Requested: {new Date(patient.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                        Requested:{" "}
+                        {new Date(patient.created_at).toLocaleTimeString([], {
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
                       </p>
                     </div>
 
@@ -240,8 +276,14 @@ export default function DoctorDashboardScreen({ onNavigate }) {
                       onClick={() => handleClaimUrgentCare(patient.ticket_id)}
                       className="bg-[#185A4D] hover:bg-[#12443A] text-white px-5 py-2.5 rounded-xl font-bold text-xs shadow-xs transition flex items-center justify-center gap-2 shrink-0 cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-base">videocam</span>
-                      <span>{claimingTicketId === patient.ticket_id ? "Claiming…" : "Claim & Start Video Consult"}</span>
+                      <span className="material-symbols-outlined text-base">
+                        videocam
+                      </span>
+                      <span>
+                        {claimingTicketId === patient.ticket_id
+                          ? "Claiming…"
+                          : "Claim & Start Video Consult"}
+                      </span>
                     </button>
                   </div>
                 ))}
@@ -264,7 +306,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
 
         <div className="care-card p-6 sm:p-7 rounded-2xl bg-white border border-[#577877]/15 space-y-4">
           <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
-            <h2 className="font-bold text-base text-[#162623]">Recent Consultation Schedule</h2>
+            <h2 className="font-bold text-base text-[#162623]">
+              Recent Consultation Schedule
+            </h2>
             <button
               type="button"
               onClick={() => onNavigate("doctor-appointments")}
@@ -275,11 +319,15 @@ export default function DoctorDashboardScreen({ onNavigate }) {
           </div>
 
           {appointments.length === 0 ? (
-            <p className="text-xs text-[#577877] p-4 text-center">No appointments assigned.</p>
+            <p className="text-xs text-[#577877] p-4 text-center">
+              No appointments assigned.
+            </p>
           ) : (
             <div className="space-y-3">
               {appointments.slice(0, 8).map((item, idx) => {
-                const displayRef = item.id ? `KC-APT-${item.id.slice(-6).toUpperCase()}` : "KC-APT-1001";
+                const displayRef = item.id
+                  ? `KC-APT-${item.id.slice(-6).toUpperCase()}`
+                  : "KC-APT-1001";
                 const patientName = item.patient_name || "Patient";
                 const visitType = item.type || "Follow-up Consultation";
                 const payLabel = formatPaymentLabel(item.payment_status);
@@ -291,11 +339,19 @@ export default function DoctorDashboardScreen({ onNavigate }) {
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[#577877] text-[11px]">{displayRef}</span>
-                        <span className="font-bold text-[#162623] text-sm">{patientName}</span>
+                        <span className="font-mono text-[#577877] text-[11px]">
+                          {displayRef}
+                        </span>
+                        <span className="font-bold text-[#162623] text-sm">
+                          {patientName}
+                        </span>
                       </div>
-                      <p className="text-[#25836F] font-semibold">{visitType}</p>
-                      <p className="text-[#577877]">🗓️ {formatAptDate(item.starts_at)}</p>
+                      <p className="text-[#25836F] font-semibold">
+                        {visitType}
+                      </p>
+                      <p className="text-[#577877]">
+                        🗓️ {formatAptDate(item.starts_at)}
+                      </p>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -321,12 +377,16 @@ export default function DoctorDashboardScreen({ onNavigate }) {
             className="care-card p-5 text-left rounded-2xl bg-white border border-[#577877]/15 hover:border-[#25836F] transition-all group cursor-pointer"
           >
             <div className="w-10 h-10 rounded-xl bg-[#EEF6F3] text-[#25836F] group-hover:bg-[#25836F] group-hover:text-white flex items-center justify-center transition-colors mb-3">
-              <span className="material-symbols-outlined text-xl">schedule</span>
+              <span className="material-symbols-outlined text-xl">
+                schedule
+              </span>
             </div>
             <h3 className="font-bold text-sm text-[#162623] group-hover:text-[#25836F] transition-colors">
               Manage Availability
             </h3>
-            <p className="text-xs text-[#577877] mt-1">Set consultation shifts &amp; recurring slots</p>
+            <p className="text-xs text-[#577877] mt-1">
+              Set consultation shifts &amp; recurring slots
+            </p>
           </button>
 
           <button
@@ -340,7 +400,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
             <h3 className="font-bold text-sm text-[#162623] group-hover:text-[#25836F] transition-colors">
               Patient Directory
             </h3>
-            <p className="text-xs text-[#577877] mt-1">Review medical records &amp; consultation history</p>
+            <p className="text-xs text-[#577877] mt-1">
+              Review medical records &amp; consultation history
+            </p>
           </button>
 
           <button
@@ -349,12 +411,16 @@ export default function DoctorDashboardScreen({ onNavigate }) {
             className="care-card p-5 text-left rounded-2xl bg-white border border-[#577877]/15 hover:border-[#25836F] transition-all group cursor-pointer"
           >
             <div className="w-10 h-10 rounded-xl bg-[#EEF6F3] text-[#25836F] group-hover:bg-[#25836F] group-hover:text-white flex items-center justify-center transition-colors mb-3">
-              <span className="material-symbols-outlined text-xl">calendar_month</span>
+              <span className="material-symbols-outlined text-xl">
+                calendar_month
+              </span>
             </div>
             <h3 className="font-bold text-sm text-[#162623] group-hover:text-[#25836F] transition-colors">
               Consultation Schedule
             </h3>
-            <p className="text-xs text-[#577877] mt-1">Manage upcoming &amp; completed appointments</p>
+            <p className="text-xs text-[#577877] mt-1">
+              Manage upcoming &amp; completed appointments
+            </p>
           </button>
 
           <button
@@ -363,12 +429,16 @@ export default function DoctorDashboardScreen({ onNavigate }) {
             className="care-card p-5 text-left rounded-2xl bg-white border border-[#577877]/15 hover:border-[#25836F] transition-all group cursor-pointer"
           >
             <div className="w-10 h-10 rounded-xl bg-[#EEF6F3] text-[#25836F] group-hover:bg-[#25836F] group-hover:text-white flex items-center justify-center transition-colors mb-3">
-              <span className="material-symbols-outlined text-xl">settings</span>
+              <span className="material-symbols-outlined text-xl">
+                settings
+              </span>
             </div>
             <h3 className="font-bold text-sm text-[#162623] group-hover:text-[#25836F] transition-colors">
               Clinician Profile &amp; Settings
             </h3>
-            <p className="text-xs text-[#577877] mt-1">Update fee structure &amp; clinic settings</p>
+            <p className="text-xs text-[#577877] mt-1">
+              Update fee structure &amp; clinic settings
+            </p>
           </button>
         </div>
 
@@ -383,7 +453,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
               Delivering Exceptional Remote Healthcare
             </h3>
             <p className="text-xs sm:text-sm text-[#F0F5F7]/85 max-w-xl">
-              Encrypted video consultations, digital clinical documentation, and instant prescription fulfillment for verified patients across India.
+              Encrypted video consultations, digital clinical documentation, and
+              instant prescription fulfillment for verified patients across
+              India.
             </p>
           </div>
 

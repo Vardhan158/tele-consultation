@@ -98,7 +98,11 @@ function entryModeFromLocation() {
 }
 
 export default function App() {
-  return <Suspense fallback={null}><AppContent /></Suspense>;
+  return (
+    <Suspense fallback={null}>
+      <AppContent />
+    </Suspense>
+  );
 }
 
 function AppContent() {
@@ -115,7 +119,9 @@ function AppContent() {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
-      const result = await authApi.me({ signal: controller.signal }).finally(() => clearTimeout(timeoutId));
+      const result = await authApi
+        .me({ signal: controller.signal })
+        .finally(() => clearTimeout(timeoutId));
       if (result?.authenticated) {
         setAuthenticated(true);
         let userState = { ...result };
@@ -171,7 +177,6 @@ function AppContent() {
   const routedEntryMode =
     PUBLIC_PATHS[location.pathname] ||
     (PATH_TO_TAB[location.pathname] ? "login" : entryMode);
-
 
   if (location.pathname === "/contact") return <ContactScreen />;
 
@@ -254,13 +259,11 @@ function AppContent() {
   const isDoctor = patient?.role === "doctor";
 
   // Support Agent Dashboard View
-  if (patient?.role === "support" || (patient?.role === "clinic_admin" && location.pathname === "/support")) {
-    return (
-      <SupportDashboardScreen
-        user={patient}
-        onLogout={signOut}
-      />
-    );
+  if (
+    patient?.role === "support" ||
+    (patient?.role === "clinic_admin" && location.pathname === "/support")
+  ) {
+    return <SupportDashboardScreen user={patient} onLogout={signOut} />;
   }
 
   // Prevent clinician dashboard access until clinic approval is completed
@@ -275,7 +278,11 @@ function AppContent() {
   }
 
   const renderScreen = () => {
-    if (patient?.role === "secops" || patient?.role === "security_ops" || routedTab === "secops") {
+    if (
+      patient?.role === "secops" ||
+      patient?.role === "security_ops" ||
+      routedTab === "secops"
+    ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;
     }
     if (patient?.role === "clinic_admin") {
@@ -335,7 +342,13 @@ function AppContent() {
       case "follow-up":
         return <FollowUpCareScreen onNavigate={handleNavigate} />;
       case "my-insurance":
-        return <MyInsuranceScreen onNavigate={handleNavigate} patient={patient} navParams={navParams} />;
+        return (
+          <MyInsuranceScreen
+            onNavigate={handleNavigate}
+            patient={patient}
+            navParams={navParams}
+          />
+        );
       case "payments":
         return (
           <PaymentsScreen
@@ -352,7 +365,9 @@ function AppContent() {
         return (
           <ProfileScreen
             onNavigate={handleNavigate}
-            onUserUpdate={(updates) => setPatient((prev) => (prev ? { ...prev, ...updates } : prev))}
+            onUserUpdate={(updates) =>
+              setPatient((prev) => (prev ? { ...prev, ...updates } : prev))
+            }
           />
         );
       case "consent":

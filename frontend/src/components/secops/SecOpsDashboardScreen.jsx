@@ -2,7 +2,11 @@ import React, { useState, useEffect } from "react";
 import { secopsDashboardApi } from "../../lib/api";
 import { ToastProvider, useToast } from "../common/Toast";
 
-function safeFormatDate(value, mode = "datetime", fallback = "Date unavailable") {
+function safeFormatDate(
+  value,
+  mode = "datetime",
+  fallback = "Date unavailable",
+) {
   if (!value) return fallback;
   try {
     const dt = new Date(value);
@@ -103,7 +107,7 @@ function SecOpsDashboardContent({ user, onLogout }) {
         securitySeverityFilter,
         securitySearch,
         securityEventTypeFilter,
-        securityStatusFilter
+        securityStatusFilter,
       );
       setSecurityEvents(data.events || []);
       setThreatMetrics(data.threat_metrics);
@@ -117,7 +121,10 @@ function SecOpsDashboardContent({ user, onLogout }) {
   const handleUpdateSecurityEvent = async (id, updates) => {
     try {
       await secopsDashboardApi.updateSecurityEvent(id, updates);
-      addToast(`Security event updated (${updates.status || "Updated"})`, "success");
+      addToast(
+        `Security event updated (${updates.status || "Updated"})`,
+        "success",
+      );
       loadSecurity();
       setSelectedSecurityEvent(null);
     } catch (err) {
@@ -135,7 +142,7 @@ function SecOpsDashboardContent({ user, onLogout }) {
         auditAction,
         auditResource,
         auditResultFilter,
-        auditCorrelationId
+        auditCorrelationId,
       );
       setAuditLogs(data.items || []);
     } catch (err) {
@@ -220,7 +227,11 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
   const handleSecurityAction = async (user_id, action, reason) => {
     try {
-      await secopsDashboardApi.executeSecurityAction({ user_id, action, reason });
+      await secopsDashboardApi.executeSecurityAction({
+        user_id,
+        action,
+        reason,
+      });
       addToast(`Security mitigation '${action}' executed`, "success");
       loadSecurity();
     } catch (err) {
@@ -234,7 +245,14 @@ function SecOpsDashboardContent({ user, onLogout }) {
       await secopsDashboardApi.createIncident(newIncidentForm);
       addToast("Incident record created", "success");
       setShowCreateIncidentModal(false);
-      setNewIncidentForm({ title: "", description: "", severity: "HIGH", category: "infrastructure", destination_team: "Engineering", linked_support_ticket_id: "" });
+      setNewIncidentForm({
+        title: "",
+        description: "",
+        severity: "HIGH",
+        category: "infrastructure",
+        destination_team: "Engineering",
+        linked_support_ticket_id: "",
+      });
       loadIncidents();
     } catch (err) {
       addToast(err.message || "Failed to create incident", "error");
@@ -271,15 +289,20 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
     const existingLinks = selectedIncident.linked_support_tickets || [];
     if (existingLinks.includes(ticketId)) {
-      setLinkTicketError(`Support Ticket #${ticketId} is already linked to this incident.`);
+      setLinkTicketError(
+        `Support Ticket #${ticketId} is already linked to this incident.`,
+      );
       return;
     }
 
     setIsLinkingTicket(true);
     try {
-      const updated = await secopsDashboardApi.updateIncident(selectedIncident.id, {
-        link_support_ticket_id: ticketId,
-      });
+      const updated = await secopsDashboardApi.updateIncident(
+        selectedIncident.id,
+        {
+          link_support_ticket_id: ticketId,
+        },
+      );
       setSelectedIncident(updated);
       setShowLinkTicketModal(false);
       setLinkTicketIdInput("");
@@ -312,10 +335,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
     setIsSavingMitigation(true);
     try {
-      const updated = await secopsDashboardApi.updateIncident(selectedIncident.id, {
-        mitigation_action: desc,
-        status: "MITIGATING",
-      });
+      const updated = await secopsDashboardApi.updateIncident(
+        selectedIncident.id,
+        {
+          mitigation_action: desc,
+          status: "MITIGATING",
+        },
+      );
       setSelectedIncident(updated);
       setShowMitigationModal(false);
       setMitigationActionInput("");
@@ -330,8 +356,10 @@ function SecOpsDashboardContent({ user, onLogout }) {
   };
 
   // Resolve Incident Modal State
-  const [showResolveIncidentModal, setShowResolveIncidentModal] = useState(false);
-  const [incidentResolutionSummary, setIncidentResolutionSummary] = useState("");
+  const [showResolveIncidentModal, setShowResolveIncidentModal] =
+    useState(false);
+  const [incidentResolutionSummary, setIncidentResolutionSummary] =
+    useState("");
   const [resolveIncidentError, setResolveIncidentError] = useState("");
   const [isResolvingIncident, setIsResolvingIncident] = useState(false);
 
@@ -340,7 +368,9 @@ function SecOpsDashboardContent({ user, onLogout }) {
     setResolveIncidentError("");
     const summary = incidentResolutionSummary.trim();
     if (!summary) {
-      setResolveIncidentError("Resolution Summary is required to resolve this incident.");
+      setResolveIncidentError(
+        "Resolution Summary is required to resolve this incident.",
+      );
       return;
     }
 
@@ -348,10 +378,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
     setIsResolvingIncident(true);
     try {
-      const updated = await secopsDashboardApi.updateIncident(selectedIncident.id, {
-        status: "RESOLVED",
-        resolution_summary: summary,
-      });
+      const updated = await secopsDashboardApi.updateIncident(
+        selectedIncident.id,
+        {
+          status: "RESOLVED",
+          resolution_summary: summary,
+        },
+      );
       setSelectedIncident(updated);
       setShowResolveIncidentModal(false);
       setIncidentResolutionSummary("");
@@ -359,14 +392,17 @@ function SecOpsDashboardContent({ user, onLogout }) {
       addToast("Operational incident resolved successfully.", "success");
       loadIncidents();
     } catch (err) {
-      setResolveIncidentError(err.message || "Failed to resolve operational incident.");
+      setResolveIncidentError(
+        err.message || "Failed to resolve operational incident.",
+      );
     } finally {
       setIsResolvingIncident(false);
     }
   };
 
   // Schedule Provider Maintenance Modal State
-  const [selectedMaintenanceProvider, setSelectedMaintenanceProvider] = useState(null);
+  const [selectedMaintenanceProvider, setSelectedMaintenanceProvider] =
+    useState(null);
   const [maintenanceReasonInput, setMaintenanceReasonInput] = useState("");
   const [maintenanceStartTime, setMaintenanceStartTime] = useState("");
   const [maintenanceEndTime, setMaintenanceEndTime] = useState("");
@@ -393,7 +429,10 @@ function SecOpsDashboardContent({ user, onLogout }) {
         scheduled_start_time: maintenanceStartTime || undefined,
         expected_end_time: maintenanceEndTime || undefined,
       });
-      addToast(`Maintenance scheduled for ${selectedMaintenanceProvider.provider_name}`, "success");
+      addToast(
+        `Maintenance scheduled for ${selectedMaintenanceProvider.provider_name}`,
+        "success",
+      );
       setSelectedMaintenanceProvider(null);
       setMaintenanceReasonInput("");
       setMaintenanceStartTime("");
@@ -410,7 +449,10 @@ function SecOpsDashboardContent({ user, onLogout }) {
   const handleTriggerBackup = async () => {
     try {
       await secopsDashboardApi.triggerBackup();
-      addToast("Manual database snapshot backup triggered successfully", "success");
+      addToast(
+        "Manual database snapshot backup triggered successfully",
+        "success",
+      );
       loadBackups();
     } catch (err) {
       addToast(err.message || "Failed to trigger backup", "error");
@@ -421,9 +463,18 @@ function SecOpsDashboardContent({ user, onLogout }) {
     e.preventDefault();
     try {
       await secopsDashboardApi.createRecoveryRequest(newRecoveryForm);
-      addToast("Controlled recovery request submitted for independent approval", "success");
+      addToast(
+        "Controlled recovery request submitted for independent approval",
+        "success",
+      );
       setShowRecoveryModal(false);
-      setNewRecoveryForm({ target_service: "MongoDB Atlas Cluster", recovery_point: "", target_environment: "Staging", reason: "", expected_impact: "" });
+      setNewRecoveryForm({
+        target_service: "MongoDB Atlas Cluster",
+        recovery_point: "",
+        target_environment: "Staging",
+        reason: "",
+        expected_impact: "",
+      });
       loadBackups();
     } catch (err) {
       addToast(err.message || "Failed to create recovery request", "error");
@@ -467,7 +518,11 @@ function SecOpsDashboardContent({ user, onLogout }) {
     { id: "audit", label: "Access & Audit Logs", icon: "policy" },
     { id: "incidents", label: "Incident Management", icon: "warning" },
     { id: "providers", label: "Provider Outages", icon: "cloud_sync" },
-    { id: "backups", label: "Backup & Recovery", icon: "settings_backup_restore" },
+    {
+      id: "backups",
+      label: "Backup & Recovery",
+      icon: "settings_backup_restore",
+    },
     { id: "alerts", label: "Operational Alerts", icon: "notifications_active" },
   ];
 
@@ -478,7 +533,9 @@ function SecOpsDashboardContent({ user, onLogout }) {
         <div className="w-full h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="size-9 rounded-xl bg-[#20C7A7] text-[#123D35] flex items-center justify-center font-bold shadow-xs">
-              <span className="material-symbols-outlined text-xl">shield_person</span>
+              <span className="material-symbols-outlined text-xl">
+                shield_person
+              </span>
             </div>
             <div>
               <h1 className="text-lg font-bold leading-none tracking-tight flex items-center gap-2 text-white">
@@ -487,16 +544,24 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   Security &amp; Operations
                 </span>
               </h1>
-              <p className="text-xs text-[#20C7A7]/80 mt-0.5">Centralized Platform Reliability &amp; Threat Defense</p>
+              <p className="text-xs text-[#20C7A7]/80 mt-0.5">
+                Centralized Platform Reliability &amp; Threat Defense
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-4 text-xs">
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#176354] border border-[#20C7A7]/30 text-white">
-              <span className="material-symbols-outlined text-base text-[#20C7A7]">admin_panel_settings</span>
+              <span className="material-symbols-outlined text-base text-[#20C7A7]">
+                admin_panel_settings
+              </span>
               <div>
-                <p className="font-bold text-white">{user?.full_name || user?.user_id || "Security Analyst"}</p>
-                <p className="text-[10px] text-[#20C7A7] uppercase tracking-wider">{user?.role || "secops"}</p>
+                <p className="font-bold text-white">
+                  {user?.full_name || user?.user_id || "Security Analyst"}
+                </p>
+                <p className="text-[10px] text-[#20C7A7] uppercase tracking-wider">
+                  {user?.role || "secops"}
+                </p>
               </div>
             </div>
             {onLogout && (
@@ -525,8 +590,12 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     : "border-transparent text-white/80 hover:text-white hover:bg-white/5"
                 }`}
               >
-                <span className="material-symbols-outlined text-base shrink-0">{tab.icon}</span>
-                <span className="whitespace-nowrap leading-none">{tab.label}</span>
+                <span className="material-symbols-outlined text-base shrink-0">
+                  {tab.icon}
+                </span>
+                <span className="whitespace-nowrap leading-none">
+                  {tab.label}
+                </span>
               </button>
             ))}
           </div>
@@ -535,7 +604,6 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
       {/* Main View Area */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-
         {/* SCREEN 1: SYSTEM HEALTH */}
         {activeTab === "health" && (
           <div className="space-y-6 animate-in fade-in duration-200">
@@ -543,10 +611,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-white p-4 rounded-2xl border border-[#577877]/15 shadow-xs flex justify-between items-center">
               <div>
                 <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#295255]">monitor_heart</span>
+                  <span className="material-symbols-outlined text-[#295255]">
+                    monitor_heart
+                  </span>
                   Platform System Health Observability
                 </h3>
-                <p className="text-xs text-[#577877]">Real-time liveness and readiness monitoring across Kaizen Care infrastructure.</p>
+                <p className="text-xs text-[#577877]">
+                  Real-time liveness and readiness monitoring across Kaizen Care
+                  infrastructure.
+                </p>
               </div>
               <button
                 type="button"
@@ -559,64 +632,114 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
             {/* Health Overview Cards */}
             {healthLoading ? (
-              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">Loading real-time system health metrics…</div>
-            ) : healthData && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
-                    <p className="text-[#577877] font-medium">Overall System Status</p>
-                    <p className={`text-xl font-bold uppercase ${healthData.overall_status === "Healthy" ? "text-emerald-700" : "text-amber-700"}`}>
-                      {healthData.overall_status}
-                    </p>
-                    <p className="text-[10px] text-[#577877]">Last checked: {safeFormatDate(healthData.last_checked, "time")}</p>
-                  </div>
-
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
-                    <p className="text-[#577877] font-medium">FastAPI Backend Latency</p>
-                    <p className="text-xl font-bold text-[#162623]">{healthData.api_response_time_ms} ms</p>
-                    <p className="text-[10px] text-emerald-700 font-semibold">Error rate: {healthData.api_error_rate_pct}%</p>
-                  </div>
-
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
-                    <p className="text-[#577877] font-medium">MongoDB Atlas Latency</p>
-                    <p className="text-xl font-bold text-[#162623]">{healthData.database?.latency_ms} ms</p>
-                    <p className="text-[10px] text-emerald-700 font-semibold">Status: {healthData.database?.status}</p>
-                  </div>
-
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
-                    <p className="text-[#577877] font-medium">Active Video Visits</p>
-                    <p className="text-xl font-bold text-[#295255]">{healthData.active_consultations}</p>
-                    <p className="text-[10px] text-[#577877]">WebRTC Signaling: Healthy</p>
-                  </div>
-                </div>
-
-                {/* Component Cards Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-3">
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-[#162623] text-sm">React Frontend</span>
-                      <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold uppercase">Healthy</span>
-                    </div>
-                    <p className="text-xs text-[#577877]">Vite Client SPA bundle serving on port 5173 / Production dist.</p>
-                  </div>
-
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-3">
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-[#162623] text-sm">FastAPI Application Server</span>
-                      <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold uppercase">Healthy</span>
-                    </div>
-                    <p className="text-xs text-[#577877]">Async ASGI server, JWT/Session Auth, CORS &amp; Rate Limiter.</p>
-                  </div>
-
-                  <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-3">
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-[#162623] text-sm">MongoDB Database</span>
-                      <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold uppercase">Connected</span>
-                    </div>
-                    <p className="text-xs text-[#577877]">Document persistence, compound indexes &amp; replica ping 4.2ms.</p>
-                  </div>
-                </div>
+              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">
+                Loading real-time system health metrics…
               </div>
+            ) : (
+              healthData && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
+                      <p className="text-[#577877] font-medium">
+                        Overall System Status
+                      </p>
+                      <p
+                        className={`text-xl font-bold uppercase ${healthData.overall_status === "Healthy" ? "text-emerald-700" : "text-amber-700"}`}
+                      >
+                        {healthData.overall_status}
+                      </p>
+                      <p className="text-[10px] text-[#577877]">
+                        Last checked:{" "}
+                        {safeFormatDate(healthData.last_checked, "time")}
+                      </p>
+                    </div>
+
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
+                      <p className="text-[#577877] font-medium">
+                        FastAPI Backend Latency
+                      </p>
+                      <p className="text-xl font-bold text-[#162623]">
+                        {healthData.api_response_time_ms} ms
+                      </p>
+                      <p className="text-[10px] text-emerald-700 font-semibold">
+                        Error rate: {healthData.api_error_rate_pct}%
+                      </p>
+                    </div>
+
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
+                      <p className="text-[#577877] font-medium">
+                        MongoDB Atlas Latency
+                      </p>
+                      <p className="text-xl font-bold text-[#162623]">
+                        {healthData.database?.latency_ms} ms
+                      </p>
+                      <p className="text-[10px] text-emerald-700 font-semibold">
+                        Status: {healthData.database?.status}
+                      </p>
+                    </div>
+
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-1">
+                      <p className="text-[#577877] font-medium">
+                        Active Video Visits
+                      </p>
+                      <p className="text-xl font-bold text-[#295255]">
+                        {healthData.active_consultations}
+                      </p>
+                      <p className="text-[10px] text-[#577877]">
+                        WebRTC Signaling: Healthy
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Component Cards Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-3">
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-[#162623] text-sm">
+                          React Frontend
+                        </span>
+                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold uppercase">
+                          Healthy
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#577877]">
+                        Vite Client SPA bundle serving on port 5173 / Production
+                        dist.
+                      </p>
+                    </div>
+
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-3">
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-[#162623] text-sm">
+                          FastAPI Application Server
+                        </span>
+                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold uppercase">
+                          Healthy
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#577877]">
+                        Async ASGI server, JWT/Session Auth, CORS &amp; Rate
+                        Limiter.
+                      </p>
+                    </div>
+
+                    <div className="p-5 bg-white rounded-2xl border border-[#577877]/15 shadow-xs space-y-3">
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-[#162623] text-sm">
+                          MongoDB Database
+                        </span>
+                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold uppercase">
+                          Connected
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#577877]">
+                        Document persistence, compound indexes &amp; replica
+                        ping 4.2ms.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )
             )}
           </div>
         )}
@@ -629,10 +752,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-2 border-b border-[#577877]/15">
                 <div>
                   <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#295255]">shield_lock</span>
+                    <span className="material-symbols-outlined text-[#295255]">
+                      shield_lock
+                    </span>
                     Security Threat Detection &amp; Monitoring
                   </h3>
-                  <p className="text-xs text-[#577877]">Detect brute force, unauthorized API access, MFA spikes, and execute security mitigations.</p>
+                  <p className="text-xs text-[#577877]">
+                    Detect brute force, unauthorized API access, MFA spikes, and
+                    execute security mitigations.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -700,28 +828,47 @@ function SecOpsDashboardContent({ user, onLogout }) {
             {threatMetrics && (
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-xs">
                 <div className="p-4 bg-white rounded-xl border border-[#577877]/15 shadow-xs space-y-1">
-                  <p className="text-[#577877] font-medium">Active Threat Level</p>
-                  <p className={`text-xl font-bold uppercase ${
-                    threatMetrics.active_threat_level === "HIGH" ? "text-red-700" :
-                    threatMetrics.active_threat_level === "MEDIUM" ? "text-amber-700" : "text-emerald-700"
-                  }`}>
+                  <p className="text-[#577877] font-medium">
+                    Active Threat Level
+                  </p>
+                  <p
+                    className={`text-xl font-bold uppercase ${
+                      threatMetrics.active_threat_level === "HIGH"
+                        ? "text-red-700"
+                        : threatMetrics.active_threat_level === "MEDIUM"
+                          ? "text-amber-700"
+                          : "text-emerald-700"
+                    }`}
+                  >
                     {threatMetrics.active_threat_level}
                   </p>
                 </div>
 
                 <div className="p-4 bg-white rounded-xl border border-[#577877]/15 shadow-xs space-y-1">
-                  <p className="text-[#577877] font-medium">Failed Logins (24h)</p>
-                  <p className="text-xl font-bold text-[#162623]">{threatMetrics.failed_logins_24h}</p>
+                  <p className="text-[#577877] font-medium">
+                    Failed Logins (24h)
+                  </p>
+                  <p className="text-xl font-bold text-[#162623]">
+                    {threatMetrics.failed_logins_24h}
+                  </p>
                 </div>
 
                 <div className="p-4 bg-white rounded-xl border border-[#577877]/15 shadow-xs space-y-1">
-                  <p className="text-[#577877] font-medium">MFA Challenge Failures</p>
-                  <p className="text-xl font-bold text-[#162623]">{threatMetrics.mfa_challenge_failures}</p>
+                  <p className="text-[#577877] font-medium">
+                    MFA Challenge Failures
+                  </p>
+                  <p className="text-xl font-bold text-[#162623]">
+                    {threatMetrics.mfa_challenge_failures}
+                  </p>
                 </div>
 
                 <div className="p-4 bg-white rounded-xl border border-[#577877]/15 shadow-xs space-y-1">
-                  <p className="text-[#577877] font-medium">Blocked IP Throttles</p>
-                  <p className="text-xl font-bold text-[#162623]">{threatMetrics.blocked_ips_count}</p>
+                  <p className="text-[#577877] font-medium">
+                    Blocked IP Throttles
+                  </p>
+                  <p className="text-xl font-bold text-[#162623]">
+                    {threatMetrics.blocked_ips_count}
+                  </p>
                 </div>
               </div>
             )}
@@ -729,9 +876,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
             {/* Security Events Table (PRD Section 6.3) */}
             <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden shadow-xs">
               {securityLoading ? (
-                <div className="p-12 text-center text-[#577877]">Evaluating security detection rules…</div>
+                <div className="p-12 text-center text-[#577877]">
+                  Evaluating security detection rules…
+                </div>
               ) : securityEvents.length === 0 ? (
-                <div className="p-12 text-center text-[#577877]">No security threat events match specified criteria.</div>
+                <div className="p-12 text-center text-[#577877]">
+                  No security threat events match specified criteria.
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -750,27 +901,58 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     </thead>
                     <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
                       {securityEvents.map((evt) => (
-                        <tr key={evt.id || evt.event_id} className="hover:bg-[#F9FBFA]">
-                          <td className="px-6 py-4 font-mono font-bold text-[#295255]">{evt.event_id || evt.id?.slice(0, 14)}</td>
-                          <td className="px-6 py-4 text-[#577877]">{safeFormatDate(evt.timestamp || evt.created_at)}</td>
-                          <td className="px-6 py-4 font-medium text-[#162623]">{evt.event_type || "Authentication"}</td>
+                        <tr
+                          key={evt.id || evt.event_id}
+                          className="hover:bg-[#F9FBFA]"
+                        >
+                          <td className="px-6 py-4 font-mono font-bold text-[#295255]">
+                            {evt.event_id || evt.id?.slice(0, 14)}
+                          </td>
+                          <td className="px-6 py-4 text-[#577877]">
+                            {safeFormatDate(evt.timestamp || evt.created_at)}
+                          </td>
+                          <td className="px-6 py-4 font-medium text-[#162623]">
+                            {evt.event_type || "Authentication"}
+                          </td>
                           <td className="px-6 py-4">
-                            <span className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
-                              evt.severity === "Critical" || evt.severity === "CRITICAL" ? "bg-red-100 text-red-800 border border-red-200" :
-                              evt.severity === "High" || evt.severity === "HIGH" ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
-                            }`}>
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                                evt.severity === "Critical" ||
+                                evt.severity === "CRITICAL"
+                                  ? "bg-red-100 text-red-800 border border-red-200"
+                                  : evt.severity === "High" ||
+                                      evt.severity === "HIGH"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-blue-100 text-blue-800"
+                              }`}
+                            >
                               {evt.severity}
                             </span>
                           </td>
-                          <td className="px-6 py-4 font-mono text-[#162623]">{evt.actor?.name || evt.actor?.id || evt.actor_id || "System"}</td>
-                          <td className="px-6 py-4 font-mono text-[#577877]">{evt.resource || evt.target_id || "User Auth"}</td>
-                          <td className="px-6 py-4 text-[#577877] font-mono text-[11px]">{evt.detection_rule || "brute_force_rule"}</td>
+                          <td className="px-6 py-4 font-mono text-[#162623]">
+                            {evt.actor?.name ||
+                              evt.actor?.id ||
+                              evt.actor_id ||
+                              "System"}
+                          </td>
+                          <td className="px-6 py-4 font-mono text-[#577877]">
+                            {evt.resource || evt.target_id || "User Auth"}
+                          </td>
+                          <td className="px-6 py-4 text-[#577877] font-mono text-[11px]">
+                            {evt.detection_rule || "brute_force_rule"}
+                          </td>
                           <td className="px-6 py-4">
-                            <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                              evt.status === "New" || evt.status === "NEW" ? "bg-amber-100 text-amber-800" :
-                              evt.status === "Dismissed" ? "bg-zinc-100 text-zinc-600" :
-                              evt.status === "Escalated" ? "bg-purple-100 text-purple-800" : "bg-blue-100 text-blue-800"
-                            }`}>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                                evt.status === "New" || evt.status === "NEW"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : evt.status === "Dismissed"
+                                    ? "bg-zinc-100 text-zinc-600"
+                                    : evt.status === "Escalated"
+                                      ? "bg-purple-100 text-purple-800"
+                                      : "bg-blue-100 text-blue-800"
+                              }`}
+                            >
                               {evt.status || "New"}
                             </span>
                           </td>
@@ -801,10 +983,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-2 border-b border-[#577877]/15">
                 <div>
                   <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#295255]">policy</span>
+                    <span className="material-symbols-outlined text-[#295255]">
+                      policy
+                    </span>
                     Access &amp; Audit Trail Search
                   </h3>
-                  <p className="text-xs text-[#577877]">Auditable record of who performed an action, what was affected, when it happened, and the outcome.</p>
+                  <p className="text-xs text-[#577877]">
+                    Auditable record of who performed an action, what was
+                    affected, when it happened, and the outcome.
+                  </p>
                 </div>
 
                 <button
@@ -812,20 +999,30 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   onClick={async () => {
                     try {
                       const res = await secopsDashboardApi.exportAuditLogs();
-                      const blob = new Blob([res.csv_data], { type: "text/csv;charset=utf-8;" });
+                      const blob = new Blob([res.csv_data], {
+                        type: "text/csv;charset=utf-8;",
+                      });
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement("a");
                       a.href = url;
                       a.download = res.filename;
                       a.click();
-                      addToast("Audit log exported to CSV and recorded in audit trail", "success");
+                      addToast(
+                        "Audit log exported to CSV and recorded in audit trail",
+                        "success",
+                      );
                     } catch (err) {
-                      addToast(err.message || "Failed to export audit log", "error");
+                      addToast(
+                        err.message || "Failed to export audit log",
+                        "error",
+                      );
                     }
                   }}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-[#295255] hover:bg-[#1f3d3f] text-white rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition shadow-xs"
                 >
-                  <span className="material-symbols-outlined text-base">download</span>
+                  <span className="material-symbols-outlined text-base">
+                    download
+                  </span>
                   <span>Export Authorized Audit CSV</span>
                 </button>
               </div>
@@ -903,9 +1100,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
             {/* Audit Table (PRD Section 7.4) */}
             <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden shadow-xs">
               {auditLoading ? (
-                <div className="p-12 text-center text-[#577877]">Querying access &amp; audit log records…</div>
+                <div className="p-12 text-center text-[#577877]">
+                  Querying access &amp; audit log records…
+                </div>
               ) : auditLogs.length === 0 ? (
-                <div className="p-12 text-center text-[#577877]">No audit log records match specified criteria.</div>
+                <div className="p-12 text-center text-[#577877]">
+                  No audit log records match specified criteria.
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -922,24 +1123,43 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     </thead>
                     <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
                       {auditLogs.map((log) => (
-                        <tr key={log.audit_id || log.id} className="hover:bg-[#F9FBFA]">
-                          <td className="px-6 py-4 font-mono font-bold text-[#295255]">{log.audit_id || log.id?.slice(0, 14)}</td>
-                          <td className="px-6 py-4 text-[#577877]">{safeFormatDate(log.timestamp || log.created_at)}</td>
-                          <td className="px-6 py-4">
-                            <p className="font-semibold text-[#162623]">{log.actor_name || log.actor_id}</p>
-                            <p className="text-[10px] text-[#577877] uppercase font-mono">{log.actor_role || "user"}</p>
+                        <tr
+                          key={log.audit_id || log.id}
+                          className="hover:bg-[#F9FBFA]"
+                        >
+                          <td className="px-6 py-4 font-mono font-bold text-[#295255]">
+                            {log.audit_id || log.id?.slice(0, 14)}
                           </td>
-                          <td className="px-6 py-4 font-semibold text-[#162623]">{log.action}</td>
+                          <td className="px-6 py-4 text-[#577877]">
+                            {safeFormatDate(log.timestamp || log.created_at)}
+                          </td>
+                          <td className="px-6 py-4">
+                            <p className="font-semibold text-[#162623]">
+                              {log.actor_name || log.actor_id}
+                            </p>
+                            <p className="text-[10px] text-[#577877] uppercase font-mono">
+                              {log.actor_role || "user"}
+                            </p>
+                          </td>
+                          <td className="px-6 py-4 font-semibold text-[#162623]">
+                            {log.action}
+                          </td>
                           <td className="px-6 py-4">
                             <span className="px-2 py-0.5 bg-zinc-100 text-zinc-700 rounded font-semibold uppercase text-[10px]">
                               {log.resource_type || "Other"}
                             </span>
-                            <p className="text-[10px] text-[#577877] font-mono mt-0.5">{log.resource_id || "—"}</p>
+                            <p className="text-[10px] text-[#577877] font-mono mt-0.5">
+                              {log.resource_id || "—"}
+                            </p>
                           </td>
                           <td className="px-6 py-4">
-                            <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                              log.result === "Success" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
-                            }`}>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                                log.result === "Success"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-red-100 text-red-800"
+                              }`}
+                            >
                               {log.result}
                             </span>
                           </td>
@@ -973,10 +1193,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-white p-4 rounded-2xl border border-[#577877]/15 shadow-xs flex justify-between items-center">
               <div>
                 <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#295255]">warning</span>
+                  <span className="material-symbols-outlined text-[#295255]">
+                    warning
+                  </span>
                   Technical &amp; Security Incident Management (PRD Section 8)
                 </h3>
-                <p className="text-xs text-[#577877]">Manage incident lifecycle from detection through recovery and documented closure.</p>
+                <p className="text-xs text-[#577877]">
+                  Manage incident lifecycle from detection through recovery and
+                  documented closure.
+                </p>
               </div>
               <button
                 type="button"
@@ -991,9 +1216,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
               {/* Incident List */}
               <div className="lg:col-span-1 bg-white rounded-2xl border border-[#577877]/15 p-4 space-y-2 max-h-[650px] overflow-y-auto shadow-xs">
                 {incidentsLoading ? (
-                  <p className="text-xs text-[#577877] py-6 text-center">Loading incident records…</p>
+                  <p className="text-xs text-[#577877] py-6 text-center">
+                    Loading incident records…
+                  </p>
                 ) : incidents.length === 0 ? (
-                  <p className="text-xs text-[#577877] py-6 text-center">No active incident records found.</p>
+                  <p className="text-xs text-[#577877] py-6 text-center">
+                    No active incident records found.
+                  </p>
                 ) : (
                   incidents.map((inc) => (
                     <div
@@ -1006,18 +1235,33 @@ function SecOpsDashboardContent({ user, onLogout }) {
                       }`}
                     >
                       <div className="flex justify-between items-center">
-                        <span className="font-mono text-xs font-bold text-[#295255]">{inc.id}</span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
-                          inc.severity === "SEV-1" || inc.severity === "CRITICAL" ? "bg-red-100 text-red-800 border border-red-200" :
-                          inc.severity === "SEV-2" || inc.severity === "HIGH" ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
-                        }`}>
+                        <span className="font-mono text-xs font-bold text-[#295255]">
+                          {inc.id}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                            inc.severity === "SEV-1" ||
+                            inc.severity === "CRITICAL"
+                              ? "bg-red-100 text-red-800 border border-red-200"
+                              : inc.severity === "SEV-2" ||
+                                  inc.severity === "HIGH"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-blue-100 text-blue-800"
+                          }`}
+                        >
                           {inc.severity}
                         </span>
                       </div>
-                      <h4 className="font-bold text-sm text-[#162623] mt-1">{inc.title}</h4>
+                      <h4 className="font-bold text-sm text-[#162623] mt-1">
+                        {inc.title}
+                      </h4>
                       <div className="flex justify-between items-center text-xs text-[#577877] mt-2">
-                        <span className="capitalize font-semibold text-[#162623]">{inc.status}</span>
-                        <span className="font-mono text-[10px]">{inc.category?.replace("_", " ")}</span>
+                        <span className="capitalize font-semibold text-[#162623]">
+                          {inc.status}
+                        </span>
+                        <span className="font-mono text-[10px]">
+                          {inc.category?.replace("_", " ")}
+                        </span>
                       </div>
                     </div>
                   ))
@@ -1028,8 +1272,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
               <div className="lg:col-span-2 bg-white rounded-2xl border border-[#577877]/15 p-6 space-y-6 shadow-xs">
                 {!selectedIncident ? (
                   <div className="py-20 text-center text-[#577877] flex flex-col items-center gap-2">
-                    <span className="material-symbols-outlined text-4xl text-[#577877]/50">warning</span>
-                    <p className="text-sm font-medium">Select an incident record to review investigation, recovery timeline &amp; actions</p>
+                    <span className="material-symbols-outlined text-4xl text-[#577877]/50">
+                      warning
+                    </span>
+                    <p className="text-sm font-medium">
+                      Select an incident record to review investigation,
+                      recovery timeline &amp; actions
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-6 text-xs">
@@ -1037,16 +1286,35 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b border-[#577877]/15">
                       <div>
                         <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className="font-mono text-xs font-bold text-[#295255]">{selectedIncident.id}</span>
-                          <span className={`text-xs font-bold px-2.5 py-0.5 rounded uppercase ${
-                            selectedIncident.severity === "SEV-1" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"
-                          }`}>
+                          <span className="font-mono text-xs font-bold text-[#295255]">
+                            {selectedIncident.id}
+                          </span>
+                          <span
+                            className={`text-xs font-bold px-2.5 py-0.5 rounded uppercase ${
+                              selectedIncident.severity === "SEV-1"
+                                ? "bg-red-100 text-red-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
                             {selectedIncident.severity}
                           </span>
-                          <span className="text-xs bg-zinc-100 text-zinc-700 px-2.5 py-0.5 rounded font-mono uppercase">{selectedIncident.category?.replace("_", " ")}</span>
+                          <span className="text-xs bg-zinc-100 text-zinc-700 px-2.5 py-0.5 rounded font-mono uppercase">
+                            {selectedIncident.category?.replace("_", " ")}
+                          </span>
                         </div>
-                        <h2 className="text-lg font-bold text-[#162623]">{selectedIncident.title}</h2>
-                        <p className="text-[#577877] mt-0.5">Assigned Team: <span className="font-semibold text-[#162623]">{selectedIncident.assigned_team || "Engineering"}</span> • Owner: <span className="font-semibold text-[#162623]">{selectedIncident.assigned_owner}</span></p>
+                        <h2 className="text-lg font-bold text-[#162623]">
+                          {selectedIncident.title}
+                        </h2>
+                        <p className="text-[#577877] mt-0.5">
+                          Assigned Team:{" "}
+                          <span className="font-semibold text-[#162623]">
+                            {selectedIncident.assigned_team || "Engineering"}
+                          </span>{" "}
+                          • Owner:{" "}
+                          <span className="font-semibold text-[#162623]">
+                            {selectedIncident.assigned_owner}
+                          </span>
+                        </p>
                       </div>
 
                       {/* Status Lifecycle Dropdown (PRD 8.2) */}
@@ -1056,10 +1324,19 @@ function SecOpsDashboardContent({ user, onLogout }) {
                           onChange={(e) => {
                             const newSt = e.target.value;
                             if (newSt === "CLOSED") {
-                              const rc = window.prompt("Closing an incident requires root cause & resolution documentation:");
-                              if (rc) handleUpdateIncident(selectedIncident.id, { status: "CLOSED", root_cause: rc, resolution_summary: rc });
+                              const rc = window.prompt(
+                                "Closing an incident requires root cause & resolution documentation:",
+                              );
+                              if (rc)
+                                handleUpdateIncident(selectedIncident.id, {
+                                  status: "CLOSED",
+                                  root_cause: rc,
+                                  resolution_summary: rc,
+                                });
                             } else {
-                              handleUpdateIncident(selectedIncident.id, { status: newSt });
+                              handleUpdateIncident(selectedIncident.id, {
+                                status: newSt,
+                              });
                             }
                           }}
                           className="px-3.5 py-2 bg-white border border-[#577877]/25 rounded-xl text-[#162623] font-bold outline-none uppercase"
@@ -1080,22 +1357,38 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     {/* Impact & Description Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="p-4 bg-[#F8FAF9] rounded-xl border border-[#577877]/15 space-y-1">
-                        <p className="text-[#577877] font-medium">Incident Description</p>
-                        <p className="text-[#162623] font-medium">{selectedIncident.description}</p>
+                        <p className="text-[#577877] font-medium">
+                          Incident Description
+                        </p>
+                        <p className="text-[#162623] font-medium">
+                          {selectedIncident.description}
+                        </p>
                       </div>
                       <div className="p-4 bg-[#F8FAF9] rounded-xl border border-[#577877]/15 space-y-1">
-                        <p className="text-[#577877] font-medium">Impact Description</p>
-                        <p className="text-[#162623] font-medium">{selectedIncident.impact_description || "Operational disruption"}</p>
+                        <p className="text-[#577877] font-medium">
+                          Impact Description
+                        </p>
+                        <p className="text-[#162623] font-medium">
+                          {selectedIncident.impact_description ||
+                            "Operational disruption"}
+                        </p>
                       </div>
                     </div>
 
                     {/* Linked Tickets & Alerts Toolbar */}
                     <div className="space-y-3 pt-2 border-t border-[#577877]/15">
-                      <h4 className="text-[#577877] font-semibold uppercase tracking-wider text-[10px]">Linked Support Tickets &amp; Alerts</h4>
+                      <h4 className="text-[#577877] font-semibold uppercase tracking-wider text-[10px]">
+                        Linked Support Tickets &amp; Alerts
+                      </h4>
                       <div className="flex flex-wrap gap-2">
                         {selectedIncident.linked_support_tickets?.map((t) => (
-                          <span key={t} className="px-3 py-1 bg-purple-100 text-purple-800 font-mono rounded-lg border border-purple-200 flex items-center gap-1">
-                            <span className="material-symbols-outlined text-xs">headset_mic</span>
+                          <span
+                            key={t}
+                            className="px-3 py-1 bg-purple-100 text-purple-800 font-mono rounded-lg border border-purple-200 flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-xs">
+                              headset_mic
+                            </span>
                             Ticket #{t}
                           </span>
                         ))}
@@ -1114,9 +1407,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     </div>
 
                     {/* Mitigation & Investigation Toolbar */}
-                    {!["RESOLVED", "CLOSED"].includes(selectedIncident.status?.toUpperCase()) && (
+                    {!["RESOLVED", "CLOSED"].includes(
+                      selectedIncident.status?.toUpperCase(),
+                    ) && (
                       <div className="space-y-3 pt-2 border-t border-[#577877]/15">
-                        <h4 className="text-[#577877] font-semibold uppercase tracking-wider text-[10px]">Mitigation &amp; Recovery Actions</h4>
+                        <h4 className="text-[#577877] font-semibold uppercase tracking-wider text-[10px]">
+                          Mitigation &amp; Recovery Actions
+                        </h4>
                         <div className="flex flex-wrap gap-2.5">
                           <button
                             type="button"
@@ -1147,18 +1444,31 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
                     {/* Chronological Timeline History */}
                     <div className="space-y-3 pt-2 border-t border-[#577877]/15">
-                      <h4 className="text-[#577877] font-semibold uppercase tracking-wider text-[10px]">Incident Audit Timeline History</h4>
+                      <h4 className="text-[#577877] font-semibold uppercase tracking-wider text-[10px]">
+                        Incident Audit Timeline History
+                      </h4>
                       {!selectedIncident.history?.length ? (
-                        <p className="text-[#577877] italic">No timeline history recorded.</p>
+                        <p className="text-[#577877] italic">
+                          No timeline history recorded.
+                        </p>
                       ) : (
                         <div className="space-y-2 max-h-48 overflow-y-auto">
                           {selectedIncident.history.map((h) => (
-                            <div key={h.id} className="p-2.5 bg-[#F8FAF9] rounded-lg border border-[#577877]/15 flex justify-between gap-3 text-[#162623]">
+                            <div
+                              key={h.id}
+                              className="p-2.5 bg-[#F8FAF9] rounded-lg border border-[#577877]/15 flex justify-between gap-3 text-[#162623]"
+                            >
                               <div>
-                                <span className="font-semibold text-[#162623]">{h.details}</span>
-                                <p className="text-[10px] text-[#577877]">Actor: {h.actor_id}</p>
+                                <span className="font-semibold text-[#162623]">
+                                  {h.details}
+                                </span>
+                                <p className="text-[10px] text-[#577877]">
+                                  Actor: {h.actor_id}
+                                </p>
                               </div>
-                              <span className="text-[10px] text-[#577877] shrink-0">{safeFormatDate(h.created_at, "time")}</span>
+                              <span className="text-[10px] text-[#577877] shrink-0">
+                                {safeFormatDate(h.created_at, "time")}
+                              </span>
                             </div>
                           ))}
                         </div>
@@ -1178,10 +1488,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-white p-4 rounded-2xl border border-[#577877]/15 shadow-xs flex justify-between items-center">
               <div>
                 <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#295255]">cloud_sync</span>
+                  <span className="material-symbols-outlined text-[#295255]">
+                    cloud_sync
+                  </span>
                   External Provider Dependency Outage Monitoring
                 </h3>
-                <p className="text-xs text-[#577877]">Monitor database, payment gateway, transactional email, video signaling, and hosting providers.</p>
+                <p className="text-xs text-[#577877]">
+                  Monitor database, payment gateway, transactional email, video
+                  signaling, and hosting providers.
+                </p>
               </div>
               <button
                 type="button"
@@ -1194,102 +1509,156 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
             {/* Provider Monitoring Table (PRD Section 9.4) */}
             {providersLoading ? (
-              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">Probing external integration status…</div>
-            ) : providersData && (
-              <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden shadow-xs">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#F8FAF9] text-[#577877] uppercase font-semibold border-b border-[#577877]/15">
-                      <tr>
-                        <th className="px-6 py-3.5">Provider Name</th>
-                        <th className="px-6 py-3.5">Category</th>
-                        <th className="px-6 py-3.5">Current Status</th>
-                        <th className="px-6 py-3.5">Latency</th>
-                        <th className="px-6 py-3.5">Failure Rate</th>
-                        <th className="px-6 py-3.5">Last Checked</th>
-                        <th className="px-6 py-3.5">Linked Incident</th>
-                        <th className="px-6 py-3.5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
-                      {providersData.providers.map((p) => (
-                        <tr key={p.provider_key} className="hover:bg-[#F9FBFA]">
-                          <td className="px-6 py-4">
-                            <div className="font-bold text-[#162623] text-sm">{p.provider_name}</div>
-                            {p.provider_status_url && (
-                              <a
-                                href={p.provider_status_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[10px] text-[#295255] hover:underline inline-flex items-center gap-1 font-mono mt-0.5"
-                              >
-                                <span>Official Status Page</span>
-                                <span className="material-symbols-outlined text-[10px]">open_in_new</span>
-                              </a>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 font-medium text-[#577877]">{p.service_category}</td>
-                          <td className="px-6 py-4">
-                            <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                              p.status === "Operational" ? "bg-emerald-100 text-emerald-800" :
-                              p.status === "Maintenance" ? "bg-blue-100 text-blue-800" :
-                              p.status === "Degraded" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"
-                            }`}>
-                              {p.status}
-                            </span>
-                            {p.status === "Maintenance" && (
-                              <div className="text-[10px] text-[#577877] font-mono mt-1 space-y-0.5">
-                                {p.scheduled_start_time && (
-                                  <p>Start: <span className="font-semibold text-[#162623]">{safeFormatDate(p.scheduled_start_time, "time")}</span></p>
-                                )}
-                                {p.expected_end_time && (
-                                  <p>End: <span className="font-semibold text-[#162623]">{safeFormatDate(p.expected_end_time, "time")}</span></p>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 font-mono font-bold text-[#162623]">{p.latency_ms} ms</td>
-                          <td className="px-6 py-4 font-mono text-[#577877]">{p.failure_rate_pct}%</td>
-                          <td className="px-6 py-4 text-[#577877] font-mono text-[11px]">{safeFormatDate(p.last_checked, "time")}</td>
-                          <td className="px-6 py-4 font-mono text-[#295255] font-bold">{p.linked_incident}</td>
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    const res = await secopsDashboardApi.probeProvider(p.provider_key);
-                                    addToast(`Integration probe on '${p.provider_name}' completed (${res.latency_ms}ms)`, "success");
-                                    loadProviders();
-                                  } catch (err) {
-                                    addToast(err.message || "Provider probe failed", "error");
-                                  }
-                                }}
-                                className="px-2.5 py-1 bg-[#EEF6F3] text-[#295255] hover:bg-[#295255] hover:text-white transition font-semibold rounded-lg cursor-pointer"
-                              >
-                                Run Probe
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedMaintenanceProvider(p);
-                                  setMaintenanceReasonInput("");
-                                  setMaintenanceStartTime(new Date().toISOString().slice(0, 16));
-                                  setMaintenanceEndTime("");
-                                  setMaintenanceError("");
-                                }}
-                                className="px-2.5 py-1 bg-white hover:bg-zinc-50 text-zinc-700 font-semibold rounded-lg border border-[#577877]/25 cursor-pointer transition"
-                              >
-                                Maintenance
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">
+                Probing external integration status…
               </div>
+            ) : (
+              providersData && (
+                <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden shadow-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#F8FAF9] text-[#577877] uppercase font-semibold border-b border-[#577877]/15">
+                        <tr>
+                          <th className="px-6 py-3.5">Provider Name</th>
+                          <th className="px-6 py-3.5">Category</th>
+                          <th className="px-6 py-3.5">Current Status</th>
+                          <th className="px-6 py-3.5">Latency</th>
+                          <th className="px-6 py-3.5">Failure Rate</th>
+                          <th className="px-6 py-3.5">Last Checked</th>
+                          <th className="px-6 py-3.5">Linked Incident</th>
+                          <th className="px-6 py-3.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
+                        {providersData.providers.map((p) => (
+                          <tr
+                            key={p.provider_key}
+                            className="hover:bg-[#F9FBFA]"
+                          >
+                            <td className="px-6 py-4">
+                              <div className="font-bold text-[#162623] text-sm">
+                                {p.provider_name}
+                              </div>
+                              {p.provider_status_url && (
+                                <a
+                                  href={p.provider_status_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[10px] text-[#295255] hover:underline inline-flex items-center gap-1 font-mono mt-0.5"
+                                >
+                                  <span>Official Status Page</span>
+                                  <span className="material-symbols-outlined text-[10px]">
+                                    open_in_new
+                                  </span>
+                                </a>
+                              )}
+                            </td>
+                            <td className="px-6 py-4 font-medium text-[#577877]">
+                              {p.service_category}
+                            </td>
+                            <td className="px-6 py-4">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                                  p.status === "Operational"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : p.status === "Maintenance"
+                                      ? "bg-blue-100 text-blue-800"
+                                      : p.status === "Degraded"
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-red-100 text-red-800"
+                                }`}
+                              >
+                                {p.status}
+                              </span>
+                              {p.status === "Maintenance" && (
+                                <div className="text-[10px] text-[#577877] font-mono mt-1 space-y-0.5">
+                                  {p.scheduled_start_time && (
+                                    <p>
+                                      Start:{" "}
+                                      <span className="font-semibold text-[#162623]">
+                                        {safeFormatDate(
+                                          p.scheduled_start_time,
+                                          "time",
+                                        )}
+                                      </span>
+                                    </p>
+                                  )}
+                                  {p.expected_end_time && (
+                                    <p>
+                                      End:{" "}
+                                      <span className="font-semibold text-[#162623]">
+                                        {safeFormatDate(
+                                          p.expected_end_time,
+                                          "time",
+                                        )}
+                                      </span>
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-6 py-4 font-mono font-bold text-[#162623]">
+                              {p.latency_ms} ms
+                            </td>
+                            <td className="px-6 py-4 font-mono text-[#577877]">
+                              {p.failure_rate_pct}%
+                            </td>
+                            <td className="px-6 py-4 text-[#577877] font-mono text-[11px]">
+                              {safeFormatDate(p.last_checked, "time")}
+                            </td>
+                            <td className="px-6 py-4 font-mono text-[#295255] font-bold">
+                              {p.linked_incident}
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const res =
+                                        await secopsDashboardApi.probeProvider(
+                                          p.provider_key,
+                                        );
+                                      addToast(
+                                        `Integration probe on '${p.provider_name}' completed (${res.latency_ms}ms)`,
+                                        "success",
+                                      );
+                                      loadProviders();
+                                    } catch (err) {
+                                      addToast(
+                                        err.message || "Provider probe failed",
+                                        "error",
+                                      );
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-[#EEF6F3] text-[#295255] hover:bg-[#295255] hover:text-white transition font-semibold rounded-lg cursor-pointer"
+                                >
+                                  Run Probe
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedMaintenanceProvider(p);
+                                    setMaintenanceReasonInput("");
+                                    setMaintenanceStartTime(
+                                      new Date().toISOString().slice(0, 16),
+                                    );
+                                    setMaintenanceEndTime("");
+                                    setMaintenanceError("");
+                                  }}
+                                  className="px-2.5 py-1 bg-white hover:bg-zinc-50 text-zinc-700 font-semibold rounded-lg border border-[#577877]/25 cursor-pointer transition"
+                                >
+                                  Maintenance
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )
             )}
           </div>
         )}
@@ -1301,10 +1670,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-white p-4 rounded-2xl border border-[#577877]/15 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#295255]">settings_backup_restore</span>
+                  <span className="material-symbols-outlined text-[#295255]">
+                    settings_backup_restore
+                  </span>
                   Database Backup Readiness &amp; Controlled Recovery
                 </h3>
-                <p className="text-xs text-[#577877]">Monitor automated database snapshots, track recovery points, and submit controlled recovery requests.</p>
+                <p className="text-xs text-[#577877]">
+                  Monitor automated database snapshots, track recovery points,
+                  and submit controlled recovery requests.
+                </p>
               </div>
               <div className="flex gap-2">
                 <button
@@ -1326,160 +1700,254 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
             {/* Backup Overview Table (PRD Section 10.2) */}
             {backupsLoading ? (
-              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">Loading backup readiness logs…</div>
-            ) : backupsData && (
-              <div className="space-y-6">
-                <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden space-y-2 p-4 shadow-xs">
-                  <h4 className="font-bold text-[#162623] text-sm">Automated Snapshot &amp; Backup Overview</h4>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#F8FAF9] text-[#577877] uppercase font-semibold border-b border-[#577877]/15">
-                        <tr>
-                          <th className="px-6 py-3.5">Backup ID</th>
-                          <th className="px-6 py-3.5">Protected Resource</th>
-                          <th className="px-6 py-3.5">Backup Type</th>
-                          <th className="px-6 py-3.5">Status</th>
-                          <th className="px-6 py-3.5">Artifact Verification</th>
-                          <th className="px-6 py-3.5">Size (MB)</th>
-                          <th className="px-6 py-3.5">Recovery Point (RPO)</th>
-                          <th className="px-6 py-3.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
-                        {backupsData.backups.map((b) => (
-                          <tr key={b.id || b.backup_id} className="hover:bg-[#F9FBFA]">
-                            <td className="px-6 py-4 font-mono font-bold text-[#295255]">{b.backup_id || b.id}</td>
-                            <td className="px-6 py-4 font-medium text-[#162623]">{b.service || "MongoDB Atlas Cluster"}</td>
-                            <td className="px-6 py-4 text-[#577877]">{b.backup_type || b.type || "Automated Snapshot"}</td>
-                            <td className="px-6 py-4">
-                              <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded-full text-[10px] uppercase">
-                                {b.status || "SUCCESS"}
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 font-mono text-xs">
-                              {b.verification_status === "VERIFIED" || b.artifact_verified ? (
-                                <span className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px]" title={b.sha256_checksum}>
-                                  <span className="material-symbols-outlined text-xs">verified</span>
-                                  VERIFIED ({b.sha256_checksum ? b.sha256_checksum.slice(7, 15) : "OK"})
-                                </span>
-                              ) : b.verification_status === "FAILED" ? (
-                                <span className="inline-flex items-center gap-1 text-red-800 bg-red-100 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px]">
-                                  <span className="material-symbols-outlined text-xs">error</span>
-                                  FAILED
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px]">
-                                  <span className="material-symbols-outlined text-xs">pending</span>
-                                  PENDING
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-6 py-4 font-mono text-[#162623]">{b.size_mb || 420.5} MB</td>
-                            <td className="px-6 py-4 font-mono font-bold text-emerald-700">
-                              {safeFormatDate(b.recovery_point || b.restore_point)}
-                            </td>
-                            <td className="px-6 py-4 text-right">
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    const res = await secopsDashboardApi.verifyBackupArtifact(b.id || b.backup_id);
-                                    addToast(`Backup artifact verified: ${res.sha256_checksum}`, "success");
-                                    loadBackups();
-                                  } catch (err) {
-                                    addToast(err.message || "Failed to verify backup artifact", "error");
-                                  }
-                                }}
-                                className="px-2.5 py-1 bg-[#EEF6F3] text-[#295255] hover:bg-[#295255] hover:text-white font-semibold rounded-lg text-xs transition cursor-pointer"
-                              >
-                                Verify Artifact
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Controlled Recovery Requests Table (PRD Section 10.4) */}
-                <div className="bg-white rounded-2xl border border-[#577877]/15 p-4 space-y-3 shadow-xs">
-                  <h4 className="font-bold text-[#162623] text-sm">Controlled Recovery Requests</h4>
-                  {!backupsData.recovery_requests?.length ? (
-                    <p className="text-xs text-[#577877] italic py-4">No active or historical recovery requests submitted.</p>
-                  ) : (
+              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">
+                Loading backup readiness logs…
+              </div>
+            ) : (
+              backupsData && (
+                <div className="space-y-6">
+                  <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden space-y-2 p-4 shadow-xs">
+                    <h4 className="font-bold text-[#162623] text-sm">
+                      Automated Snapshot &amp; Backup Overview
+                    </h4>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-[#F8FAF9] text-[#577877] uppercase font-semibold border-b border-[#577877]/15">
                           <tr>
-                            <th className="px-6 py-3.5">Request ID</th>
-                            <th className="px-6 py-3.5">Target Service</th>
-                            <th className="px-6 py-3.5">Target Env</th>
-                            <th className="px-6 py-3.5">Recovery Point</th>
-                            <th className="px-6 py-3.5">Reason</th>
-                            <th className="px-6 py-3.5">Approval Status</th>
-                            <th className="px-6 py-3.5">Created At</th>
+                            <th className="px-6 py-3.5">Backup ID</th>
+                            <th className="px-6 py-3.5">Protected Resource</th>
+                            <th className="px-6 py-3.5">Backup Type</th>
+                            <th className="px-6 py-3.5">Status</th>
+                            <th className="px-6 py-3.5">
+                              Artifact Verification
+                            </th>
+                            <th className="px-6 py-3.5">Size (MB)</th>
+                            <th className="px-6 py-3.5">
+                              Recovery Point (RPO)
+                            </th>
                             <th className="px-6 py-3.5 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
-                          {backupsData.recovery_requests.map((req) => (
-                            <tr key={req.id || req.request_id} className="hover:bg-[#F9FBFA]">
-                              <td className="px-6 py-4 font-mono font-bold text-purple-700">{req.request_id || req.id}</td>
-                              <td className="px-6 py-4 font-medium text-[#162623]">{req.target_service || "MongoDB Atlas Cluster"}</td>
-                              <td className="px-6 py-4 font-bold text-[#162623]">{req.target_environment}</td>
-                              <td className="px-6 py-4 font-mono text-[#577877]">{req.recovery_point}</td>
-                              <td className="px-6 py-4 text-[#577877] max-w-xs truncate" title={req.reason}>{req.reason || "—"}</td>
+                          {backupsData.backups.map((b) => (
+                            <tr
+                              key={b.id || b.backup_id}
+                              className="hover:bg-[#F9FBFA]"
+                            >
+                              <td className="px-6 py-4 font-mono font-bold text-[#295255]">
+                                {b.backup_id || b.id}
+                              </td>
+                              <td className="px-6 py-4 font-medium text-[#162623]">
+                                {b.service || "MongoDB Atlas Cluster"}
+                              </td>
+                              <td className="px-6 py-4 text-[#577877]">
+                                {b.backup_type ||
+                                  b.type ||
+                                  "Automated Snapshot"}
+                              </td>
                               <td className="px-6 py-4">
-                                <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                                  req.approval_status === "APPROVED" ? "bg-emerald-100 text-emerald-800" :
-                                  req.approval_status === "REJECTED" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"
-                                }`}>
-                                  {req.approval_status || "PENDING_APPROVAL"}
+                                <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded-full text-[10px] uppercase">
+                                  {b.status || "SUCCESS"}
                                 </span>
                               </td>
-                              <td className="px-6 py-4 text-[#577877] font-mono">{safeFormatDate(req.created_at)}</td>
+                              <td className="px-6 py-4 font-mono text-xs">
+                                {b.verification_status === "VERIFIED" ||
+                                b.artifact_verified ? (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px]"
+                                    title={b.sha256_checksum}
+                                  >
+                                    <span className="material-symbols-outlined text-xs">
+                                      verified
+                                    </span>
+                                    VERIFIED (
+                                    {b.sha256_checksum
+                                      ? b.sha256_checksum.slice(7, 15)
+                                      : "OK"}
+                                    )
+                                  </span>
+                                ) : b.verification_status === "FAILED" ? (
+                                  <span className="inline-flex items-center gap-1 text-red-800 bg-red-100 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px]">
+                                    <span className="material-symbols-outlined text-xs">
+                                      error
+                                    </span>
+                                    FAILED
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px]">
+                                    <span className="material-symbols-outlined text-xs">
+                                      pending
+                                    </span>
+                                    PENDING
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-6 py-4 font-mono text-[#162623]">
+                                {b.size_mb || 420.5} MB
+                              </td>
+                              <td className="px-6 py-4 font-mono font-bold text-emerald-700">
+                                {safeFormatDate(
+                                  b.recovery_point || b.restore_point,
+                                )}
+                              </td>
                               <td className="px-6 py-4 text-right">
-                                <div className="flex justify-end gap-2">
-                                  {req.approval_status === "PENDING_APPROVAL" && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const ver = window.prompt("Record sandbox test verification result before approving recovery request:");
-                                          if (ver) {
-                                            handleUpdateRecoveryRequest(req.id, {
-                                              approval_status: "APPROVED",
-                                              verification_result: ver,
-                                            });
-                                          }
-                                        }}
-                                        className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg cursor-pointer"
-                                      >
-                                        Approve
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const rej = window.prompt("Reason for rejecting recovery request:");
-                                          if (rej) handleUpdateRecoveryRequest(req.id, { approval_status: "REJECTED", rejection_reason: rej });
-                                        }}
-                                        className="px-2.5 py-1 bg-red-100 text-red-800 hover:bg-red-200 font-semibold rounded-lg cursor-pointer"
-                                      >
-                                        Reject
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const res =
+                                        await secopsDashboardApi.verifyBackupArtifact(
+                                          b.id || b.backup_id,
+                                        );
+                                      addToast(
+                                        `Backup artifact verified: ${res.sha256_checksum}`,
+                                        "success",
+                                      );
+                                      loadBackups();
+                                    } catch (err) {
+                                      addToast(
+                                        err.message ||
+                                          "Failed to verify backup artifact",
+                                        "error",
+                                      );
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-[#EEF6F3] text-[#295255] hover:bg-[#295255] hover:text-white font-semibold rounded-lg text-xs transition cursor-pointer"
+                                >
+                                  Verify Artifact
+                                </button>
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                  )}
+                  </div>
+
+                  {/* Controlled Recovery Requests Table (PRD Section 10.4) */}
+                  <div className="bg-white rounded-2xl border border-[#577877]/15 p-4 space-y-3 shadow-xs">
+                    <h4 className="font-bold text-[#162623] text-sm">
+                      Controlled Recovery Requests
+                    </h4>
+                    {!backupsData.recovery_requests?.length ? (
+                      <p className="text-xs text-[#577877] italic py-4">
+                        No active or historical recovery requests submitted.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-[#F8FAF9] text-[#577877] uppercase font-semibold border-b border-[#577877]/15">
+                            <tr>
+                              <th className="px-6 py-3.5">Request ID</th>
+                              <th className="px-6 py-3.5">Target Service</th>
+                              <th className="px-6 py-3.5">Target Env</th>
+                              <th className="px-6 py-3.5">Recovery Point</th>
+                              <th className="px-6 py-3.5">Reason</th>
+                              <th className="px-6 py-3.5">Approval Status</th>
+                              <th className="px-6 py-3.5">Created At</th>
+                              <th className="px-6 py-3.5 text-right">
+                                Actions
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
+                            {backupsData.recovery_requests.map((req) => (
+                              <tr
+                                key={req.id || req.request_id}
+                                className="hover:bg-[#F9FBFA]"
+                              >
+                                <td className="px-6 py-4 font-mono font-bold text-purple-700">
+                                  {req.request_id || req.id}
+                                </td>
+                                <td className="px-6 py-4 font-medium text-[#162623]">
+                                  {req.target_service ||
+                                    "MongoDB Atlas Cluster"}
+                                </td>
+                                <td className="px-6 py-4 font-bold text-[#162623]">
+                                  {req.target_environment}
+                                </td>
+                                <td className="px-6 py-4 font-mono text-[#577877]">
+                                  {req.recovery_point}
+                                </td>
+                                <td
+                                  className="px-6 py-4 text-[#577877] max-w-xs truncate"
+                                  title={req.reason}
+                                >
+                                  {req.reason || "—"}
+                                </td>
+                                <td className="px-6 py-4">
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                                      req.approval_status === "APPROVED"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : req.approval_status === "REJECTED"
+                                          ? "bg-red-100 text-red-800"
+                                          : "bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {req.approval_status || "PENDING_APPROVAL"}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-4 text-[#577877] font-mono">
+                                  {safeFormatDate(req.created_at)}
+                                </td>
+                                <td className="px-6 py-4 text-right">
+                                  <div className="flex justify-end gap-2">
+                                    {req.approval_status ===
+                                      "PENDING_APPROVAL" && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const ver = window.prompt(
+                                              "Record sandbox test verification result before approving recovery request:",
+                                            );
+                                            if (ver) {
+                                              handleUpdateRecoveryRequest(
+                                                req.id,
+                                                {
+                                                  approval_status: "APPROVED",
+                                                  verification_result: ver,
+                                                },
+                                              );
+                                            }
+                                          }}
+                                          className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg cursor-pointer"
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const rej = window.prompt(
+                                              "Reason for rejecting recovery request:",
+                                            );
+                                            if (rej)
+                                              handleUpdateRecoveryRequest(
+                                                req.id,
+                                                {
+                                                  approval_status: "REJECTED",
+                                                  rejection_reason: rej,
+                                                },
+                                              );
+                                          }}
+                                          className="px-2.5 py-1 bg-red-100 text-red-800 hover:bg-red-200 font-semibold rounded-lg cursor-pointer"
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )
             )}
           </div>
         )}
@@ -1491,10 +1959,16 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-white p-4 rounded-2xl border border-[#577877]/15 shadow-xs flex justify-between items-center">
               <div>
                 <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#295255]">notifications_active</span>
-                  Centralized Operational &amp; Security Alerts Queue (PRD Section 11)
+                  <span className="material-symbols-outlined text-[#295255]">
+                    notifications_active
+                  </span>
+                  Centralized Operational &amp; Security Alerts Queue (PRD
+                  Section 11)
                 </h3>
-                <p className="text-xs text-[#577877]">Monitor deduplicated alerts, acknowledge occurrences, suppress false positives, and link incidents.</p>
+                <p className="text-xs text-[#577877]">
+                  Monitor deduplicated alerts, acknowledge occurrences, suppress
+                  false positives, and link incidents.
+                </p>
               </div>
               <button
                 type="button"
@@ -1508,9 +1982,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
             {/* Active Alerts Table (PRD Section 11.4) */}
             <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden shadow-xs">
               {alertsLoading ? (
-                <div className="p-12 text-center text-[#577877]">Loading active alerts queue…</div>
+                <div className="p-12 text-center text-[#577877]">
+                  Loading active alerts queue…
+                </div>
               ) : alerts.length === 0 ? (
-                <div className="p-12 text-center text-[#577877]">No active operational alerts in queue.</div>
+                <div className="p-12 text-center text-[#577877]">
+                  No active operational alerts in queue.
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -1529,36 +2007,66 @@ function SecOpsDashboardContent({ user, onLogout }) {
                     </thead>
                     <tbody className="divide-y divide-[#577877]/15 text-[#162623]">
                       {alerts.map((alt) => (
-                        <tr key={alt.id || alt.alert_id} className="hover:bg-[#F9FBFA]">
-                          <td className="px-6 py-4 font-mono font-bold text-[#295255]">{alt.alert_id || alt.id}</td>
-                          <td className="px-6 py-4 font-semibold text-[#162623]">{alt.alert_rule}</td>
+                        <tr
+                          key={alt.id || alt.alert_id}
+                          className="hover:bg-[#F9FBFA]"
+                        >
+                          <td className="px-6 py-4 font-mono font-bold text-[#295255]">
+                            {alt.alert_id || alt.id}
+                          </td>
+                          <td className="px-6 py-4 font-semibold text-[#162623]">
+                            {alt.alert_rule}
+                          </td>
                           <td className="px-6 py-4">
-                            <span className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
-                              alt.severity === "CRITICAL" ? "bg-red-100 text-red-800 border border-red-200" :
-                              alt.severity === "HIGH" ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
-                            }`}>
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                                alt.severity === "CRITICAL"
+                                  ? "bg-red-100 text-red-800 border border-red-200"
+                                  : alt.severity === "HIGH"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-blue-100 text-blue-800"
+                              }`}
+                            >
                               {alt.severity}
                             </span>
                           </td>
-                          <td className="px-6 py-4 font-medium text-[#577877]">{alt.source_service}</td>
-                          <td className="px-6 py-4 font-mono font-bold text-[#162623]">{alt.occurrence_count || 1}</td>
-                          <td className="px-6 py-4 font-mono text-[#577877]">{alt.assigned_owner || "Unassigned"}</td>
+                          <td className="px-6 py-4 font-medium text-[#577877]">
+                            {alt.source_service}
+                          </td>
+                          <td className="px-6 py-4 font-mono font-bold text-[#162623]">
+                            {alt.occurrence_count || 1}
+                          </td>
+                          <td className="px-6 py-4 font-mono text-[#577877]">
+                            {alt.assigned_owner || "Unassigned"}
+                          </td>
                           <td className="px-6 py-4">
-                            <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                              alt.status === "NEW" ? "bg-amber-100 text-amber-800" :
-                              alt.status === "ACKNOWLEDGED" ? "bg-blue-100 text-blue-800" :
-                              alt.status === "RESOLVED" ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"
-                            }`}>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                                alt.status === "NEW"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : alt.status === "ACKNOWLEDGED"
+                                    ? "bg-blue-100 text-blue-800"
+                                    : alt.status === "RESOLVED"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-zinc-100 text-zinc-600"
+                              }`}
+                            >
                               {alt.status}
                             </span>
                           </td>
-                          <td className="px-6 py-4 font-mono text-purple-700 font-bold">{alt.linked_incident}</td>
+                          <td className="px-6 py-4 font-mono text-purple-700 font-bold">
+                            {alt.linked_incident}
+                          </td>
                           <td className="px-6 py-4 text-right">
                             <div className="flex justify-end gap-2">
                               {alt.status === "NEW" && (
                                 <button
                                   type="button"
-                                  onClick={() => handleAcknowledgeAlert(alt.id || alt.alert_id)}
+                                  onClick={() =>
+                                    handleAcknowledgeAlert(
+                                      alt.id || alt.alert_id,
+                                    )
+                                  }
                                   className="px-2.5 py-1 bg-emerald-100 text-emerald-800 hover:bg-emerald-200 font-semibold rounded-lg cursor-pointer"
                                 >
                                   Acknowledge
@@ -1584,16 +2092,23 @@ function SecOpsDashboardContent({ user, onLogout }) {
             {/* Threshold Rules Overview */}
             <div className="bg-white rounded-2xl border border-[#577877]/15 p-6 text-xs space-y-4 shadow-xs">
               <div className="flex justify-between items-center">
-                <h4 className="font-bold text-[#162623] text-sm">Configured Operational Health Threshold Rules</h4>
+                <h4 className="font-bold text-[#162623] text-sm">
+                  Configured Operational Health Threshold Rules
+                </h4>
                 <button
                   type="button"
                   onClick={async () => {
-                    const lat = window.prompt("Latency Threshold (ms):", alertRules?.latency_threshold_ms || 500);
+                    const lat = window.prompt(
+                      "Latency Threshold (ms):",
+                      alertRules?.latency_threshold_ms || 500,
+                    );
                     if (lat) {
                       await secopsDashboardApi.updateAlertRules({
                         latency_threshold_ms: parseFloat(lat),
-                        error_rate_threshold_pct: alertRules?.error_rate_threshold_pct || 2.0,
-                        failed_logins_threshold: alertRules?.failed_logins_threshold || 10,
+                        error_rate_threshold_pct:
+                          alertRules?.error_rate_threshold_pct || 2.0,
+                        failed_logins_threshold:
+                          alertRules?.failed_logins_threshold || 10,
                       });
                       addToast("Alert threshold rules updated", "success");
                       loadAlerts();
@@ -1607,30 +2122,45 @@ function SecOpsDashboardContent({ user, onLogout }) {
               {alertRules && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200">
-                    <p className="text-[#577877] font-medium">Latency Threshold</p>
-                    <p className="text-base font-bold text-[#162623] mt-1">{alertRules.latency_threshold_ms} ms</p>
+                    <p className="text-[#577877] font-medium">
+                      Latency Threshold
+                    </p>
+                    <p className="text-base font-bold text-[#162623] mt-1">
+                      {alertRules.latency_threshold_ms} ms
+                    </p>
                   </div>
                   <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200">
-                    <p className="text-[#577877] font-medium">Error Rate Threshold</p>
-                    <p className="text-base font-bold text-[#162623] mt-1">{alertRules.error_rate_threshold_pct} %</p>
+                    <p className="text-[#577877] font-medium">
+                      Error Rate Threshold
+                    </p>
+                    <p className="text-base font-bold text-[#162623] mt-1">
+                      {alertRules.error_rate_threshold_pct} %
+                    </p>
                   </div>
                   <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200">
-                    <p className="text-[#577877] font-medium">Failed Logins Threshold</p>
-                    <p className="text-base font-bold text-[#162623] mt-1">{alertRules.failed_logins_threshold} Attempts</p>
+                    <p className="text-[#577877] font-medium">
+                      Failed Logins Threshold
+                    </p>
+                    <p className="text-base font-bold text-[#162623] mt-1">
+                      {alertRules.failed_logins_threshold} Attempts
+                    </p>
                   </div>
                 </div>
               )}
             </div>
           </div>
         )}
-
       </main>
 
       {/* Schedule Provider Maintenance Modal */}
       {selectedMaintenanceProvider && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs animate-in fade-in duration-200"
-          onKeyDown={(e) => e.key === "Escape" && !isSavingMaintenance && setSelectedMaintenanceProvider(null)}
+          onKeyDown={(e) =>
+            e.key === "Escape" &&
+            !isSavingMaintenance &&
+            setSelectedMaintenanceProvider(null)
+          }
         >
           <div
             role="dialog"
@@ -1642,14 +2172,20 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-[#123D35] text-white p-5 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="size-10 rounded-xl bg-[#20C7A7] text-[#123D35] flex items-center justify-center font-bold shadow-xs">
-                  <span className="material-symbols-outlined text-2xl">build</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    build
+                  </span>
                 </div>
                 <div>
-                  <h3 id="maintenance-modal-title" className="text-base font-bold text-white leading-tight">
+                  <h3
+                    id="maintenance-modal-title"
+                    className="text-base font-bold text-white leading-tight"
+                  >
                     Schedule Provider Maintenance
                   </h3>
                   <p className="text-xs text-[#20C7A7] mt-0.5">
-                    Schedule a planned maintenance window for this provider dependency.
+                    Schedule a planned maintenance window for this provider
+                    dependency.
                   </p>
                 </div>
               </div>
@@ -1665,17 +2201,29 @@ function SecOpsDashboardContent({ user, onLogout }) {
             </div>
 
             {/* Form Body */}
-            <form onSubmit={handleConfirmScheduleMaintenance} className="p-6 space-y-4 text-xs">
+            <form
+              onSubmit={handleConfirmScheduleMaintenance}
+              className="p-6 space-y-4 text-xs"
+            >
               {/* Provider Info (Read-Only) */}
               <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Provider Dependency</p>
-                <p className="font-bold text-[#162623] text-sm">{selectedMaintenanceProvider.provider_name}</p>
-                <p className="text-[11px] text-[#577877] font-semibold">{selectedMaintenanceProvider.service_category}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Provider Dependency
+                </p>
+                <p className="font-bold text-[#162623] text-sm">
+                  {selectedMaintenanceProvider.provider_name}
+                </p>
+                <p className="text-[11px] text-[#577877] font-semibold">
+                  {selectedMaintenanceProvider.service_category}
+                </p>
               </div>
 
               {/* Maintenance Reason (Required) */}
               <div>
-                <label htmlFor="maintenance-reason-textarea" className="block text-xs font-bold text-zinc-700 mb-1.5">
+                <label
+                  htmlFor="maintenance-reason-textarea"
+                  className="block text-xs font-bold text-zinc-700 mb-1.5"
+                >
                   Maintenance Reason <span className="text-red-500">*</span>
                 </label>
                 <textarea
@@ -1697,8 +2245,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   }`}
                 />
                 {maintenanceError && (
-                  <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600">
-                    <span className="material-symbols-outlined text-sm">error</span>
+                  <p
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600"
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      error
+                    </span>
                     {maintenanceError}
                   </p>
                 )}
@@ -1707,7 +2260,10 @@ function SecOpsDashboardContent({ user, onLogout }) {
               {/* Scheduled Start & End Time */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="maintenance-start-time" className="block text-xs font-bold text-zinc-700 mb-1">
+                  <label
+                    htmlFor="maintenance-start-time"
+                    className="block text-xs font-bold text-zinc-700 mb-1"
+                  >
                     Scheduled Start Time
                   </label>
                   <input
@@ -1721,7 +2277,10 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 </div>
 
                 <div>
-                  <label htmlFor="maintenance-end-time" className="block text-xs font-bold text-zinc-700 mb-1">
+                  <label
+                    htmlFor="maintenance-end-time"
+                    className="block text-xs font-bold text-zinc-700 mb-1"
+                  >
                     Expected End Time
                   </label>
                   <input
@@ -1747,17 +2306,23 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingMaintenance || !maintenanceReasonInput.trim()}
+                  disabled={
+                    isSavingMaintenance || !maintenanceReasonInput.trim()
+                  }
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#176354] hover:bg-[#123D35] rounded-xl transition cursor-pointer disabled:opacity-50 shadow-sm"
                 >
                   {isSavingMaintenance ? (
                     <>
-                      <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                      <span className="material-symbols-outlined text-sm animate-spin">
+                        progress_activity
+                      </span>
                       <span>Saving…</span>
                     </>
                   ) : (
                     <>
-                      <span className="material-symbols-outlined text-sm">check</span>
+                      <span className="material-symbols-outlined text-sm">
+                        check
+                      </span>
                       <span>Confirm Maintenance</span>
                     </>
                   )}
@@ -1772,7 +2337,11 @@ function SecOpsDashboardContent({ user, onLogout }) {
       {showResolveIncidentModal && selectedIncident && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs animate-in fade-in duration-200"
-          onKeyDown={(e) => e.key === "Escape" && !isResolvingIncident && setShowResolveIncidentModal(false)}
+          onKeyDown={(e) =>
+            e.key === "Escape" &&
+            !isResolvingIncident &&
+            setShowResolveIncidentModal(false)
+          }
         >
           <div
             role="dialog"
@@ -1784,14 +2353,20 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-[#123D35] text-white p-5 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="size-10 rounded-xl bg-[#20C7A7] text-[#123D35] flex items-center justify-center font-bold shadow-xs">
-                  <span className="material-symbols-outlined text-2xl">check_circle</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    check_circle
+                  </span>
                 </div>
                 <div>
-                  <h3 id="resolve-incident-modal-title" className="text-base font-bold text-white leading-tight">
+                  <h3
+                    id="resolve-incident-modal-title"
+                    className="text-base font-bold text-white leading-tight"
+                  >
                     Resolve Operational Incident
                   </h3>
                   <p className="text-xs text-[#20C7A7] mt-0.5">
-                    Provide a resolution summary before marking this incident as resolved.
+                    Provide a resolution summary before marking this incident as
+                    resolved.
                   </p>
                 </div>
               </div>
@@ -1807,15 +2382,27 @@ function SecOpsDashboardContent({ user, onLogout }) {
             </div>
 
             {/* Form Body */}
-            <form onSubmit={handleConfirmResolveIncident} className="p-6 space-y-4 text-xs">
+            <form
+              onSubmit={handleConfirmResolveIncident}
+              className="p-6 space-y-4 text-xs"
+            >
               <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Incident ID</p>
-                <p className="font-mono font-bold text-[#176354] text-sm">{selectedIncident.id}</p>
-                <p className="text-[11px] text-zinc-600 truncate font-semibold">{selectedIncident.title}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Incident ID
+                </p>
+                <p className="font-mono font-bold text-[#176354] text-sm">
+                  {selectedIncident.id}
+                </p>
+                <p className="text-[11px] text-zinc-600 truncate font-semibold">
+                  {selectedIncident.title}
+                </p>
               </div>
 
               <div>
-                <label htmlFor="incident-resolution-textarea" className="block text-xs font-bold text-zinc-700 mb-1.5">
+                <label
+                  htmlFor="incident-resolution-textarea"
+                  className="block text-xs font-bold text-zinc-700 mb-1.5"
+                >
                   Resolution Summary <span className="text-red-500">*</span>
                 </label>
                 <textarea
@@ -1837,8 +2424,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   }`}
                 />
                 {resolveIncidentError && (
-                  <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600">
-                    <span className="material-symbols-outlined text-sm">error</span>
+                  <p
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600"
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      error
+                    </span>
                     {resolveIncidentError}
                   </p>
                 )}
@@ -1856,17 +2448,23 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={isResolvingIncident || !incidentResolutionSummary.trim()}
+                  disabled={
+                    isResolvingIncident || !incidentResolutionSummary.trim()
+                  }
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#176354] hover:bg-[#123D35] rounded-xl transition cursor-pointer disabled:opacity-50 shadow-sm"
                 >
                   {isResolvingIncident ? (
                     <>
-                      <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                      <span className="material-symbols-outlined text-sm animate-spin">
+                        progress_activity
+                      </span>
                       <span>Resolving Incident…</span>
                     </>
                   ) : (
                     <>
-                      <span className="material-symbols-outlined text-sm">check</span>
+                      <span className="material-symbols-outlined text-sm">
+                        check
+                      </span>
                       <span>Confirm Resolution</span>
                     </>
                   )}
@@ -1881,7 +2479,11 @@ function SecOpsDashboardContent({ user, onLogout }) {
       {showMitigationModal && selectedIncident && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs animate-in fade-in duration-200"
-          onKeyDown={(e) => e.key === "Escape" && !isSavingMitigation && setShowMitigationModal(false)}
+          onKeyDown={(e) =>
+            e.key === "Escape" &&
+            !isSavingMitigation &&
+            setShowMitigationModal(false)
+          }
         >
           <div
             role="dialog"
@@ -1893,14 +2495,20 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-[#123D35] text-white p-5 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="size-10 rounded-xl bg-[#20C7A7] text-[#123D35] flex items-center justify-center font-bold shadow-xs">
-                  <span className="material-symbols-outlined text-2xl">build</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    build
+                  </span>
                 </div>
                 <div>
-                  <h3 id="mitigation-modal-title" className="text-base font-bold text-white leading-tight">
+                  <h3
+                    id="mitigation-modal-title"
+                    className="text-base font-bold text-white leading-tight"
+                  >
                     Record Mitigation Action
                   </h3>
                   <p className="text-xs text-[#20C7A7] mt-0.5">
-                    Document the actions taken to investigate or mitigate this incident.
+                    Document the actions taken to investigate or mitigate this
+                    incident.
                   </p>
                 </div>
               </div>
@@ -1916,16 +2524,29 @@ function SecOpsDashboardContent({ user, onLogout }) {
             </div>
 
             {/* Form Body */}
-            <form onSubmit={handleConfirmSaveMitigation} className="p-6 space-y-4 text-xs">
+            <form
+              onSubmit={handleConfirmSaveMitigation}
+              className="p-6 space-y-4 text-xs"
+            >
               <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Incident ID</p>
-                <p className="font-mono font-bold text-[#176354] text-sm">{selectedIncident.id}</p>
-                <p className="text-[11px] text-zinc-600 truncate font-semibold">{selectedIncident.title}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Incident ID
+                </p>
+                <p className="font-mono font-bold text-[#176354] text-sm">
+                  {selectedIncident.id}
+                </p>
+                <p className="text-[11px] text-zinc-600 truncate font-semibold">
+                  {selectedIncident.title}
+                </p>
               </div>
 
               <div>
-                <label htmlFor="mitigation-action-textarea" className="block text-xs font-bold text-zinc-700 mb-1.5">
-                  Mitigation Action Description <span className="text-red-500">*</span>
+                <label
+                  htmlFor="mitigation-action-textarea"
+                  className="block text-xs font-bold text-zinc-700 mb-1.5"
+                >
+                  Mitigation Action Description{" "}
+                  <span className="text-red-500">*</span>
                 </label>
                 <textarea
                   id="mitigation-action-textarea"
@@ -1946,8 +2567,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   }`}
                 />
                 {mitigationError && (
-                  <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600">
-                    <span className="material-symbols-outlined text-sm">error</span>
+                  <p
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600"
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      error
+                    </span>
                     {mitigationError}
                   </p>
                 )}
@@ -1970,12 +2596,16 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 >
                   {isSavingMitigation ? (
                     <>
-                      <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                      <span className="material-symbols-outlined text-sm animate-spin">
+                        progress_activity
+                      </span>
                       <span>Saving Action…</span>
                     </>
                   ) : (
                     <>
-                      <span className="material-symbols-outlined text-sm">save</span>
+                      <span className="material-symbols-outlined text-sm">
+                        save
+                      </span>
                       <span>Save Mitigation Action</span>
                     </>
                   )}
@@ -1990,7 +2620,11 @@ function SecOpsDashboardContent({ user, onLogout }) {
       {showLinkTicketModal && selectedIncident && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs animate-in fade-in duration-200"
-          onKeyDown={(e) => e.key === "Escape" && !isLinkingTicket && setShowLinkTicketModal(false)}
+          onKeyDown={(e) =>
+            e.key === "Escape" &&
+            !isLinkingTicket &&
+            setShowLinkTicketModal(false)
+          }
         >
           <div
             role="dialog"
@@ -2002,13 +2636,21 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="bg-[#123D35] text-white p-5 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="size-10 rounded-xl bg-[#20C7A7] text-[#123D35] flex items-center justify-center font-bold shadow-xs">
-                  <span className="material-symbols-outlined text-2xl">headset_mic</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    headset_mic
+                  </span>
                 </div>
                 <div>
-                  <h3 id="link-ticket-modal-title" className="text-base font-bold text-white leading-tight">
+                  <h3
+                    id="link-ticket-modal-title"
+                    className="text-base font-bold text-white leading-tight"
+                  >
                     Link Support Ticket
                   </h3>
-                  <p className="text-xs text-[#20C7A7] mt-0.5">Link an existing support ticket to this operational incident.</p>
+                  <p className="text-xs text-[#20C7A7] mt-0.5">
+                    Link an existing support ticket to this operational
+                    incident.
+                  </p>
                 </div>
               </div>
               <button
@@ -2023,15 +2665,27 @@ function SecOpsDashboardContent({ user, onLogout }) {
             </div>
 
             {/* Form Body */}
-            <form onSubmit={handleConfirmLinkTicket} className="p-6 space-y-4 text-xs">
+            <form
+              onSubmit={handleConfirmLinkTicket}
+              className="p-6 space-y-4 text-xs"
+            >
               <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200 space-y-1">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Incident ID</p>
-                <p className="font-mono font-bold text-[#176354] text-sm">{selectedIncident.id}</p>
-                <p className="text-[11px] text-zinc-600 truncate font-semibold">{selectedIncident.title}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Incident ID
+                </p>
+                <p className="font-mono font-bold text-[#176354] text-sm">
+                  {selectedIncident.id}
+                </p>
+                <p className="text-[11px] text-zinc-600 truncate font-semibold">
+                  {selectedIncident.title}
+                </p>
               </div>
 
               <div>
-                <label htmlFor="support-ticket-id-input" className="block text-xs font-bold text-zinc-700 mb-1.5">
+                <label
+                  htmlFor="support-ticket-id-input"
+                  className="block text-xs font-bold text-zinc-700 mb-1.5"
+                >
                   Support Ticket ID <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -2053,8 +2707,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   }`}
                 />
                 {linkTicketError && (
-                  <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600">
-                    <span className="material-symbols-outlined text-sm">error</span>
+                  <p
+                    role="alert"
+                    className="mt-1.5 flex items-center gap-1 text-xs font-semibold text-red-600"
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      error
+                    </span>
                     {linkTicketError}
                   </p>
                 )}
@@ -2077,12 +2736,16 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 >
                   {isLinkingTicket ? (
                     <>
-                      <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                      <span className="material-symbols-outlined text-sm animate-spin">
+                        progress_activity
+                      </span>
                       <span>Linking Ticket…</span>
                     </>
                   ) : (
                     <>
-                      <span className="material-symbols-outlined text-sm">link</span>
+                      <span className="material-symbols-outlined text-sm">
+                        link
+                      </span>
                       <span>Link Ticket</span>
                     </>
                   )}
@@ -2099,7 +2762,9 @@ function SecOpsDashboardContent({ user, onLogout }) {
           <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl border border-zinc-200 space-y-4 text-[#162623]">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
               <h3 className="text-base font-bold flex items-center gap-2 text-[#162623]">
-                <span className="material-symbols-outlined text-red-600">warning</span>
+                <span className="material-symbols-outlined text-red-600">
+                  warning
+                </span>
                 Create Operational Incident Record
               </h3>
               <button
@@ -2113,12 +2778,19 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
             <form onSubmit={handleCreateIncident} className="space-y-4 text-xs">
               <div>
-                <label className="block text-zinc-700 font-bold mb-1">Incident Title</label>
+                <label className="block text-zinc-700 font-bold mb-1">
+                  Incident Title
+                </label>
                 <input
                   type="text"
                   required
                   value={newIncidentForm.title}
-                  onChange={(e) => setNewIncidentForm({ ...newIncidentForm, title: e.target.value })}
+                  onChange={(e) =>
+                    setNewIncidentForm({
+                      ...newIncidentForm,
+                      title: e.target.value,
+                    })
+                  }
                   placeholder="Short operational failure summary…"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none focus:border-[#295255]"
                 />
@@ -2126,10 +2798,17 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-zinc-700 font-bold mb-1">Severity</label>
+                  <label className="block text-zinc-700 font-bold mb-1">
+                    Severity
+                  </label>
                   <select
                     value={newIncidentForm.severity}
-                    onChange={(e) => setNewIncidentForm({ ...newIncidentForm, severity: e.target.value })}
+                    onChange={(e) =>
+                      setNewIncidentForm({
+                        ...newIncidentForm,
+                        severity: e.target.value,
+                      })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none"
                   >
                     <option value="CRITICAL">CRITICAL</option>
@@ -2139,27 +2818,47 @@ function SecOpsDashboardContent({ user, onLogout }) {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-zinc-700 font-bold mb-1">Destination Team</label>
+                  <label className="block text-zinc-700 font-bold mb-1">
+                    Destination Team
+                  </label>
                   <select
                     value={newIncidentForm.destination_team}
-                    onChange={(e) => setNewIncidentForm({ ...newIncidentForm, destination_team: e.target.value })}
+                    onChange={(e) =>
+                      setNewIncidentForm({
+                        ...newIncidentForm,
+                        destination_team: e.target.value,
+                      })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none"
                   >
                     <option value="Engineering">Engineering</option>
-                    <option value="Security & Operations">Security &amp; Operations</option>
-                    <option value="Technical Operations">Technical Operations</option>
-                    <option value="Authorized Finance">Authorized Finance</option>
+                    <option value="Security & Operations">
+                      Security &amp; Operations
+                    </option>
+                    <option value="Technical Operations">
+                      Technical Operations
+                    </option>
+                    <option value="Authorized Finance">
+                      Authorized Finance
+                    </option>
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="block text-zinc-700 font-bold mb-1">Detailed Description</label>
+                <label className="block text-zinc-700 font-bold mb-1">
+                  Detailed Description
+                </label>
                 <textarea
                   required
                   rows={4}
                   value={newIncidentForm.description}
-                  onChange={(e) => setNewIncidentForm({ ...newIncidentForm, description: e.target.value })}
+                  onChange={(e) =>
+                    setNewIncidentForm({
+                      ...newIncidentForm,
+                      description: e.target.value,
+                    })
+                  }
                   placeholder="Describe impact, affected components, and initial findings…"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none focus:border-[#295255]"
                 />
@@ -2191,9 +2890,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
           <div className="w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl border border-zinc-200 space-y-5 text-[#162623]">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
               <div>
-                <span className="font-mono text-xs font-bold text-[#295255]">{selectedSecurityEvent.event_id || selectedSecurityEvent.id}</span>
+                <span className="font-mono text-xs font-bold text-[#295255]">
+                  {selectedSecurityEvent.event_id || selectedSecurityEvent.id}
+                </span>
                 <h3 className="text-base font-bold text-[#162623] mt-0.5 flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#295255]">shield_lock</span>
+                  <span className="material-symbols-outlined text-[#295255]">
+                    shield_lock
+                  </span>
                   Security Investigation Evidence &amp; Actions
                 </h3>
               </div>
@@ -2209,24 +2912,34 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-[#577877] font-medium">Event Type</p>
-                <p className="font-bold text-[#162623] mt-0.5">{selectedSecurityEvent.event_type || "Authentication"}</p>
+                <p className="font-bold text-[#162623] mt-0.5">
+                  {selectedSecurityEvent.event_type || "Authentication"}
+                </p>
               </div>
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-[#577877] font-medium">Severity</p>
-                <p className="font-bold text-amber-700 mt-0.5">{selectedSecurityEvent.severity || "High"}</p>
+                <p className="font-bold text-amber-700 mt-0.5">
+                  {selectedSecurityEvent.severity || "High"}
+                </p>
               </div>
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-[#577877] font-medium">Detection Rule</p>
-                <p className="font-mono text-[#162623] mt-0.5">{selectedSecurityEvent.detection_rule || "brute_force_rule"}</p>
+                <p className="font-mono text-[#162623] mt-0.5">
+                  {selectedSecurityEvent.detection_rule || "brute_force_rule"}
+                </p>
               </div>
               <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                 <p className="text-[#577877] font-medium">Sanitized Source</p>
-                <p className="font-mono text-[#162623] mt-0.5">{selectedSecurityEvent.source || "Client Gateway IP"}</p>
+                <p className="font-mono text-[#162623] mt-0.5">
+                  {selectedSecurityEvent.source || "Client Gateway IP"}
+                </p>
               </div>
             </div>
 
             <div className="space-y-2 text-xs">
-              <label className="block text-zinc-700 font-bold">Investigation Findings &amp; Analyst Note</label>
+              <label className="block text-zinc-700 font-bold">
+                Investigation Findings &amp; Analyst Note
+              </label>
               <textarea
                 rows={3}
                 value={analystNoteText}
@@ -2237,15 +2950,19 @@ function SecOpsDashboardContent({ user, onLogout }) {
             </div>
 
             <div className="space-y-2 pt-2 border-t border-zinc-100 text-xs">
-              <p className="font-bold text-[#577877] uppercase tracking-wider text-[10px]">Permitted Security Actions</p>
+              <p className="font-bold text-[#577877] uppercase tracking-wider text-[10px]">
+                Permitted Security Actions
+              </p>
               <div className="flex flex-wrap gap-2.5">
                 <button
                   type="button"
-                  onClick={() => handleUpdateSecurityEvent(selectedSecurityEvent.id, {
-                    status: "Investigating",
-                    assigned_analyst: user?.full_name || user?.user_id,
-                    investigation_note: analystNoteText,
-                  })}
+                  onClick={() =>
+                    handleUpdateSecurityEvent(selectedSecurityEvent.id, {
+                      status: "Investigating",
+                      assigned_analyst: user?.full_name || user?.user_id,
+                      investigation_note: analystNoteText,
+                    })
+                  }
                   className="px-3.5 py-2 bg-[#295255] hover:bg-[#1f3d3f] font-bold text-white rounded-xl cursor-pointer shadow-xs"
                 >
                   Assign to Me &amp; Mark Investigating
@@ -2254,12 +2971,15 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 <button
                   type="button"
                   onClick={() => {
-                    const reason = window.prompt("Reason for dismissing false positive security alert:");
-                    if (reason) handleUpdateSecurityEvent(selectedSecurityEvent.id, {
-                      status: "Dismissed",
-                      dismissal_reason: reason,
-                      investigation_note: analystNoteText,
-                    });
+                    const reason = window.prompt(
+                      "Reason for dismissing false positive security alert:",
+                    );
+                    if (reason)
+                      handleUpdateSecurityEvent(selectedSecurityEvent.id, {
+                        status: "Dismissed",
+                        dismissal_reason: reason,
+                        investigation_note: analystNoteText,
+                      });
                   }}
                   className="px-3.5 py-2 bg-zinc-100 hover:bg-zinc-200 font-semibold text-zinc-700 rounded-xl cursor-pointer"
                 >
@@ -2268,12 +2988,14 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
                 <button
                   type="button"
-                  onClick={() => handleUpdateSecurityEvent(selectedSecurityEvent.id, {
-                    status: "Escalated",
-                    escalate_to_incident: true,
-                    incident_title: `Escalated Security Threat: ${selectedSecurityEvent.action || selectedSecurityEvent.event_id}`,
-                    investigation_note: analystNoteText,
-                  })}
+                  onClick={() =>
+                    handleUpdateSecurityEvent(selectedSecurityEvent.id, {
+                      status: "Escalated",
+                      escalate_to_incident: true,
+                      incident_title: `Escalated Security Threat: ${selectedSecurityEvent.action || selectedSecurityEvent.event_id}`,
+                      investigation_note: analystNoteText,
+                    })
+                  }
                   className="px-3.5 py-2 bg-purple-700 hover:bg-purple-800 font-bold text-white rounded-xl cursor-pointer shadow-xs"
                 >
                   Escalate to Incident Management (INC)
@@ -2290,7 +3012,9 @@ function SecOpsDashboardContent({ user, onLogout }) {
           <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl border border-zinc-200 space-y-4 text-[#162623]">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
               <h3 className="text-base font-bold flex items-center gap-2 text-[#162623]">
-                <span className="material-symbols-outlined text-[#295255]">settings_backup_restore</span>
+                <span className="material-symbols-outlined text-[#295255]">
+                  settings_backup_restore
+                </span>
                 Submit Controlled Recovery Request
               </h3>
               <button
@@ -2302,39 +3026,65 @@ function SecOpsDashboardContent({ user, onLogout }) {
               </button>
             </div>
 
-            <form onSubmit={handleCreateRecoveryRequest} className="space-y-4 text-xs">
+            <form
+              onSubmit={handleCreateRecoveryRequest}
+              className="space-y-4 text-xs"
+            >
               <div>
-                <label className="block text-zinc-700 font-bold mb-1">Target Service</label>
+                <label className="block text-zinc-700 font-bold mb-1">
+                  Target Service
+                </label>
                 <input
                   type="text"
                   required
                   value={newRecoveryForm.target_service}
-                  onChange={(e) => setNewRecoveryForm({ ...newRecoveryForm, target_service: e.target.value })}
+                  onChange={(e) =>
+                    setNewRecoveryForm({
+                      ...newRecoveryForm,
+                      target_service: e.target.value,
+                    })
+                  }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none focus:border-[#295255]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-zinc-700 font-bold mb-1">Target Environment</label>
+                  <label className="block text-zinc-700 font-bold mb-1">
+                    Target Environment
+                  </label>
                   <select
                     value={newRecoveryForm.target_environment}
-                    onChange={(e) => setNewRecoveryForm({ ...newRecoveryForm, target_environment: e.target.value })}
+                    onChange={(e) =>
+                      setNewRecoveryForm({
+                        ...newRecoveryForm,
+                        target_environment: e.target.value,
+                      })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none"
                   >
                     <option value="Staging">Staging</option>
                     <option value="Isolated Sandbox">Isolated Sandbox</option>
-                    <option value="Production">Production (Requires Approval)</option>
+                    <option value="Production">
+                      Production (Requires Approval)
+                    </option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-zinc-700 font-bold mb-1">Recovery Point (RPO Timestamp)</label>
+                  <label className="block text-zinc-700 font-bold mb-1">
+                    Recovery Point (RPO Timestamp)
+                  </label>
                   <input
                     type="text"
                     required
                     value={newRecoveryForm.recovery_point}
-                    onChange={(e) => setNewRecoveryForm({ ...newRecoveryForm, recovery_point: e.target.value })}
+                    onChange={(e) =>
+                      setNewRecoveryForm({
+                        ...newRecoveryForm,
+                        recovery_point: e.target.value,
+                      })
+                    }
                     placeholder="e.g. 2026-11-16T12:00:00Z"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/25 font-mono text-[#162623] outline-none focus:border-[#295255]"
                   />
@@ -2342,24 +3092,38 @@ function SecOpsDashboardContent({ user, onLogout }) {
               </div>
 
               <div>
-                <label className="block text-zinc-700 font-bold mb-1">Detailed Reason for Recovery</label>
+                <label className="block text-zinc-700 font-bold mb-1">
+                  Detailed Reason for Recovery
+                </label>
                 <textarea
                   required
                   rows={3}
                   value={newRecoveryForm.reason}
-                  onChange={(e) => setNewRecoveryForm({ ...newRecoveryForm, reason: e.target.value })}
+                  onChange={(e) =>
+                    setNewRecoveryForm({
+                      ...newRecoveryForm,
+                      reason: e.target.value,
+                    })
+                  }
                   placeholder="Explain why recovery is necessary and specify testing runbook…"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none focus:border-[#295255]"
                 />
               </div>
 
               <div>
-                <label className="block text-zinc-700 font-bold mb-1">Expected Impact Description</label>
+                <label className="block text-zinc-700 font-bold mb-1">
+                  Expected Impact Description
+                </label>
                 <textarea
                   required
                   rows={2}
                   value={newRecoveryForm.expected_impact}
-                  onChange={(e) => setNewRecoveryForm({ ...newRecoveryForm, expected_impact: e.target.value })}
+                  onChange={(e) =>
+                    setNewRecoveryForm({
+                      ...newRecoveryForm,
+                      expected_impact: e.target.value,
+                    })
+                  }
                   placeholder="Describe expected system impact during restoration…"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/25 text-[#162623] outline-none focus:border-[#295255]"
                 />
@@ -2391,9 +3155,13 @@ function SecOpsDashboardContent({ user, onLogout }) {
           <div className="w-full max-w-xl rounded-2xl bg-[#1E293B] p-6 shadow-2xl border border-slate-700 space-y-4 text-white">
             <div className="flex items-center justify-between pb-2 border-b border-slate-700">
               <div>
-                <span className="font-mono text-xs font-bold text-blue-400">{selectedAlert.alert_id || selectedAlert.id}</span>
+                <span className="font-mono text-xs font-bold text-blue-400">
+                  {selectedAlert.alert_id || selectedAlert.id}
+                </span>
                 <h3 className="text-base font-bold flex items-center gap-2 mt-0.5">
-                  <span className="material-symbols-outlined text-blue-400">notifications_active</span>
+                  <span className="material-symbols-outlined text-blue-400">
+                    notifications_active
+                  </span>
                   Operational Alert Evidence &amp; Actions
                 </h3>
               </div>
@@ -2409,34 +3177,50 @@ function SecOpsDashboardContent({ user, onLogout }) {
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="p-3 bg-slate-800/80 rounded-xl border border-slate-700">
                 <p className="text-slate-400">Triggering Rule</p>
-                <p className="font-bold text-white font-mono mt-0.5">{selectedAlert.alert_rule}</p>
+                <p className="font-bold text-white font-mono mt-0.5">
+                  {selectedAlert.alert_rule}
+                </p>
               </div>
               <div className="p-3 bg-slate-800/80 rounded-xl border border-slate-700">
                 <p className="text-slate-400">Source Service</p>
-                <p className="font-bold text-slate-200 mt-0.5">{selectedAlert.source_service}</p>
+                <p className="font-bold text-slate-200 mt-0.5">
+                  {selectedAlert.source_service}
+                </p>
               </div>
               <div className="p-3 bg-slate-800/80 rounded-xl border border-slate-700">
                 <p className="text-slate-400">Occurrence Count</p>
-                <p className="font-bold text-emerald-400 font-mono mt-0.5">{selectedAlert.occurrence_count || 1} Deduplicated Events</p>
+                <p className="font-bold text-emerald-400 font-mono mt-0.5">
+                  {selectedAlert.occurrence_count || 1} Deduplicated Events
+                </p>
               </div>
               <div className="p-3 bg-slate-800/80 rounded-xl border border-slate-700">
                 <p className="text-slate-400">Linked Incident</p>
-                <p className="font-mono font-bold text-purple-400 mt-0.5">{selectedAlert.linked_incident || "None"}</p>
+                <p className="font-mono font-bold text-purple-400 mt-0.5">
+                  {selectedAlert.linked_incident || "None"}
+                </p>
               </div>
             </div>
 
             <div className="p-4 bg-slate-800/60 rounded-xl border border-slate-700 text-xs space-y-1">
-              <p className="text-slate-400 font-medium">Original Alert Evidence Description</p>
+              <p className="text-slate-400 font-medium">
+                Original Alert Evidence Description
+              </p>
               <p className="text-slate-200">{selectedAlert.description}</p>
             </div>
 
             <div className="space-y-2 pt-2 border-t border-slate-700 text-xs">
-              <p className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">Permitted Alert Actions</p>
+              <p className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">
+                Permitted Alert Actions
+              </p>
               <div className="flex flex-wrap gap-2.5">
                 {selectedAlert.status !== "ACKNOWLEDGED" && (
                   <button
                     type="button"
-                    onClick={() => handleAcknowledgeAlert(selectedAlert.id || selectedAlert.alert_id)}
+                    onClick={() =>
+                      handleAcknowledgeAlert(
+                        selectedAlert.id || selectedAlert.alert_id,
+                      )
+                    }
                     className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 font-bold text-white rounded-xl cursor-pointer"
                   >
                     Acknowledge Alert
@@ -2446,12 +3230,18 @@ function SecOpsDashboardContent({ user, onLogout }) {
                 <button
                   type="button"
                   onClick={() => {
-                    const reason = window.prompt("Document reason for suppressing this operational alert:");
-                    if (reason) handleUpdateAlertAction(selectedAlert.id || selectedAlert.alert_id, {
-                      status: "SUPPRESSED",
-                      suppression_reason: reason,
-                      suppression_hours: 24,
-                    });
+                    const reason = window.prompt(
+                      "Document reason for suppressing this operational alert:",
+                    );
+                    if (reason)
+                      handleUpdateAlertAction(
+                        selectedAlert.id || selectedAlert.alert_id,
+                        {
+                          status: "SUPPRESSED",
+                          suppression_reason: reason,
+                          suppression_hours: 24,
+                        },
+                      );
                   }}
                   className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 font-semibold text-slate-300 border border-slate-700 rounded-xl cursor-pointer"
                 >
@@ -2460,11 +3250,16 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
                 <button
                   type="button"
-                  onClick={() => handleUpdateAlertAction(selectedAlert.id || selectedAlert.alert_id, {
-                    status: "INVESTIGATING",
-                    create_incident: true,
-                    incident_title: `Escalated Alert Incident: ${selectedAlert.alert_rule}`,
-                  })}
+                  onClick={() =>
+                    handleUpdateAlertAction(
+                      selectedAlert.id || selectedAlert.alert_id,
+                      {
+                        status: "INVESTIGATING",
+                        create_incident: true,
+                        incident_title: `Escalated Alert Incident: ${selectedAlert.alert_rule}`,
+                      },
+                    )
+                  }
                   className="px-3.5 py-2 bg-red-600 hover:bg-red-500 font-bold text-white rounded-xl cursor-pointer"
                 >
                   Escalate to Incident (INC)
@@ -2472,7 +3267,12 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
                 <button
                   type="button"
-                  onClick={() => handleUpdateAlertAction(selectedAlert.id || selectedAlert.alert_id, { status: "RESOLVED" })}
+                  onClick={() =>
+                    handleUpdateAlertAction(
+                      selectedAlert.id || selectedAlert.alert_id,
+                      { status: "RESOLVED" },
+                    )
+                  }
                   className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 font-bold text-white rounded-xl cursor-pointer"
                 >
                   Mark Alert Resolved

@@ -10,18 +10,15 @@ const AVAILABILITY_OPTIONS = [
   "Weekend availability",
 ];
 
-const SORT_OPTIONS = [
-  "Recommended",
-  "Fee: Low to High",
-  "Fee: High to Low",
-];
+const SORT_OPTIONS = ["Recommended", "Fee: Low to High", "Fee: High to Low"];
 
 function TiltCard({ children, className = "", style = {}, ...props }) {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const threshold = 8; // Gentle, smooth tilt effect tailored for cards
 
   const handleMove = (e) => {
-    const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
+    const { left, top, width, height } =
+      e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - left) / width - 0.5;
     const y = (e.clientY - top) / height - 0.5;
     setTilt({ x: y * -threshold, y: x * threshold });
@@ -108,7 +105,8 @@ export default function FindDoctorsScreen({
             // Filter to ONLY future bookable slots (starts_at > now)
             const futureSlots = Array.isArray(rawSlots)
               ? rawSlots.filter(
-                  (slot) => slot && slot.starts_at && new Date(slot.starts_at) > now,
+                  (slot) =>
+                    slot && slot.starts_at && new Date(slot.starts_at) > now,
                 )
               : [];
 
@@ -123,7 +121,8 @@ export default function FindDoctorsScreen({
               : doctor.qualifications || "MBBS, MD";
 
             const isVerified = Boolean(
-              doctor.approved_for_consultation || doctor.approval_status === "approved",
+              doctor.approved_for_consultation ||
+              doctor.approval_status === "approved",
             );
 
             return {
@@ -134,10 +133,20 @@ export default function FindDoctorsScreen({
               isVerified,
               qualificationsDisplay: qualList,
               experienceYears: doctor.experience_years ?? 5,
-              registrationNumber: doctor.registration_number || doctor.registrationNo || "Registration on File",
-              bio: doctor.bio || doctor.about || `Qualified ${doctor.specialty || "medical"} specialist providing high-quality teleconsultations, clinical evaluations, and treatment guidance.`,
-              languages: doctor.supported_languages || doctor.languages || ["English"],
-              fee: (doctor.total_payable_paise ?? doctor.fee_paise) == null ? null : (doctor.total_payable_paise ?? doctor.fee_paise) / 100,
+              registrationNumber:
+                doctor.registration_number ||
+                doctor.registrationNo ||
+                "Registration on File",
+              bio:
+                doctor.bio ||
+                doctor.about ||
+                `Qualified ${doctor.specialty || "medical"} specialist providing high-quality teleconsultations, clinical evaluations, and treatment guidance.`,
+              languages: doctor.supported_languages ||
+                doctor.languages || ["English"],
+              fee:
+                (doctor.total_payable_paise ?? doctor.fee_paise) == null
+                  ? null
+                  : (doctor.total_payable_paise ?? doctor.fee_paise) / 100,
               feeDisplay:
                 (doctor.total_payable_paise ?? doctor.fee_paise) == null
                   ? "Fee calculated at booking"
@@ -150,8 +159,8 @@ export default function FindDoctorsScreen({
               timezone: doctor.timezone || "Asia/Kolkata",
               availableToday: Boolean(
                 nextSlot &&
-                  new Date(nextSlot.starts_at).toDateString() ===
-                    now.toDateString(),
+                new Date(nextSlot.starts_at).toDateString() ===
+                  now.toDateString(),
               ),
               nextSlot,
               nextSlotLabel: nextSlot
@@ -302,7 +311,8 @@ export default function FindDoctorsScreen({
       const res = await patientApi.requestUrgentCare({
         chief_complaint: urgentCareComplaint.trim(),
         urgency_level: urgentCareUrgency,
-        contact_phone: urgentCarePhone.trim() || patientProfile?.phone_number || "",
+        contact_phone:
+          urgentCarePhone.trim() || patientProfile?.phone_number || "",
       });
       setUrgentCareStatus(res);
       setUrgentCareComplaint("");
@@ -332,9 +342,10 @@ export default function FindDoctorsScreen({
   // Resolve deep links against the live directory, falling back to all doctors.
   useEffect(() => {
     if (loading) return;
-    const specialty = specialties.find(
-      (value) => value.toLowerCase() === requestedSpecialty.toLowerCase(),
-    ) || "all";
+    const specialty =
+      specialties.find(
+        (value) => value.toLowerCase() === requestedSpecialty.toLowerCase(),
+      ) || "all";
     setSelectedSpecialty(specialty);
     setAppliedFilters((current) => ({ ...current, specialty }));
     setPage(1);
@@ -348,7 +359,9 @@ export default function FindDoctorsScreen({
   };
 
   const languages = useMemo(() => {
-    return [...new Set(doctors.flatMap((d) => d.languages || []).filter(Boolean))].sort();
+    return [
+      ...new Set(doctors.flatMap((d) => d.languages || []).filter(Boolean)),
+    ].sort();
   }, [doctors]);
 
   const handleSaveFamilyMember = async (e) => {
@@ -493,12 +506,15 @@ export default function FindDoctorsScreen({
     setBookingPricingError("");
     setVisitFormat(bookingOptions.visit_formats?.[0] || "");
     setBookingFor("myself");
-    patientApi.getFamilyMembers().then((m) => {
-      if (Array.isArray(m)) {
-        setFamilyMembers(m);
-        if (m.length > 0) setSelectedFamilyMemberId(m[0].id);
-      }
-    }).catch(() => {});
+    patientApi
+      .getFamilyMembers()
+      .then((m) => {
+        if (Array.isArray(m)) {
+          setFamilyMembers(m);
+          if (m.length > 0) setSelectedFamilyMemberId(m[0].id);
+        }
+      })
+      .catch(() => {});
 
     if (currentDoctor.nextSlot) {
       const slotDate = new Date(currentDoctor.nextSlot.starts_at);
@@ -520,7 +536,9 @@ export default function FindDoctorsScreen({
         formatted: `${dateFields.weekday}, ${dateFields.month} ${dateFields.day}`,
         displayShort: `${dateFields.month.slice(0, 3)} ${dateFields.day}, ${dateFields.year}`,
       });
-      setSelectedTimeSlot(slotTimeInZone(currentDoctor.nextSlot.starts_at, timezone));
+      setSelectedTimeSlot(
+        slotTimeInZone(currentDoctor.nextSlot.starts_at, timezone),
+      );
     } else {
       setSelectedTimeSlot("");
     }
@@ -569,7 +587,9 @@ export default function FindDoctorsScreen({
     : "";
   const slotsForSelectedDate = (bookingDoctor?.availability || []).filter(
     (slot) => {
-      return slotDateKeyInZone(slot.starts_at, bookingTimezone) === selectedDateKey;
+      return (
+        slotDateKeyInZone(slot.starts_at, bookingTimezone) === selectedDateKey
+      );
     },
   );
   const selectedSlot = slotsForSelectedDate.find((slot) => {
@@ -579,14 +599,18 @@ export default function FindDoctorsScreen({
 
   const handleConfirmBooking = async () => {
     if (!bookingDoctor || !selectedSlot || !bookingPricing) {
-      setBookingError("Please select an available slot and an appointment type with valid pricing.");
+      setBookingError(
+        "Please select an available slot and an appointment type with valid pricing.",
+      );
       return;
     }
     setBookingLoading(true);
     setBookingError("");
 
     try {
-      const chosenFamily = familyMembers.find((f) => f.id === selectedFamilyMemberId);
+      const chosenFamily = familyMembers.find(
+        (f) => f.id === selectedFamilyMemberId,
+      );
       const orderRes = await patientApi.createOrder({
         doctor_id: bookingDoctor.id,
         appointment_type: appointmentType,
@@ -595,9 +619,14 @@ export default function FindDoctorsScreen({
         visit_reason: visitReason,
         doctor_notes: doctorNotes,
         booking_for: bookingFor,
-        patient_profile_id: bookingFor === "family_member" ? selectedFamilyMemberId : null,
-        family_member_name: bookingFor === "family_member" ? (chosenFamily?.full_name || "") : null,
-        family_member_relation: bookingFor === "family_member" ? (chosenFamily?.relationship || "") : null,
+        patient_profile_id:
+          bookingFor === "family_member" ? selectedFamilyMemberId : null,
+        family_member_name:
+          bookingFor === "family_member" ? chosenFamily?.full_name || "" : null,
+        family_member_relation:
+          bookingFor === "family_member"
+            ? chosenFamily?.relationship || ""
+            : null,
       });
 
       const loaded = await loadRazorpayScript();
@@ -632,14 +661,19 @@ export default function FindDoctorsScreen({
             });
             setBookingDoctor(null);
           } catch (verifyErr) {
-            setBookingError(verifyErr.message || "Payment verification failed. Please try again.");
+            setBookingError(
+              verifyErr.message ||
+                "Payment verification failed. Please try again.",
+            );
           } finally {
             setBookingLoading(false);
           }
         },
         modal: {
           ondismiss: function () {
-            setBookingError("Payment checkout cancelled. You can retry anytime.");
+            setBookingError(
+              "Payment checkout cancelled. You can retry anytime.",
+            );
             setBookingLoading(false);
           },
         },
@@ -674,7 +708,8 @@ export default function FindDoctorsScreen({
             Find Doctors
           </h1>
           <p className="text-xs sm:text-sm text-[#F0F5F7]/90 max-w-2xl leading-relaxed">
-            Search certified medical specialists, check available schedules, and book online video consultations.
+            Search certified medical specialists, check available schedules, and
+            book online video consultations.
           </p>
         </div>
 
@@ -685,7 +720,9 @@ export default function FindDoctorsScreen({
               onClick={handleClearFilters}
               className="px-4 py-2 rounded-xl font-semibold text-xs bg-white text-[#185A4D] hover:bg-[#F0F5F7] flex items-center gap-1.5 shadow-xs transition cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base !text-[#185A4D]">filter_alt_off</span>
+              <span className="material-symbols-outlined text-base !text-[#185A4D]">
+                filter_alt_off
+              </span>
               <span>Reset Filters</span>
             </button>
           )}
@@ -695,7 +732,9 @@ export default function FindDoctorsScreen({
               onClick={() => onNavigate && onNavigate("appointments")}
               className="px-4 py-2.5 rounded-xl font-semibold text-xs bg-white text-[#185A4D] hover:bg-[#F0F5F7] flex items-center gap-2 shadow-xs transition cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base !text-[#185A4D]">calendar_month</span>
+              <span className="material-symbols-outlined text-base !text-[#185A4D]">
+                calendar_month
+              </span>
               <span>My Appointments</span>
             </button>
           )}
@@ -703,439 +742,487 @@ export default function FindDoctorsScreen({
       </div>
 
       {/* Mobile Filter Toggle Header (Visible only on < lg screens) */}
-        <div className="lg:hidden flex items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-            <span className="material-symbols-outlined text-[#1A7D67] text-xl">tune</span>
-            <span>Filter Clinicians</span>
-            {hasActiveFilters && (
-              <span className="px-2 py-0.5 rounded-full bg-[#EEF6F3] text-[#1A7D67] text-[10px] font-bold">
-                Active Filters
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileFiltersOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A7D67] text-white text-xs font-bold shadow-xs hover:bg-[#156654] transition cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-sm">
-              {mobileFiltersOpen ? "close" : "tune"}
+      <div className="lg:hidden flex items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
+        <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+          <span className="material-symbols-outlined text-[#1A7D67] text-xl">
+            tune
+          </span>
+          <span>Filter Clinicians</span>
+          {hasActiveFilters && (
+            <span className="px-2 py-0.5 rounded-full bg-[#EEF6F3] text-[#1A7D67] text-[10px] font-bold">
+              Active Filters
             </span>
-            <span>{mobileFiltersOpen ? "Hide Filters" : "Filters"}</span>
-          </button>
+          )}
         </div>
+        <button
+          type="button"
+          onClick={() => setMobileFiltersOpen((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A7D67] text-white text-xs font-bold shadow-xs hover:bg-[#156654] transition cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-sm">
+            {mobileFiltersOpen ? "close" : "tune"}
+          </span>
+          <span>{mobileFiltersOpen ? "Hide Filters" : "Filters"}</span>
+        </button>
+      </div>
 
-        {/* Main 2-Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-
-          {/* ========================================================= */}
-          {/* LEFT SIDEBAR FILTER PANEL                                 */}
-          {/* ========================================================= */}
-          <aside
-            className={`${
-              mobileFiltersOpen ? "block" : "hidden"
-            } lg:block lg:col-span-4 xl:col-span-3 space-y-5 lg:sticky lg:top-24 z-10`}
-          >
-            <div className="rounded-2xl bg-white border border-zinc-200 p-5 sm:p-6 shadow-xs space-y-5">
-              {/* Filter Panel Header */}
-              <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#1A7D67] text-xl">tune</span>
-                  <h2 className="text-base font-bold text-zinc-800">Filters</h2>
-                </div>
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={handleClearFilters}
-                    className="text-xs font-semibold text-[#1A7D67] hover:underline cursor-pointer"
-                  >
-                    Reset All
-                  </button>
-                )}
+      {/* Main 2-Column Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+        {/* ========================================================= */}
+        {/* LEFT SIDEBAR FILTER PANEL                                 */}
+        {/* ========================================================= */}
+        <aside
+          className={`${
+            mobileFiltersOpen ? "block" : "hidden"
+          } lg:block lg:col-span-4 xl:col-span-3 space-y-5 lg:sticky lg:top-24 z-10`}
+        >
+          <div className="rounded-2xl bg-white border border-zinc-200 p-5 sm:p-6 shadow-xs space-y-5">
+            {/* Filter Panel Header */}
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[#1A7D67] text-xl">
+                  tune
+                </span>
+                <h2 className="text-base font-bold text-zinc-800">Filters</h2>
               </div>
-
-              {/* Search Filter */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-xs text-[#1A7D67]">search</span>
-                  Search Doctor
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleApplyFilters();
-                    }}
-                    placeholder="Name, specialty, or clinic…"
-                    className="w-full rounded-xl border border-zinc-300 pl-3.5 pr-8 py-2.5 text-xs text-zinc-800 placeholder:text-zinc-400 bg-[#F9FBFA] focus:bg-white focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition"
-                  />
-                  {searchInput && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchInput("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                      title="Clear search"
-                    >
-                      <span className="material-symbols-outlined text-base">close</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Specialty Filter */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-xs text-[#1A7D67]">medical_services</span>
-                  Specialty
-                </label>
-                <select
-                  value={selectedSpecialty}
-                  onChange={(e) => setSelectedSpecialty(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
-                >
-                  <option value="all">All Specialties</option>
-                  {specialties.map((spec) => (
-                    <option key={spec} value={spec}>
-                      {spec}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Availability Filter */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-xs text-[#1A7D67]">event_available</span>
-                  Availability
-                </label>
-                <select
-                  value={availabilityFilter}
-                  onChange={(e) => setAvailabilityFilter(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
-                >
-                  {AVAILABILITY_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Language Filter */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-xs text-[#1A7D67]">translate</span>
-                  Language
-                </label>
-                <select
-                  value={selectedLanguage}
-                  onChange={(e) => setSelectedLanguage(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
-                >
-                  <option value="all">All Languages</option>
-                  {languages.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Sort By Filter */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-xs text-[#1A7D67]">swap_vert</span>
-                  Sort By
-                </label>
-                <select
-                  value={sortOption}
-                  onChange={(e) => setSortOption(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
-                >
-                  {SORT_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Filter Actions */}
-              <div className="pt-3 border-t border-zinc-100 space-y-2">
+              {hasActiveFilters && (
                 <button
                   type="button"
-                  onClick={handleApplyFilters}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1A7D67] hover:bg-[#156654] text-white text-xs font-bold shadow-xs hover:shadow-md transition duration-300 cursor-pointer"
+                  onClick={handleClearFilters}
+                  className="text-xs font-semibold text-[#1A7D67] hover:underline cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-sm">filter_alt</span>
-                  Apply Filters
+                  Reset All
                 </button>
-
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={handleClearFilters}
-                    className="w-full px-4 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-600 hover:text-zinc-800 hover:bg-[#F9FBFA] text-xs font-semibold transition cursor-pointer"
-                  >
-                    Clear All Filters
-                  </button>
-                )}
-              </div>
-            </div>
-          </aside>
-
-          {/* ========================================================= */}
-          {/* RIGHT MAIN CONTENT SECTION                                */}
-          {/* ========================================================= */}
-          <section aria-label="Available Doctors Listing" className="lg:col-span-8 xl:col-span-9 space-y-5">
-            {/* Results Count & Active Filter Pills Bar */}
-            <div className="bg-white rounded-2xl border border-zinc-200 p-4 sm:px-5 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="text-zinc-500">
-                Showing{" "}
-                <span className="font-bold text-zinc-800">
-                  {sortedDoctors.length}
-                </span>{" "}
-                available doctor{sortedDoctors.length === 1 ? "" : "s"}
-                {appliedFilters.specialty !== "all" && (
-                  <span className="ml-1 text-[#1A7D67] font-semibold">
-                    in {appliedFilters.specialty}
-                  </span>
-                )}
-              </div>
-
-              {hasActiveFilters && (
-                <div className="flex items-center gap-2">
-                  <span className="text-zinc-500">Active filters applied</span>
-                  <button
-                    type="button"
-                    onClick={handleClearFilters}
-                    className="text-xs font-semibold text-[#1A7D67] hover:underline cursor-pointer"
-                  >
-                    Reset
-                  </button>
-                </div>
               )}
             </div>
 
-            {/* Doctor Cards Listing / States */}
-            {loading ? (
-        <div className="rounded-2xl bg-white border border-zinc-200 p-16 flex flex-col items-center justify-center gap-3 text-zinc-500">
-          <span className="material-symbols-outlined animate-spin text-4xl text-[#1A7D67]">
-            sync
-          </span>
-          <p className="text-xs font-medium">Loading clinical directory and schedules…</p>
-        </div>
-      ) : loadError ? (
-        <div className="rounded-2xl bg-white border border-rose-200 p-8 text-center text-rose-600 text-xs font-medium space-y-3">
-          <p>{loadError}</p>
-          <button
-            type="button"
-            onClick={loadDoctors}
-            className="px-4 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 transition cursor-pointer"
-          >
-            Retry Loading
-          </button>
-        </div>
-      ) : paginatedDoctors.length === 0 ? (
-        /* Helpful Empty State */
-        <div className="rounded-2xl bg-white border border-zinc-200 p-12 sm:p-16 text-center text-zinc-500 space-y-4 max-w-xl mx-auto shadow-xs">
-          <div className="w-16 h-16 rounded-full bg-[#EEF6F3] text-[#1A7D67] mx-auto flex items-center justify-center">
-            <span className="material-symbols-outlined text-3xl">person_search</span>
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-zinc-800">
-              No Clinicians Match Your Criteria
-            </h3>
-            <p className="text-xs text-zinc-500 max-w-md mx-auto leading-relaxed">
-              We couldn't find any doctors matching your search or filter combination. Try clearing your filters or selecting a different specialty.
-            </p>
-          </div>
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1A7D67] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#156654] transition cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-sm">restart_alt</span>
-              Clear All Filters
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Redesigned Doctor Cards: Square / Grid layout with 3D Tilt */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {paginatedDoctors.map((doc) => {
-            const hasSlots = Array.isArray(doc.availability) && doc.availability.length > 0;
-            const initials = (doc.fullName || "MD")
-              .split(/\s+/)
-              .filter(Boolean)
-              .map((n) => n[0])
-              .join("")
-              .slice(0, 2)
-              .toUpperCase();
+            {/* Search Filter */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs text-[#1A7D67]">
+                  search
+                </span>
+                Search Doctor
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleApplyFilters();
+                  }}
+                  placeholder="Name, specialty, or clinic…"
+                  className="w-full rounded-xl border border-zinc-300 pl-3.5 pr-8 py-2.5 text-xs text-zinc-800 placeholder:text-zinc-400 bg-[#F9FBFA] focus:bg-white focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                    title="Clear search"
+                  >
+                    <span className="material-symbols-outlined text-base">
+                      close
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
 
-            return (
-              <TiltCard
-                key={doc.id}
-                className="rounded-2xl bg-white hover:bg-[#EEF6F3]/30 border border-zinc-200 hover:border-[#1A7D67]/40 p-5 shadow-xs hover:shadow-xl transition-all duration-300 group flex flex-col justify-between"
+            {/* Specialty Filter */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs text-[#1A7D67]">
+                  medical_services
+                </span>
+                Specialty
+              </label>
+              <select
+                value={selectedSpecialty}
+                onChange={(e) => setSelectedSpecialty(e.target.value)}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
               >
-                {/* Top Section: Avatar & Header */}
-                <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-14 h-14 rounded-none bg-[#EEF6F3] text-[#1A7D67] group-hover:bg-[#1A7D67] group-hover:text-white flex items-center justify-center text-lg font-bold transition-colors duration-300 shadow-xs shrink-0 select-none">
-                        {initials}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 truncate">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedProfileDoctor(doc)}
-                            className="text-base font-bold text-zinc-800 group-hover:text-[#1A7D67] transition-colors truncate text-left cursor-pointer"
-                          >
-                            {doc.fullName}
-                          </button>
-                          {doc.isVerified && (
+                <option value="all">All Specialties</option>
+                {specialties.map((spec) => (
+                  <option key={spec} value={spec}>
+                    {spec}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Availability Filter */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs text-[#1A7D67]">
+                  event_available
+                </span>
+                Availability
+              </label>
+              <select
+                value={availabilityFilter}
+                onChange={(e) => setAvailabilityFilter(e.target.value)}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
+              >
+                {AVAILABILITY_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Language Filter */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs text-[#1A7D67]">
+                  translate
+                </span>
+                Language
+              </label>
+              <select
+                value={selectedLanguage}
+                onChange={(e) => setSelectedLanguage(e.target.value)}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
+              >
+                <option value="all">All Languages</option>
+                {languages.map((lang) => (
+                  <option key={lang} value={lang}>
+                    {lang}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Sort By Filter */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs text-[#1A7D67]">
+                  swap_vert
+                </span>
+                Sort By
+              </label>
+              <select
+                value={sortOption}
+                onChange={(e) => setSortOption(e.target.value)}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-xs bg-white text-zinc-800 focus:border-[#1A7D67] focus:ring-2 focus:ring-[#1A7D67]/15 focus:outline-none transition cursor-pointer"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Filter Actions */}
+            <div className="pt-3 border-t border-zinc-100 space-y-2">
+              <button
+                type="button"
+                onClick={handleApplyFilters}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1A7D67] hover:bg-[#156654] text-white text-xs font-bold shadow-xs hover:shadow-md transition duration-300 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-sm">
+                  filter_alt
+                </span>
+                Apply Filters
+              </button>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="w-full px-4 py-2 rounded-xl border border-zinc-300 bg-white text-zinc-600 hover:text-zinc-800 hover:bg-[#F9FBFA] text-xs font-semibold transition cursor-pointer"
+                >
+                  Clear All Filters
+                </button>
+              )}
+            </div>
+          </div>
+        </aside>
+
+        {/* ========================================================= */}
+        {/* RIGHT MAIN CONTENT SECTION                                */}
+        {/* ========================================================= */}
+        <section
+          aria-label="Available Doctors Listing"
+          className="lg:col-span-8 xl:col-span-9 space-y-5"
+        >
+          {/* Results Count & Active Filter Pills Bar */}
+          <div className="bg-white rounded-2xl border border-zinc-200 p-4 sm:px-5 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="text-zinc-500">
+              Showing{" "}
+              <span className="font-bold text-zinc-800">
+                {sortedDoctors.length}
+              </span>{" "}
+              available doctor{sortedDoctors.length === 1 ? "" : "s"}
+              {appliedFilters.specialty !== "all" && (
+                <span className="ml-1 text-[#1A7D67] font-semibold">
+                  in {appliedFilters.specialty}
+                </span>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <div className="flex items-center gap-2">
+                <span className="text-zinc-500">Active filters applied</span>
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="text-xs font-semibold text-[#1A7D67] hover:underline cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Doctor Cards Listing / States */}
+          {loading ? (
+            <div className="rounded-2xl bg-white border border-zinc-200 p-16 flex flex-col items-center justify-center gap-3 text-zinc-500">
+              <span className="material-symbols-outlined animate-spin text-4xl text-[#1A7D67]">
+                sync
+              </span>
+              <p className="text-xs font-medium">
+                Loading clinical directory and schedules…
+              </p>
+            </div>
+          ) : loadError ? (
+            <div className="rounded-2xl bg-white border border-rose-200 p-8 text-center text-rose-600 text-xs font-medium space-y-3">
+              <p>{loadError}</p>
+              <button
+                type="button"
+                onClick={loadDoctors}
+                className="px-4 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 transition cursor-pointer"
+              >
+                Retry Loading
+              </button>
+            </div>
+          ) : paginatedDoctors.length === 0 ? (
+            /* Helpful Empty State */
+            <div className="rounded-2xl bg-white border border-zinc-200 p-12 sm:p-16 text-center text-zinc-500 space-y-4 max-w-xl mx-auto shadow-xs">
+              <div className="w-16 h-16 rounded-full bg-[#EEF6F3] text-[#1A7D67] mx-auto flex items-center justify-center">
+                <span className="material-symbols-outlined text-3xl">
+                  person_search
+                </span>
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-zinc-800">
+                  No Clinicians Match Your Criteria
+                </h3>
+                <p className="text-xs text-zinc-500 max-w-md mx-auto leading-relaxed">
+                  We couldn't find any doctors matching your search or filter
+                  combination. Try clearing your filters or selecting a
+                  different specialty.
+                </p>
+              </div>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1A7D67] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#156654] transition cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-sm">
+                    restart_alt
+                  </span>
+                  Clear All Filters
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Redesigned Doctor Cards: Square / Grid layout with 3D Tilt */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                {paginatedDoctors.map((doc) => {
+                  const hasSlots =
+                    Array.isArray(doc.availability) &&
+                    doc.availability.length > 0;
+                  const initials = (doc.fullName || "MD")
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .map((n) => n[0])
+                    .join("")
+                    .slice(0, 2)
+                    .toUpperCase();
+
+                  return (
+                    <TiltCard
+                      key={doc.id}
+                      className="rounded-2xl bg-white hover:bg-[#EEF6F3]/30 border border-zinc-200 hover:border-[#1A7D67]/40 p-5 shadow-xs hover:shadow-xl transition-all duration-300 group flex flex-col justify-between"
+                    >
+                      {/* Top Section: Avatar & Header */}
+                      <div className="space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-14 h-14 rounded-none bg-[#EEF6F3] text-[#1A7D67] group-hover:bg-[#1A7D67] group-hover:text-white flex items-center justify-center text-lg font-bold transition-colors duration-300 shadow-xs shrink-0 select-none">
+                              {initials}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 truncate">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedProfileDoctor(doc)}
+                                  className="text-base font-bold text-zinc-800 group-hover:text-[#1A7D67] transition-colors truncate text-left cursor-pointer"
+                                >
+                                  {doc.fullName}
+                                </button>
+                                {doc.isVerified && (
+                                  <span
+                                    className="material-symbols-outlined text-[#1A7D67] text-base shrink-0"
+                                    title="Verified Credentials"
+                                  >
+                                    verified
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#1A7D67] font-semibold truncate mt-0.5">
+                                {doc.specialty || "General Specialist"}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className="text-sm font-bold text-[#1A7D67]">
+                              {doc.feeDisplay || "—"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Badges / Experience */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="inline-block px-2.5 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60">
+                            {doc.experienceYears
+                              ? `${doc.experienceYears} Yrs Exp`
+                              : "5+ Yrs Exp"}
+                          </span>
+                          {doc.qualificationsDisplay && (
                             <span
-                              className="material-symbols-outlined text-[#1A7D67] text-base shrink-0"
-                              title="Verified Credentials"
+                              className="inline-block px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-200/60 truncate max-w-[140px]"
+                              title={doc.qualificationsDisplay}
                             >
-                              verified
+                              {doc.qualificationsDisplay}
+                            </span>
+                          )}
+                          {hasSlots ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[#EEF6F3] text-[#25836F]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#25836F]" />
+                              {doc.availability.length} open
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-md font-medium bg-zinc-100 text-zinc-500">
+                              No Slots
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[#1A7D67] font-semibold truncate mt-0.5">
-                          {doc.specialty || "General Specialist"}
-                        </p>
+
+                        {/* Clinic & Languages Meta */}
+                        <div className="space-y-1.5 text-xs text-zinc-500 border-t border-zinc-100 pt-3">
+                          {doc.clinic && (
+                            <p className="flex items-center gap-1.5 truncate">
+                              <span className="material-symbols-outlined text-sm text-zinc-400 shrink-0">
+                                apartment
+                              </span>
+                              <span className="truncate">{doc.clinic}</span>
+                            </p>
+                          )}
+                          <p className="flex items-center gap-1.5 truncate">
+                            <span className="material-symbols-outlined text-sm text-zinc-400 shrink-0">
+                              translate
+                            </span>
+                            <span className="truncate">
+                              {doc.languages && doc.languages.length > 0
+                                ? doc.languages.join(", ")
+                                : "English"}
+                            </span>
+                          </p>
+                          <p className="flex items-center gap-1.5 text-[11px] text-zinc-500 truncate">
+                            <span className="material-symbols-outlined text-sm text-zinc-400 shrink-0">
+                              event_available
+                            </span>
+                            <span className="truncate">
+                              Next:{" "}
+                              <strong
+                                className={
+                                  hasSlots
+                                    ? "text-zinc-800 font-semibold"
+                                    : "text-amber-700"
+                                }
+                              >
+                                {doc.nextSlotLabel}
+                              </strong>
+                            </span>
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="text-right shrink-0">
-                      <span className="text-sm font-bold text-[#1A7D67]">
-                        {doc.feeDisplay || "—"}
-                      </span>
-                    </div>
-                  </div>
+                      {/* Bottom Card Actions */}
+                      <div className="pt-4 mt-3 border-t border-zinc-100 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProfileDoctor(doc)}
+                          className="flex-1 py-2 px-3 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1"
+                        >
+                          <span className="material-symbols-outlined text-sm text-[#1A7D67]">
+                            visibility
+                          </span>
+                          <span>Profile</span>
+                        </button>
 
-                  {/* Badges / Experience */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="inline-block px-2.5 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60">
-                      {doc.experienceYears ? `${doc.experienceYears} Yrs Exp` : "5+ Yrs Exp"}
-                    </span>
-                    {doc.qualificationsDisplay && (
-                      <span className="inline-block px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-200/60 truncate max-w-[140px]" title={doc.qualificationsDisplay}>
-                        {doc.qualificationsDisplay}
-                      </span>
-                    )}
-                    {hasSlots ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[#EEF6F3] text-[#25836F]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#25836F]" />
-                        {doc.availability.length} open
-                      </span>
-                    ) : (
-                      <span className="inline-block px-2 py-0.5 rounded-md font-medium bg-zinc-100 text-zinc-500">
-                        No Slots
-                      </span>
-                    )}
-                  </div>
+                        <button
+                          type="button"
+                          disabled={!hasSlots}
+                          onClick={() => startBooking(doc)}
+                          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs ${
+                            hasSlots
+                              ? "bg-[#1A7D67] hover:bg-[#156654] text-white hover:shadow cursor-pointer"
+                              : "bg-zinc-100 text-zinc-400 cursor-not-allowed opacity-75"
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-sm">
+                            {hasSlots ? "calendar_add_on" : "event_busy"}
+                          </span>
+                          <span>{hasSlots ? "Book" : "No Slots"}</span>
+                        </button>
+                      </div>
+                    </TiltCard>
+                  );
+                })}
+              </div>
 
-                  {/* Clinic & Languages Meta */}
-                  <div className="space-y-1.5 text-xs text-zinc-500 border-t border-zinc-100 pt-3">
-                    {doc.clinic && (
-                      <p className="flex items-center gap-1.5 truncate">
-                        <span className="material-symbols-outlined text-sm text-zinc-400 shrink-0">
-                          apartment
-                        </span>
-                        <span className="truncate">{doc.clinic}</span>
-                      </p>
-                    )}
-                    <p className="flex items-center gap-1.5 truncate">
-                      <span className="material-symbols-outlined text-sm text-zinc-400 shrink-0">
-                        translate
-                      </span>
-                      <span className="truncate">
-                        {(doc.languages && doc.languages.length > 0)
-                          ? doc.languages.join(", ")
-                          : "English"}
-                      </span>
-                    </p>
-                    <p className="flex items-center gap-1.5 text-[11px] text-zinc-500 truncate">
-                      <span className="material-symbols-outlined text-sm text-zinc-400 shrink-0">
-                        event_available
-                      </span>
-                      <span className="truncate">
-                        Next: <strong className={hasSlots ? "text-zinc-800 font-semibold" : "text-amber-700"}>{doc.nextSlotLabel}</strong>
-                      </span>
-                    </p>
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between border-t border-[#577877]/15 pt-4 text-xs">
+                  <span className="text-[#577877]">
+                    Page <strong className="text-[#162623]">{page}</strong> of{" "}
+                    <strong className="text-[#162623]">{totalPages}</strong>
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={page === 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="rounded-xl border border-[#577877]/25 px-3.5 py-1.5 font-semibold text-[#25836F] bg-white hover:bg-[#F0F5F7] disabled:opacity-40 transition cursor-pointer"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page === totalPages}
+                      onClick={() =>
+                        setPage((p) => Math.min(totalPages, p + 1))
+                      }
+                      className="rounded-xl border border-[#577877]/25 px-3.5 py-1.5 font-semibold text-[#25836F] bg-white hover:bg-[#F0F5F7] disabled:opacity-40 transition cursor-pointer"
+                    >
+                      Next
+                    </button>
                   </div>
                 </div>
-
-                {/* Bottom Card Actions */}
-                <div className="pt-4 mt-3 border-t border-zinc-100 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedProfileDoctor(doc)}
-                    className="flex-1 py-2 px-3 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-sm text-[#1A7D67]">visibility</span>
-                    <span>Profile</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!hasSlots}
-                    onClick={() => startBooking(doc)}
-                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs ${
-                      hasSlots
-                        ? "bg-[#1A7D67] hover:bg-[#156654] text-white hover:shadow cursor-pointer"
-                        : "bg-zinc-100 text-zinc-400 cursor-not-allowed opacity-75"
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-sm">
-                      {hasSlots ? "calendar_add_on" : "event_busy"}
-                    </span>
-                    <span>{hasSlots ? "Book" : "No Slots"}</span>
-                  </button>
-                </div>
-              </TiltCard>
-            );
-          })}
-        </div>
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-[#577877]/15 pt-4 text-xs">
-            <span className="text-[#577877]">
-              Page <strong className="text-[#162623]">{page}</strong> of{" "}
-              <strong className="text-[#162623]">{totalPages}</strong>
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={page === 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded-xl border border-[#577877]/25 px-3.5 py-1.5 font-semibold text-[#25836F] bg-white hover:bg-[#F0F5F7] disabled:opacity-40 transition cursor-pointer"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                disabled={page === totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="rounded-xl border border-[#577877]/25 px-3.5 py-1.5 font-semibold text-[#25836F] bg-white hover:bg-[#F0F5F7] disabled:opacity-40 transition cursor-pointer"
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
-      </>
-    )}
-          </section>
-        </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
 
       {/* Detailed Doctor Profile Modal */}
       {selectedProfileDoctor && (
@@ -1159,7 +1246,10 @@ export default function FindDoctorsScreen({
                       {selectedProfileDoctor.fullName}
                     </h2>
                     {selectedProfileDoctor.isVerified && (
-                      <span className="material-symbols-outlined text-[#25836F] text-lg" title="Verified Credentials">
+                      <span
+                        className="material-symbols-outlined text-[#25836F] text-lg"
+                        title="Verified Credentials"
+                      >
                         verified
                       </span>
                     )}
@@ -1188,26 +1278,43 @@ export default function FindDoctorsScreen({
             {/* Detailed Doctor Metrics Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/60 p-4 rounded-xl border border-[#577877]/15">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#577877]">Qualifications</div>
-                <div className="text-xs font-bold text-[#162623] mt-0.5 truncate" title={selectedProfileDoctor.qualificationsDisplay}>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#577877]">
+                  Qualifications
+                </div>
+                <div
+                  className="text-xs font-bold text-[#162623] mt-0.5 truncate"
+                  title={selectedProfileDoctor.qualificationsDisplay}
+                >
                   {selectedProfileDoctor.qualificationsDisplay || "MBBS"}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#577877]">Experience</div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#577877]">
+                  Experience
+                </div>
                 <div className="text-xs font-bold text-[#162623] mt-0.5">
-                  {selectedProfileDoctor.experienceYears ? `${selectedProfileDoctor.experienceYears} Years` : "5+ Years"}
+                  {selectedProfileDoctor.experienceYears
+                    ? `${selectedProfileDoctor.experienceYears} Years`
+                    : "5+ Years"}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Consultation Fee</div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                  Consultation Fee
+                </div>
                 <div className="text-xs font-bold text-[#1A7D67] mt-0.5">
-                  {selectedProfileDoctor.feeDisplay || "Fee calculated at booking"}
+                  {selectedProfileDoctor.feeDisplay ||
+                    "Fee calculated at booking"}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#577877]">Reg. Number</div>
-                <div className="text-xs font-bold text-[#162623] mt-0.5 truncate" title={selectedProfileDoctor.registrationNumber}>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#577877]">
+                  Reg. Number
+                </div>
+                <div
+                  className="text-xs font-bold text-[#162623] mt-0.5 truncate"
+                  title={selectedProfileDoctor.registrationNumber}
+                >
                   {selectedProfileDoctor.registrationNumber || "Reg. on File"}
                 </div>
               </div>
@@ -1216,7 +1323,9 @@ export default function FindDoctorsScreen({
             {/* Specialization & Scope of Practice */}
             <div className="space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#577877] flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm text-[#25836F]">clinical_notes</span>
+                <span className="material-symbols-outlined text-sm text-[#25836F]">
+                  clinical_notes
+                </span>
                 Clinical Specialization & Scope of Practice
               </h3>
               <p className="text-xs text-[#162623] leading-relaxed bg-white p-3.5 rounded-xl border border-[#577877]/15">
@@ -1228,15 +1337,20 @@ export default function FindDoctorsScreen({
             {/* Languages & Location */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div className="space-y-1">
-                <span className="font-bold text-[#577877] uppercase text-[11px] tracking-wider block">Languages Spoken</span>
+                <span className="font-bold text-[#577877] uppercase text-[11px] tracking-wider block">
+                  Languages Spoken
+                </span>
                 <span className="font-semibold text-[#162623]">
-                  {Array.isArray(selectedProfileDoctor.languages) && selectedProfileDoctor.languages.length > 0
+                  {Array.isArray(selectedProfileDoctor.languages) &&
+                  selectedProfileDoctor.languages.length > 0
                     ? selectedProfileDoctor.languages.join(", ")
                     : "English"}
                 </span>
               </div>
               <div className="space-y-1">
-                <span className="font-bold text-[#577877] uppercase text-[11px] tracking-wider block">Time Zone</span>
+                <span className="font-bold text-[#577877] uppercase text-[11px] tracking-wider block">
+                  Time Zone
+                </span>
                 <span className="font-semibold text-[#162623]">
                   {selectedProfileDoctor.timezone || "Asia/Kolkata"}
                 </span>
@@ -1246,13 +1360,20 @@ export default function FindDoctorsScreen({
             {/* Real-time Schedule Availability */}
             <div className="space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#577877] flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm text-[#25836F]">calendar_month</span>
-                Available Consultation Schedule ({selectedProfileDoctor.availability?.length || 0} Slots)
+                <span className="material-symbols-outlined text-sm text-[#25836F]">
+                  calendar_month
+                </span>
+                Available Consultation Schedule (
+                {selectedProfileDoctor.availability?.length || 0} Slots)
               </h3>
-              {Array.isArray(selectedProfileDoctor.availability) && selectedProfileDoctor.availability.length > 0 ? (
+              {Array.isArray(selectedProfileDoctor.availability) &&
+              selectedProfileDoctor.availability.length > 0 ? (
                 <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
                   {selectedProfileDoctor.availability.map((slot, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-2.5 rounded-lg bg-[#F0F5F7] border border-[#577877]/10 text-xs">
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-[#F0F5F7] border border-[#577877]/10 text-xs"
+                    >
                       <span className="font-semibold text-[#162623]">
                         {new Date(slot.starts_at).toLocaleString([], {
                           weekday: "short",
@@ -1284,20 +1405,23 @@ export default function FindDoctorsScreen({
               >
                 Close Profile
               </button>
-              {Array.isArray(selectedProfileDoctor.availability) && selectedProfileDoctor.availability.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const docToBook = selectedProfileDoctor;
-                    setSelectedProfileDoctor(null);
-                    startBooking(docToBook);
-                  }}
-                  className="px-5 py-2 rounded-xl bg-[#25836F] hover:bg-[#1f6f5e] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <span className="material-symbols-outlined text-sm">calendar_add_on</span>
-                  Book Consultation Now
-                </button>
-              )}
+              {Array.isArray(selectedProfileDoctor.availability) &&
+                selectedProfileDoctor.availability.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const docToBook = selectedProfileDoctor;
+                      setSelectedProfileDoctor(null);
+                      startBooking(docToBook);
+                    }}
+                    className="px-5 py-2 rounded-xl bg-[#25836F] hover:bg-[#1f6f5e] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      calendar_add_on
+                    </span>
+                    Book Consultation Now
+                  </button>
+                )}
             </div>
           </div>
         </div>
@@ -1332,7 +1456,9 @@ export default function FindDoctorsScreen({
                 <div className="space-y-2 p-3 rounded-xl bg-[#F0F5F7] border border-[#577877]/20">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-[#162623] flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[#25836F] text-base">diversity_1</span>
+                      <span className="material-symbols-outlined text-[#25836F] text-base">
+                        diversity_1
+                      </span>
                       Consultation Is For
                     </label>
                     <span className="text-[10px] font-semibold text-[#25836F] bg-white px-2 py-0.5 rounded-full border border-[#25836F]/20">
@@ -1367,20 +1493,26 @@ export default function FindDoctorsScreen({
                   {bookingFor === "family_member" && (
                     <div className="pt-2 space-y-2 border-t border-[#577877]/15">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[#577877]">Select Dependent:</span>
+                        <span className="text-[11px] font-semibold text-[#577877]">
+                          Select Dependent:
+                        </span>
                         <button
                           type="button"
                           onClick={() => setShowAddFamilyModal(true)}
                           className="text-[11px] font-bold text-[#25836F] hover:underline cursor-pointer flex items-center gap-0.5"
                         >
-                          <span className="material-symbols-outlined text-xs">add_circle</span>
+                          <span className="material-symbols-outlined text-xs">
+                            add_circle
+                          </span>
                           Add New Dependent
                         </button>
                       </div>
                       {familyMembers.length > 0 ? (
                         <select
                           value={selectedFamilyMemberId}
-                          onChange={(e) => setSelectedFamilyMemberId(e.target.value)}
+                          onChange={(e) =>
+                            setSelectedFamilyMemberId(e.target.value)
+                          }
                           className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs bg-white focus:border-[#25836F] focus:outline-none"
                         >
                           {familyMembers.map((m) => (
@@ -1391,7 +1523,9 @@ export default function FindDoctorsScreen({
                         </select>
                       ) : (
                         <div className="p-3 rounded-lg bg-white border border-[#577877]/15 text-center text-xs text-[#577877] space-y-1">
-                          <p className="font-medium text-[#162623]">No family dependents registered</p>
+                          <p className="font-medium text-[#162623]">
+                            No family dependents registered
+                          </p>
                           <button
                             type="button"
                             onClick={() => setShowAddFamilyModal(true)}
@@ -1407,13 +1541,17 @@ export default function FindDoctorsScreen({
 
                 {/* Appointment Type */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#162623]">Appointment Type</label>
+                  <label className="text-xs font-bold text-[#162623]">
+                    Appointment Type
+                  </label>
                   <select
                     value={appointmentType}
                     onChange={(e) => setAppointmentType(e.target.value)}
                     className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs bg-white focus:border-[#25836F] focus:outline-none"
                   >
-                    <option value="" disabled>Select appointment type</option>
+                    <option value="" disabled>
+                      Select appointment type
+                    </option>
                     {(bookingOptions.appointment_types || []).map((type) => (
                       <option key={type} value={type}>
                         {type}
@@ -1424,13 +1562,17 @@ export default function FindDoctorsScreen({
 
                 {/* Visit Format */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#162623]">Visit Format</label>
+                  <label className="text-xs font-bold text-[#162623]">
+                    Visit Format
+                  </label>
                   <select
                     value={visitFormat}
                     onChange={(e) => setVisitFormat(e.target.value)}
                     className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs bg-white focus:border-[#25836F] focus:outline-none"
                   >
-                    <option value="" disabled>Select visit format</option>
+                    <option value="" disabled>
+                      Select visit format
+                    </option>
                     {(bookingOptions.visit_formats || []).map((fmt) => (
                       <option key={fmt} value={fmt}>
                         {fmt}
@@ -1454,7 +1596,10 @@ export default function FindDoctorsScreen({
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {slotsForSelectedDate.map((slot) => {
-                      const slotTime = slotTimeInZone(slot.starts_at, bookingTimezone);
+                      const slotTime = slotTimeInZone(
+                        slot.starts_at,
+                        bookingTimezone,
+                      );
                       const isSelected = selectedTimeSlot === slotTime;
                       return (
                         <button
@@ -1477,7 +1622,9 @@ export default function FindDoctorsScreen({
                 {/* Reason & Notes */}
                 <div className="space-y-3 pt-2">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-[#162623]">Reason for Visit</label>
+                    <label className="text-xs font-bold text-[#162623]">
+                      Reason for Visit
+                    </label>
                     <input
                       type="text"
                       value={visitReason}
@@ -1488,7 +1635,9 @@ export default function FindDoctorsScreen({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-[#162623]">Notes for Doctor (Optional)</label>
+                    <label className="text-xs font-bold text-[#162623]">
+                      Notes for Doctor (Optional)
+                    </label>
                     <textarea
                       value={doctorNotes}
                       onChange={(e) => setDoctorNotes(e.target.value)}
@@ -1507,29 +1656,37 @@ export default function FindDoctorsScreen({
 
                 <div className="space-y-2 text-xs text-[#162623]">
                   <div>
-                    <span className="text-[#577877] block text-[11px]">Patient</span>
+                    <span className="text-[#577877] block text-[11px]">
+                      Patient
+                    </span>
                     <span className="font-semibold">
                       {patientProfile?.full_name || "Patient profile loaded"}
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-[#577877] block text-[11px]">Scheduled Date &amp; Time</span>
+                    <span className="text-[#577877] block text-[11px]">
+                      Scheduled Date &amp; Time
+                    </span>
                     <span className="font-semibold">
-                      {selectedDate?.displayShort || ""} {selectedTimeSlot || "Select slot"} {bookingTimezone || ""}
+                      {selectedDate?.displayShort || ""}{" "}
+                      {selectedTimeSlot || "Select slot"}{" "}
+                      {bookingTimezone || ""}
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-[#577877] block text-[11px]">Appointment</span>
+                    <span className="text-[#577877] block text-[11px]">
+                      Appointment
+                    </span>
                     <span className="font-semibold">
                       {!visitFormat
                         ? "Not selected"
                         : visitFormat.includes("Video")
-                        ? "Video"
-                        : visitFormat.includes("Audio")
-                        ? "Audio"
-                        : visitFormat}{" "}
+                          ? "Video"
+                          : visitFormat.includes("Audio")
+                            ? "Audio"
+                            : visitFormat}{" "}
                       · {appointmentType || "Not selected"}
                       {bookingPricing?.duration_minutes
                         ? ` · ${bookingPricing.duration_minutes} mins`
@@ -1579,7 +1736,9 @@ export default function FindDoctorsScreen({
                       onChange={(e) => setPolicyAgreed(e.target.checked)}
                       className="mt-0.5 rounded text-[#25836F]"
                     />
-                    <span>I agree to the 24-hour appointment cancellation policy.</span>
+                    <span>
+                      I agree to the 24-hour appointment cancellation policy.
+                    </span>
                   </label>
 
                   <label className="flex items-start gap-2 cursor-pointer select-none">
@@ -1589,12 +1748,17 @@ export default function FindDoctorsScreen({
                       onChange={(e) => setConsentGranted(e.target.checked)}
                       className="mt-0.5 rounded text-[#25836F]"
                     />
-                    <span>I grant consent for telehealth consultation &amp; data processing.</span>
+                    <span>
+                      I grant consent for telehealth consultation &amp; data
+                      processing.
+                    </span>
                   </label>
                 </div>
 
                 {bookingError && (
-                  <p className="text-xs font-semibold text-rose-600">{bookingError}</p>
+                  <p className="text-xs font-semibold text-rose-600">
+                    {bookingError}
+                  </p>
                 )}
 
                 <button
@@ -1616,8 +1780,8 @@ export default function FindDoctorsScreen({
                   {bookingLoading
                     ? "Initiating Razorpay Checkout…"
                     : bookingPricingLoading
-                    ? "Calculating Fee…"
-                    : "Continue to Payment"}
+                      ? "Calculating Fee…"
+                      : "Continue to Payment"}
                 </button>
               </div>
             </div>
@@ -1631,9 +1795,13 @@ export default function FindDoctorsScreen({
           <div className="care-card max-w-lg w-full p-6 space-y-5 border-2 border-emerald-500 shadow-2xl">
             <div className="text-center space-y-2 border-b border-[#577877]/15 pb-4">
               <div className="mx-auto w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                <span className="material-symbols-outlined text-3xl">check_circle</span>
+                <span className="material-symbols-outlined text-3xl">
+                  check_circle
+                </span>
               </div>
-              <h2 className="text-xl font-bold text-[#162623]">Payment &amp; Booking Confirmed!</h2>
+              <h2 className="text-xl font-bold text-[#162623]">
+                Payment &amp; Booking Confirmed!
+              </h2>
               <p className="text-xs text-[#577877]">
                 Your consultation has been confirmed. A receipt has been issued.
               </p>
@@ -1642,18 +1810,24 @@ export default function FindDoctorsScreen({
             <div className="rounded-xl bg-[#F0F5F7] p-4 text-xs space-y-2 border border-[#577877]/15">
               <div className="flex justify-between font-mono text-[11px]">
                 <span className="text-[#577877]">Appointment Ref #:</span>
-                <span className="font-bold text-[#162623]">{paymentConfirmationData.appointment_id}</span>
+                <span className="font-bold text-[#162623]">
+                  {paymentConfirmationData.appointment_id}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#577877]">Attending Doctor:</span>
                 <span className="font-bold text-[#25836F]">
-                  {paymentConfirmationData.doctor?.full_name || paymentConfirmationData.doctor?.fullName} ({paymentConfirmationData.doctor?.specialty})
+                  {paymentConfirmationData.doctor?.full_name ||
+                    paymentConfirmationData.doctor?.fullName}{" "}
+                  ({paymentConfirmationData.doctor?.specialty})
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#577877]">Scheduled Date / Time:</span>
                 <span className="font-bold text-[#162623]">
-                  {paymentConfirmationData.displayShort} at {paymentConfirmationData.timeSlot} {paymentConfirmationData.timezone}
+                  {paymentConfirmationData.displayShort} at{" "}
+                  {paymentConfirmationData.timeSlot}{" "}
+                  {paymentConfirmationData.timezone}
                 </span>
               </div>
               <div className="flex justify-between border-t border-[#577877]/15 pt-2">
@@ -1665,7 +1839,10 @@ export default function FindDoctorsScreen({
               <div className="flex justify-between">
                 <span className="text-[#577877]">Platform Fee:</span>
                 <span className="font-semibold text-[#162623]">
-                  ₹{(paymentConfirmationData.platform_fee_paise / 100).toFixed(2)}
+                  ₹
+                  {(paymentConfirmationData.platform_fee_paise / 100).toFixed(
+                    2,
+                  )}
                 </span>
               </div>
               <div className="flex justify-between border-t border-[#577877]/15 pt-2 text-sm font-bold text-[#25836F]">
@@ -1676,7 +1853,10 @@ export default function FindDoctorsScreen({
               </div>
               <div className="flex justify-between font-mono text-[10px] text-[#577877] pt-1">
                 <span>Razorpay Payment Ref:</span>
-                <span>{paymentConfirmationData.razorpay_payment_id || paymentConfirmationData.payment_id}</span>
+                <span>
+                  {paymentConfirmationData.razorpay_payment_id ||
+                    paymentConfirmationData.payment_id}
+                </span>
               </div>
             </div>
 

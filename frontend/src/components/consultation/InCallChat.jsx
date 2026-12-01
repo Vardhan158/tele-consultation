@@ -41,9 +41,16 @@ export default function InCallChat({
       alert("File size exceeds 5MB limit for in-call sharing.");
       return;
     }
-    const validTypes = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+    const validTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "application/pdf",
+    ];
     if (!validTypes.includes(file.type)) {
-      alert("Only images (PNG, JPG, WEBP) and PDF clinical reports are supported.");
+      alert(
+        "Only images (PNG, JPG, WEBP) and PDF clinical reports are supported.",
+      );
       return;
     }
 
@@ -102,7 +109,10 @@ export default function InCallChat({
   const formatTime = (isoString) => {
     try {
       const date = isoString ? new Date(isoString) : new Date();
-      return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      return date.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
     } catch {
       return "";
     }
@@ -128,7 +138,9 @@ export default function InCallChat({
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 bg-[#F0F5F7] border-b border-[#577877]/15">
         <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[#25836F] text-lg">chat</span>
+          <span className="material-symbols-outlined text-[#25836F] text-lg">
+            chat
+          </span>
           <h4 className="text-xs font-bold text-[#162623] uppercase tracking-wide">
             In-Call Clinical Chat &amp; Files
           </h4>
@@ -157,9 +169,12 @@ export default function InCallChat({
             <span className="material-symbols-outlined text-3xl text-[#25836F]/50">
               mark_chat_unread
             </span>
-            <p className="text-xs font-semibold text-[#162623]">No messages yet</p>
+            <p className="text-xs font-semibold text-[#162623]">
+              No messages yet
+            </p>
             <p className="text-[11px] max-w-xs text-[#577877]">
-              Send clinical questions or drop diagnostic photos/lab reports for instant consultation review.
+              Send clinical questions or drop diagnostic photos/lab reports for
+              instant consultation review.
             </p>
           </div>
         ) : (
@@ -172,7 +187,10 @@ export default function InCallChat({
               >
                 <div className="flex items-center gap-1.5 mb-1 px-1 text-[10px] text-[#577877]">
                   <span className="font-bold text-[#162623]">
-                    {isMe ? "You" : msg.sender_name || (msg.sender_role === "doctor" ? "Doctor" : "Patient")}
+                    {isMe
+                      ? "You"
+                      : msg.sender_name ||
+                        (msg.sender_role === "doctor" ? "Doctor" : "Patient")}
                   </span>
                   <span>·</span>
                   <span>{formatTime(msg.timestamp)}</span>
@@ -185,7 +203,11 @@ export default function InCallChat({
                       : "bg-[#F0F5F7] text-[#162623] border border-[#577877]/15 rounded-tl-xs"
                   }`}
                 >
-                  {msg.text && <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>}
+                  {msg.text && (
+                    <p className="leading-relaxed whitespace-pre-wrap">
+                      {msg.text}
+                    </p>
+                  )}
 
                   {/* File Attachment Card */}
                   {msg.file_attachment && (
@@ -201,11 +223,15 @@ export default function InCallChat({
                           src={msg.file_attachment.data_url}
                           alt={msg.file_attachment.name}
                           className="w-12 h-12 object-cover rounded-lg cursor-pointer hover:opacity-90 transition"
-                          onClick={() => setPreviewImage(msg.file_attachment.data_url)}
+                          onClick={() =>
+                            setPreviewImage(msg.file_attachment.data_url)
+                          }
                         />
                       ) : (
                         <div className="w-10 h-10 rounded-lg bg-teal-100 flex items-center justify-center text-[#25836F] shrink-0">
-                          <span className="material-symbols-outlined text-lg">description</span>
+                          <span className="material-symbols-outlined text-lg">
+                            description
+                          </span>
                         </div>
                       )}
 
@@ -213,7 +239,9 @@ export default function InCallChat({
                         <p className="font-semibold truncate text-[11px]">
                           {msg.file_attachment.name}
                         </p>
-                        <p className={`text-[10px] ${isMe ? "text-white/80" : "text-[#577877]"}`}>
+                        <p
+                          className={`text-[10px] ${isMe ? "text-white/80" : "text-[#577877]"}`}
+                        >
                           {formatFileSize(msg.file_attachment.size)}
                         </p>
                       </div>
@@ -228,7 +256,9 @@ export default function InCallChat({
                         }`}
                         title="Download Attachment"
                       >
-                        <span className="material-symbols-outlined text-base">download</span>
+                        <span className="material-symbols-outlined text-base">
+                          download
+                        </span>
                       </a>
                     </div>
                   )}
@@ -251,11 +281,17 @@ export default function InCallChat({
                 className="w-8 h-8 object-cover rounded-md border border-teal-300"
               />
             ) : (
-              <span className="material-symbols-outlined text-[#25836F]">description</span>
+              <span className="material-symbols-outlined text-[#25836F]">
+                description
+              </span>
             )}
             <div className="min-w-0">
-              <p className="text-xs font-bold text-[#162623] truncate">{attachment.name}</p>
-              <p className="text-[10px] text-[#577877]">{formatFileSize(attachment.size)}</p>
+              <p className="text-xs font-bold text-[#162623] truncate">
+                {attachment.name}
+              </p>
+              <p className="text-[10px] text-[#577877]">
+                {formatFileSize(attachment.size)}
+              </p>
             </div>
           </div>
           <button
@@ -295,7 +331,11 @@ export default function InCallChat({
           type="text"
           value={inputMessage}
           onChange={(e) => setInputMessage(e.target.value)}
-          placeholder={attachment ? "Add a message or press send…" : "Type clinical note or question…"}
+          placeholder={
+            attachment
+              ? "Add a message or press send…"
+              : "Type clinical note or question…"
+          }
           className="flex-1 px-3 py-2 text-xs bg-white rounded-xl border border-[#577877]/25 text-[#162623] focus:outline-none focus:border-[#25836F] focus:ring-1 focus:ring-[#25836F]"
         />
 

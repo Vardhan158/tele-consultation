@@ -14,7 +14,10 @@ export default function OperationalReportsTab() {
       .reports(timeRange)
       .then((res) => setReports(res))
       .catch((err) => {
-        showToast(err.message || "Failed to load operational reports.", "error");
+        showToast(
+          err.message || "Failed to load operational reports.",
+          "error",
+        );
       })
       .finally(() => setLoading(false));
   };
@@ -48,12 +51,20 @@ export default function OperationalReportsTab() {
       ["--------------------------------------------------"],
       ["SPECIALTY BREAKDOWN", "VISITS COUNT", "NET REVENUE (INR)"],
       ...(bySpecialty.length > 0
-        ? bySpecialty.map((s) => [s.specialty, s.count, `₹${s.revenue.toFixed(2)}`])
+        ? bySpecialty.map((s) => [
+            s.specialty,
+            s.count,
+            `₹${s.revenue.toFixed(2)}`,
+          ])
         : [["No records found for selected period", "0", "₹0.00"]]),
       ["--------------------------------------------------"],
       ["MONTHLY REVENUE TREND", "CONSULTATIONS", "NET REVENUE (INR)"],
       ...(monthlyRevenue.length > 0
-        ? monthlyRevenue.map((m) => [m.month, m.consultations, `₹${m.revenue.toFixed(2)}`])
+        ? monthlyRevenue.map((m) => [
+            m.month,
+            m.consultations,
+            `₹${m.revenue.toFixed(2)}`,
+          ])
         : [["No records found for selected period", "0", "₹0.00"]]),
     ];
 
@@ -76,7 +87,9 @@ export default function OperationalReportsTab() {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center text-[#577877]">
-        <span className="material-symbols-outlined animate-spin text-3xl">sync</span>
+        <span className="material-symbols-outlined animate-spin text-3xl">
+          sync
+        </span>
       </div>
     );
   }
@@ -84,7 +97,10 @@ export default function OperationalReportsTab() {
   const summary = reports?.summary ?? {};
   const bySpecialty = reports?.by_specialty ?? [];
   const monthlyRevenue = reports?.monthly_revenue ?? [];
-  const maxSpecialtyCount = Math.max(...bySpecialty.map((item) => Number(item.count) || 0), 0);
+  const maxSpecialtyCount = Math.max(
+    ...bySpecialty.map((item) => Number(item.count) || 0),
+    0,
+  );
 
   return (
     <div className="space-y-6 font-sans">
@@ -98,7 +114,8 @@ export default function OperationalReportsTab() {
             Clinic Performance, Doctor Utilization & Revenue Analytics
           </h1>
           <p className="text-xs text-[#577877]">
-            Track doctor utilization rates, no-show percentages, specialty trends, and export compliance reports.
+            Track doctor utilization rates, no-show percentages, specialty
+            trends, and export compliance reports.
           </p>
         </div>
 
@@ -115,7 +132,9 @@ export default function OperationalReportsTab() {
                 key={val}
                 onClick={() => setTimeRange(val)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                  timeRange === val ? "bg-[#25836F] text-white" : "text-[#577877]"
+                  timeRange === val
+                    ? "bg-[#25836F] text-white"
+                    : "text-[#577877]"
                 }`}
               >
                 {label}
@@ -177,7 +196,9 @@ export default function OperationalReportsTab() {
       <div className="grid gap-6 md:grid-cols-2 items-start">
         {/* By Specialty */}
         <div className="care-card p-6 space-y-4">
-          <h2 className="text-sm font-bold text-[#162623]">Consultations &amp; Revenue by Specialty</h2>
+          <h2 className="text-sm font-bold text-[#162623]">
+            Consultations &amp; Revenue by Specialty
+          </h2>
           <div className="space-y-3">
             {bySpecialty.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#577877]/20 bg-[#F0F5F7] p-5 text-center text-xs font-semibold text-[#577877]">
@@ -188,7 +209,10 @@ export default function OperationalReportsTab() {
                 <div key={item.specialty} className="space-y-1 text-xs">
                   <div className="flex justify-between font-semibold text-[#162623]">
                     <span>{item.specialty}</span>
-                    <span>{item.count} {item.count === 1 ? "visit" : "visits"} • ₹{item.revenue.toLocaleString()}</span>
+                    <span>
+                      {item.count} {item.count === 1 ? "visit" : "visits"} • ₹
+                      {item.revenue.toLocaleString()}
+                    </span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-[#F0F5F7]">
                     <div
@@ -206,7 +230,9 @@ export default function OperationalReportsTab() {
 
         {/* Monthly Revenue */}
         <div className="care-card p-6 space-y-4">
-          <h2 className="text-sm font-bold text-[#162623]">Monthly Revenue Growth Trend</h2>
+          <h2 className="text-sm font-bold text-[#162623]">
+            Monthly Revenue Growth Trend
+          </h2>
           <div className="space-y-3">
             {monthlyRevenue.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#577877]/20 bg-[#F0F5F7] p-5 text-center text-xs font-semibold text-[#577877]">
@@ -214,10 +240,17 @@ export default function OperationalReportsTab() {
               </div>
             ) : (
               monthlyRevenue.map((m) => (
-                <div key={m.month} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-[#F0F5F7]">
+                <div
+                  key={m.month}
+                  className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-[#F0F5F7]"
+                >
                   <span className="font-bold text-[#162623]">{m.month}</span>
-                  <span className="text-[#577877]">{m.consultations} consultations</span>
-                  <span className="font-bold text-[#25836F]">₹{m.revenue.toLocaleString()}</span>
+                  <span className="text-[#577877]">
+                    {m.consultations} consultations
+                  </span>
+                  <span className="font-bold text-[#25836F]">
+                    ₹{m.revenue.toLocaleString()}
+                  </span>
                 </div>
               ))
             )}

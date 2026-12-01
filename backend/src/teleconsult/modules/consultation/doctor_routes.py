@@ -903,8 +903,9 @@ async def create_recurring_availability(
     start_minute = start_parts[0] * 60 + start_parts[1]
     end_minute = end_parts[0] * 60 + end_parts[1]
 
-    if end_minute <= start_minute:
+    if start_minute == end_minute:
         raise HTTPException(status_code=422, detail="End time must be after start time")
+    is_overnight = end_minute < start_minute
 
     slots_to_create = []
     now = datetime.now(UTC)
@@ -913,11 +914,18 @@ async def create_recurring_availability(
     for day_offset in range(payload.weeks_ahead * 7):
         target_date = today + timedelta(days=day_offset)
         if target_date.weekday() in payload.days_of_week:
+            total_end_minute = (24 * 60 + end_minute) if is_overnight else end_minute
             current_m = start_minute
-            while current_m + payload.slot_duration_minutes <= end_minute:
+            while current_m + payload.slot_duration_minutes <= total_end_minute:
+                d = target_date
+                m = current_m
+                if m >= 24 * 60:
+                    d = target_date + timedelta(days=1)
+                    m -= 24 * 60
+
                 slot_start = datetime(
-                    target_date.year, target_date.month, target_date.day,
-                    current_m // 60, current_m % 60, tzinfo=UTC
+                    d.year, d.month, d.day,
+                    m // 60, m % 60, tzinfo=UTC
                 )
                 slot_end = slot_start + timedelta(minutes=payload.slot_duration_minutes)
 

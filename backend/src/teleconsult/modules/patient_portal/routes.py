@@ -2019,16 +2019,26 @@ async def cancel_appointment(
         if payment:
             pay_status = str(payment.get("status", "")).lower()
             if pay_status in {"captured", "success", "paid"}:
-                amount_paise = int(payment.get("amount_paise") or payment.get("amount") or 0)
-                refund_id = f"rfnd_{secrets.token_hex(8)}"
-                now_iso = datetime.now(UTC).isoformat()
+                # Prevent duplicate refunds
+                existing_refund = await database["refunds"].find_one({
+                    "tenant_id": str(principal.tenant_id),
+                    "appointment_id": str(appointment_id),
+                    "status": "refunded",
+                })
+                if existing_refund or pay_status == "refunded":
+                    new_payment_status = "refunded"
+                else:
+                    amount_paise = int(payment.get("amount_paise") or payment.get("amount") or 0)
+                    refund_id = f"rfnd_{secrets.token_hex(8)}"
+                    now_iso = datetime.now(UTC).isoformat()
 
-                refund_type = "simulated"
-                from teleconsult.modules.payments.patient_routes import get_razorpay_client
-                rzp_client = get_razorpay_client()
-                tx_id = payment.get("provider_transaction_id") or payment.get("razorpay_payment_id")
-                if rzp_client and tx_id and not tx_id.startswith("tx_pending"):
-                    if not tx_id.startswith("pay_synth_"):
+                    refund_type = "provider_confirmed"
+                    refund_status = "confirmed"
+                    from teleconsult.modules.payments.patient_routes import get_razorpay_client
+                    rzp_client = get_razorpay_client()
+                    tx_id = payment.get("provider_transaction_id") or payment.get("razorpay_payment_id")
+
+                    if rzp_client and tx_id and not tx_id.startswith("tx_pending") and not tx_id.startswith("pay_synth_"):
                         try:
                             rzp_res = rzp_client.payment.refund(
                                 tx_id,
@@ -2036,46 +2046,45 @@ async def cancel_appointment(
                             )
                             if isinstance(rzp_res, dict) and rzp_res.get("id"):
                                 refund_id = rzp_res["id"]
-                                refund_type = "provider_confirmed"
                             else:
-                                raise HTTPException(status_code=502, detail="Provider refund failed to return confirmation")
+                                raise HTTPException(status_code=502, detail="Provider refund failed to return confirmation from Razorpay")
                         except HTTPException:
                             raise
                         except Exception as rzp_err:
                             import logging
-                            logging.getLogger("teleconsult.payments").warning("Razorpay refund error: %s", rzp_err)
+                            logging.getLogger("teleconsult.payments").error("Razorpay refund error: %s", rzp_err)
                             raise HTTPException(status_code=502, detail=f"Provider refund failed: {str(rzp_err)}") from rzp_err
                     else:
-                        refund_type = "simulated"
+                        raise HTTPException(status_code=502, detail="Valid Razorpay transaction ID and gateway client required for refund processing")
 
-                await database["payments"].update_one(
-                    {"_id": payment["_id"]},
-                    {"$set": {
-                        "status": "refunded",
-                        "refund_id": refund_id,
-                        "refund_type": refund_type,
-                        "refund_status": "confirmed" if refund_type == "provider_confirmed" else "simulated",
-                        "refund_reason": reason_text,
-                        "refunded_at": now_iso,
-                    }},
-                )
-                await database["refunds"].update_one(
-                    {"tenant_id": str(principal.tenant_id), "payment_id": str(payment.get("id") or payment["_id"])},
-                    {"$set": {
-                        "id": f"refund-{payment.get('id') or payment['_id']}",
-                        "tenant_id": str(principal.tenant_id),
-                        "payment_id": str(payment.get("id") or payment["_id"]),
-                        "appointment_id": str(appointment_id),
-                        "amount_paise": amount_paise,
-                        "status": "refunded",
-                        "refund_type": refund_type,
-                        "reason": reason_text,
-                        "razorpay_refund_id": refund_id,
-                        "created_at": now_iso,
-                    }},
-                    upsert=True,
-                )
-                new_payment_status = "refunded"
+                    await database["payments"].update_one(
+                        {"_id": payment["_id"]},
+                        {"$set": {
+                            "status": "refunded",
+                            "refund_id": refund_id,
+                            "refund_type": refund_type,
+                            "refund_status": refund_status,
+                            "refund_reason": reason_text,
+                            "refunded_at": now_iso,
+                        }},
+                    )
+                    await database["refunds"].update_one(
+                        {"tenant_id": str(principal.tenant_id), "payment_id": str(payment.get("id") or payment["_id"])},
+                        {"$set": {
+                            "id": f"refund-{payment.get('id') or payment['_id']}",
+                            "tenant_id": str(principal.tenant_id),
+                            "payment_id": str(payment.get("id") or payment["_id"]),
+                            "appointment_id": str(appointment_id),
+                            "amount_paise": amount_paise,
+                            "status": "refunded",
+                            "refund_type": refund_type,
+                            "reason": reason_text,
+                            "razorpay_refund_id": refund_id,
+                            "created_at": now_iso,
+                        }},
+                        upsert=True,
+                    )
+                    new_payment_status = "refunded"
 
         now_iso = datetime.now(UTC).isoformat()
         await database["appointments"].update_one(
@@ -3183,8 +3192,3 @@ async def sign_teleconsent_by_patient(
         "cryptographic_seal_sha256": seal_sha256,
         "verification_url": f"/public/consents/verify/{seal_sha256[:16]}",
     }
-
-
-
-
-

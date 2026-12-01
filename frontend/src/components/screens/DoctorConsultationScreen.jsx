@@ -26,7 +26,10 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
 
   // Phase 4 (F-10 & F-11): 3D Pain Visualizer & Teleconsent State
   const [showPainModal, setShowPainModal] = useState(false);
-  const [painMapData, setPainMapData] = useState({ points: [], overall_severity: 0 });
+  const [painMapData, setPainMapData] = useState({
+    points: [],
+    overall_severity: 0,
+  });
   const [showTeleconsentModal, setShowTeleconsentModal] = useState(false);
   const [teleconsents, setTeleconsents] = useState([]);
 
@@ -88,7 +91,12 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
 
   const handleSendInvite = async (e) => {
     e.preventDefault();
-    if (!inviteSpecialistId.trim() || !inviteRationale.trim() || !appointment?.id) return;
+    if (
+      !inviteSpecialistId.trim() ||
+      !inviteRationale.trim() ||
+      !appointment?.id
+    )
+      return;
     setSendingInvite(true);
     setBoardMessage("");
     try {
@@ -98,12 +106,16 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
         clinical_rationale: inviteRationale.trim(),
         urgency: inviteUrgency,
       });
-      setBoardMessage(`Virtual board invite sent to Dr. ${inviteSpecialistId}.`);
+      setBoardMessage(
+        `Virtual board invite sent to Dr. ${inviteSpecialistId}.`,
+      );
       setInviteSpecialistId("");
       setInviteRationale("");
       await loadBoardData();
     } catch (err) {
-      setBoardMessage(err.message || "Unable to dispatch virtual board invite.");
+      setBoardMessage(
+        err.message || "Unable to dispatch virtual board invite.",
+      );
     } finally {
       setSendingInvite(false);
       setTimeout(() => setBoardMessage(""), 4000);
@@ -112,14 +124,17 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
 
   const handleSaveBoardNote = async (e) => {
     e.preventDefault();
-    if (!newObservation.trim() || !newRecommendation.trim() || !appointment?.id) return;
+    if (!newObservation.trim() || !newRecommendation.trim() || !appointment?.id)
+      return;
     setSavingNote(true);
     try {
       await doctorApi.addBoardNote(appointment.id, {
         clinical_observation: newObservation.trim(),
         specialty_recommendation: newRecommendation.trim(),
       });
-      setBoardMessage("Specialist observation recorded into consultation board record.");
+      setBoardMessage(
+        "Specialist observation recorded into consultation board record.",
+      );
       setNewObservation("");
       setNewRecommendation("");
       await loadBoardData();
@@ -145,7 +160,10 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
 
           <div className="flex items-center gap-2">
             <span className="text-sm font-bold text-[#162623]">
-              Patient: <span className="text-[#25836F]">{appointment?.patient_name || "Patient"}</span>
+              Patient:{" "}
+              <span className="text-[#25836F]">
+                {appointment?.patient_name || "Patient"}
+              </span>
             </span>
           </div>
         </div>
@@ -160,7 +178,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
               onClick={() => setShowPainModal(true)}
               className="inline-flex items-center gap-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 px-4 py-2 text-xs font-bold text-cyan-900 shadow-xs transition cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base text-cyan-700">accessibility_new</span>
+              <span className="material-symbols-outlined text-base text-cyan-700">
+                accessibility_new
+              </span>
               <span>3D Pain Map</span>
               {painMapData?.points?.length > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] bg-cyan-200 text-cyan-950 font-black">
@@ -175,7 +195,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
               onClick={() => setShowTeleconsentModal(true)}
               className="inline-flex items-center gap-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 px-4 py-2 text-xs font-bold text-teal-900 shadow-xs transition cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base text-teal-700">draw</span>
+              <span className="material-symbols-outlined text-base text-teal-700">
+                draw
+              </span>
               <span>Live Teleconsent</span>
               {teleconsents.some((t) => t.status === "signed") ? (
                 <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-200 text-emerald-950 font-bold">
@@ -194,7 +216,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
               onClick={() => setShowVirtualBoard(true)}
               className="inline-flex items-center gap-2 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 px-4 py-2 text-xs font-bold text-purple-900 shadow-xs transition cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base text-purple-700">groups</span>
+              <span className="material-symbols-outlined text-base text-purple-700">
+                groups
+              </span>
               <span>Virtual Board</span>
               {boardMembers.length > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] bg-purple-200 text-purple-950 font-black">
@@ -211,7 +235,13 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
               <span className="material-symbols-outlined text-sm">info</span>
               {boardMessage}
             </span>
-            <button type="button" onClick={() => setBoardMessage("")} className="cursor-pointer">✕</button>
+            <button
+              type="button"
+              onClick={() => setBoardMessage("")}
+              className="cursor-pointer"
+            >
+              ✕
+            </button>
           </div>
         )}
 
@@ -226,7 +256,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
           {/* Left Side: Video Call & Streaming */}
           <div className="lg:col-span-6 rounded-2xl bg-white border border-[#577877]/15 p-4 shadow-xl lg:sticky lg:top-4">
             <h3 className="text-sm font-bold text-[#162623] mb-3 flex items-center gap-2">
-              <span className="material-symbols-outlined text-[#25836F]">videocam</span>
+              <span className="material-symbols-outlined text-[#25836F]">
+                videocam
+              </span>
               Video Streaming
             </h3>
             {room ? (
@@ -252,14 +284,19 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
           {/* Right Side: Write Prescription & Send */}
           <div className="lg:col-span-6 rounded-2xl bg-white border border-[#577877]/15 p-6 shadow-xl overflow-y-auto max-h-[calc(100vh-120px)]">
             <h3 className="text-sm font-bold text-[#162623] mb-4 flex items-center gap-2">
-              <span className="material-symbols-outlined text-[#25836F]">prescriptions</span>
+              <span className="material-symbols-outlined text-[#25836F]">
+                prescriptions
+              </span>
               Write Prescription &amp; Send
             </h3>
             <PrescriptionComposer
               appointmentId={appointment?.id}
               patientName={appointment?.patient_name || "Patient"}
               onPublished={(result, payloadContent) => {
-                webrtcRef.current?.emitPrescriptionPublished(result, payloadContent);
+                webrtcRef.current?.emitPrescriptionPublished(
+                  result,
+                  payloadContent,
+                );
               }}
             />
           </div>
@@ -273,7 +310,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
             <div className="flex items-center justify-between pb-3 border-b border-[#577877]/15">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center font-bold">
-                  <span className="material-symbols-outlined text-xl">groups</span>
+                  <span className="material-symbols-outlined text-xl">
+                    groups
+                  </span>
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-[#162623] flex items-center gap-2">
@@ -283,7 +322,8 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                     </span>
                   </h3>
                   <p className="text-[11px] text-[#577877]">
-                    Collaborative multi-specialist join, shared findings, and attributed recommendations
+                    Collaborative multi-specialist join, shared findings, and
+                    attributed recommendations
                   </p>
                 </div>
               </div>
@@ -299,13 +339,17 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
             {/* Section 1: Invite Consulting Specialist */}
             <div className="bg-[#FAFDFD] p-4 rounded-xl border border-[#25836F]/20 space-y-3">
               <h4 className="text-xs font-bold text-[#162623] uppercase tracking-wider flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm text-[#25836F]">person_add</span>
+                <span className="material-symbols-outlined text-sm text-[#25836F]">
+                  person_add
+                </span>
                 <span>Invite Consulting Specialist</span>
               </h4>
               <form onSubmit={handleSendInvite} className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="font-semibold block mb-1 text-[11px]">Specialty *</label>
+                    <label className="font-semibold block mb-1 text-[11px]">
+                      Specialty *
+                    </label>
                     <select
                       value={inviteSpecialty}
                       onChange={(e) => setInviteSpecialty(e.target.value)}
@@ -323,7 +367,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                   </div>
 
                   <div>
-                    <label className="font-semibold block mb-1 text-[11px]">Specialist Doctor / User ID *</label>
+                    <label className="font-semibold block mb-1 text-[11px]">
+                      Specialist Doctor / User ID *
+                    </label>
                     <input
                       type="text"
                       required
@@ -335,7 +381,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                   </div>
 
                   <div>
-                    <label className="font-semibold block mb-1 text-[11px]">Urgency Tier</label>
+                    <label className="font-semibold block mb-1 text-[11px]">
+                      Urgency Tier
+                    </label>
                     <select
                       value={inviteUrgency}
                       onChange={(e) => setInviteUrgency(e.target.value)}
@@ -349,7 +397,9 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                 </div>
 
                 <div>
-                  <label className="font-semibold block mb-1 text-[11px]">Clinical Rationale &amp; Questions *</label>
+                  <label className="font-semibold block mb-1 text-[11px]">
+                    Clinical Rationale &amp; Questions *
+                  </label>
                   <input
                     type="text"
                     required
@@ -363,10 +413,16 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    disabled={sendingInvite || !inviteSpecialistId.trim() || !inviteRationale.trim()}
+                    disabled={
+                      sendingInvite ||
+                      !inviteSpecialistId.trim() ||
+                      !inviteRationale.trim()
+                    }
                     className="btn-primary !py-1.5 !px-4 text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
-                    {sendingInvite ? "Sending Invite…" : "Send Virtual Board Invite"}
+                    {sendingInvite
+                      ? "Sending Invite…"
+                      : "Send Virtual Board Invite"}
                   </button>
                 </div>
               </form>
@@ -376,31 +432,45 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
             <div className="space-y-2">
               <h4 className="text-xs font-bold text-[#162623] uppercase tracking-wider flex items-center justify-between">
                 <span>Participating Board Members ({boardMembers.length})</span>
-                <span className="text-[11px] text-[#577877] font-normal">Active multi-party session</span>
+                <span className="text-[11px] text-[#577877] font-normal">
+                  Active multi-party session
+                </span>
               </h4>
 
               {boardMembers.length === 0 ? (
                 <div className="p-4 text-center text-xs text-[#577877] bg-[#F8FAFB] rounded-xl border border-dashed border-[#577877]/20">
-                  No secondary specialists invited yet. Use the invite form above to summon consulting physicians.
+                  No secondary specialists invited yet. Use the invite form
+                  above to summon consulting physicians.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {boardMembers.map((m) => (
-                    <div key={m.id} className="p-3 rounded-xl border border-[#577877]/15 bg-white text-xs space-y-1">
+                    <div
+                      key={m.id}
+                      className="p-3 rounded-xl border border-[#577877]/15 bg-white text-xs space-y-1"
+                    >
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-[#162623]">{m.specialist_name}</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          m.status === "contributed"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : m.status === "joined"
-                            ? "bg-purple-100 text-purple-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}>
+                        <span className="font-bold text-[#162623]">
+                          {m.specialist_name}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            m.status === "contributed"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : m.status === "joined"
+                                ? "bg-purple-100 text-purple-800"
+                                : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
                           {m.status.toUpperCase()}
                         </span>
                       </div>
-                      <p className="text-[#577877] text-[11px]">Specialty: {m.specialty} · Urgency: {m.urgency}</p>
-                      <p className="text-[11px] text-slate-700 italic">&ldquo;{m.clinical_rationale}&rdquo;</p>
+                      <p className="text-[#577877] text-[11px]">
+                        Specialty: {m.specialty} · Urgency: {m.urgency}
+                      </p>
+                      <p className="text-[11px] text-slate-700 italic">
+                        &ldquo;{m.clinical_rationale}&rdquo;
+                      </p>
                     </div>
                   ))}
                 </div>
@@ -410,12 +480,18 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
             {/* Section 3: Attributed Board Notes */}
             <div className="space-y-3 pt-2 border-t border-[#577877]/15">
               <h4 className="text-xs font-bold text-[#162623] uppercase tracking-wider">
-                Attributed Specialist Observations &amp; Recommendations ({boardNotes.length})
+                Attributed Specialist Observations &amp; Recommendations (
+                {boardNotes.length})
               </h4>
 
               {/* Add Note Form */}
-              <form onSubmit={handleSaveBoardNote} className="p-3 rounded-xl bg-purple-50/50 border border-purple-200/60 space-y-2 text-xs">
-                <span className="font-bold text-purple-900 block text-[11px]">Add Attributed Specialty Finding:</span>
+              <form
+                onSubmit={handleSaveBoardNote}
+                className="p-3 rounded-xl bg-purple-50/50 border border-purple-200/60 space-y-2 text-xs"
+              >
+                <span className="font-bold text-purple-900 block text-[11px]">
+                  Add Attributed Specialty Finding:
+                </span>
                 <input
                   type="text"
                   required
@@ -435,10 +511,16 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    disabled={savingNote || !newObservation.trim() || !newRecommendation.trim()}
+                    disabled={
+                      savingNote ||
+                      !newObservation.trim() ||
+                      !newRecommendation.trim()
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
-                    <span>{savingNote ? "Recording…" : "Record Board Note"}</span>
+                    <span>
+                      {savingNote ? "Recording…" : "Record Board Note"}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -447,19 +529,34 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
               {boardNotes.length > 0 && (
                 <div className="space-y-2 max-h-48 overflow-y-auto">
                   {boardNotes.map((note) => (
-                    <div key={note.id} className="p-3 rounded-xl border border-[#577877]/15 bg-white text-xs space-y-1">
+                    <div
+                      key={note.id}
+                      className="p-3 rounded-xl border border-[#577877]/15 bg-white text-xs space-y-1"
+                    >
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-bold text-[#162623] flex items-center gap-1">
-                          <span className="material-symbols-outlined text-xs text-purple-700">verified</span>
+                          <span className="material-symbols-outlined text-xs text-purple-700">
+                            verified
+                          </span>
                           {note.author_name} ({note.author_specialty})
                         </span>
                         <span className="text-[#577877] font-mono text-[10px]">
-                          {note.created_at ? new Date(note.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}
+                          {note.created_at
+                            ? new Date(note.created_at).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : ""}
                         </span>
                       </div>
-                      <p className="text-slate-800 font-medium">{note.clinical_observation}</p>
+                      <p className="text-slate-800 font-medium">
+                        {note.clinical_observation}
+                      </p>
                       <p className="text-[#25836F] font-semibold text-[11px]">
-                        Recommendation: <span className="font-normal text-slate-700">{note.specialty_recommendation}</span>
+                        Recommendation:{" "}
+                        <span className="font-normal text-slate-700">
+                          {note.specialty_recommendation}
+                        </span>
                       </p>
                     </div>
                   ))}
@@ -490,9 +587,12 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
                   🧍
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-white">3D Anatomical Pain Map &amp; Symptom Visualizer</h3>
+                  <h3 className="text-sm font-bold text-white">
+                    3D Anatomical Pain Map &amp; Symptom Visualizer
+                  </h3>
                   <p className="text-[11px] text-slate-400">
-                    Patient: {appointment?.patient_name || "Patient"} • Palpation tenderness &amp; clinical marking
+                    Patient: {appointment?.patient_name || "Patient"} •
+                    Palpation tenderness &amp; clinical marking
                   </p>
                 </div>
               </div>

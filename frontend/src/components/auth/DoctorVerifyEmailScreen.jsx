@@ -65,7 +65,8 @@ function ClinicianBrandPanel({ onBack }) {
             clinician email.
           </h1>
           <p className="text-sm xl:text-base text-[#F0F5F7]/85 leading-relaxed max-w-md">
-            Enter the 6-digit verification code sent to your email to verify ownership before administrator credential review.
+            Enter the 6-digit verification code sent to your email to verify
+            ownership before administrator credential review.
           </p>
         </div>
       </div>
@@ -87,9 +88,15 @@ function ClinicianBrandPanel({ onBack }) {
   );
 }
 
-export default function DoctorVerifyEmailScreen({ initialEmail = "", onBack, onVerified }) {
+export default function DoctorVerifyEmailScreen({
+  initialEmail = "",
+  onBack,
+  onVerified,
+}) {
   const location = useLocation();
-  const [email, setEmail] = useState(() => location.state?.email || initialEmail || "");
+  const [email, setEmail] = useState(
+    () => location.state?.email || initialEmail || "",
+  );
   const [digits, setDigits] = useState(["", "", "", "", "", ""]);
   const [status, setStatus] = useState("idle");
   const [errorMessage, setErrorMessage] = useState("");
@@ -115,7 +122,10 @@ export default function DoctorVerifyEmailScreen({ initialEmail = "", onBack, onV
       }
     } catch (error) {
       setStatus("error");
-      setErrorMessage(error.message || "Invalid or expired verification code. Please try again.");
+      setErrorMessage(
+        error.message ||
+          "Invalid or expired verification code. Please try again.",
+      );
     }
   };
 
@@ -171,7 +181,10 @@ export default function DoctorVerifyEmailScreen({ initialEmail = "", onBack, onV
       setResendMessage(`A new verification code has been sent to ${email}.`);
     } catch (error) {
       setResendStatus("error");
-      setResendMessage(error.message || "Unable to resend verification code. Please try again.");
+      setResendMessage(
+        error.message ||
+          "Unable to resend verification code. Please try again.",
+      );
     }
   };
 
@@ -186,7 +199,9 @@ export default function DoctorVerifyEmailScreen({ initialEmail = "", onBack, onV
             onClick={onBack}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#25836F] hover:underline cursor-pointer"
           >
-            <span className="material-symbols-outlined text-sm">arrow_back</span>
+            <span className="material-symbols-outlined text-sm">
+              arrow_back
+            </span>
             Back to registration
           </button>
 

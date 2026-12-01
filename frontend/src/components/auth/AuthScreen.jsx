@@ -74,9 +74,9 @@ function BrandPanel({ onBack }) {
             In one trusted place.
           </h1>
           <p className="text-sm xl:text-base text-[#F0F5F7]/85 leading-relaxed max-w-md">
-            Find care specialists, schedule teleconsultations, review
-            diagnostic reports, and manage electronic prescriptions with
-            clinical confidence.
+            Find care specialists, schedule teleconsultations, review diagnostic
+            reports, and manage electronic prescriptions with clinical
+            confidence.
           </p>
         </div>
       </div>
@@ -139,10 +139,10 @@ export default function AuthScreen({
         const digitsOnly = cleanMobile.startsWith("+91")
           ? cleanMobile.slice(3)
           : cleanMobile.startsWith("0")
-          ? cleanMobile.slice(1)
-          : cleanMobile.startsWith("+")
-          ? cleanMobile.slice(1)
-          : cleanMobile;
+            ? cleanMobile.slice(1)
+            : cleanMobile.startsWith("+")
+              ? cleanMobile.slice(1)
+              : cleanMobile;
         if (!/^\d{10}$/.test(digitsOnly)) {
           throw new Error("Mobile number must be exactly 10 digits.");
         }

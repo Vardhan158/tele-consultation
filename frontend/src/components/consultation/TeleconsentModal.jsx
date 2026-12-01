@@ -12,9 +12,11 @@ export default function TeleconsentModal({
   onSuccess,
 }) {
   // Doctor Request Form State
-  const [procedureName, setProcedureName] = useState("Informed Telehealth Assessment & Minor Clinical Protocol");
+  const [procedureName, setProcedureName] = useState(
+    "Informed Telehealth Assessment & Minor Clinical Protocol",
+  );
   const [procedureDesc, setProcedureDesc] = useState(
-    "Clinical teleconsultation assessment, remote physical evaluation guidance, and prescribed management protocol."
+    "Clinical teleconsultation assessment, remote physical evaluation guidance, and prescribed management protocol.",
   );
   const [clauses, setClauses] = useState([
     "I understand the nature, benefits, risks, and alternatives of this teleconsultation encounter.",
@@ -82,7 +84,9 @@ export default function TeleconsentModal({
       return;
     }
     if (!declarationAccepted) {
-      setErrorMsg("Please acknowledge and accept the informed consent declaration.");
+      setErrorMsg(
+        "Please acknowledge and accept the informed consent declaration.",
+      );
       return;
     }
     if (!activeRequest?.id) {
@@ -102,7 +106,9 @@ export default function TeleconsentModal({
       setSignedResult(res);
       if (onSuccess) onSuccess(res);
     } catch (err) {
-      setErrorMsg(err.message || "Failed to submit digital teleconsent signature.");
+      setErrorMsg(
+        err.message || "Failed to submit digital teleconsent signature.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -119,7 +125,9 @@ export default function TeleconsentModal({
             </span>
             <div>
               <h3 className="text-base font-bold text-white">
-                {isDoctor ? "Request In-Call Informed Teleconsent" : "Informed Telehealth Consent Form"}
+                {isDoctor
+                  ? "Request In-Call Informed Teleconsent"
+                  : "Informed Telehealth Consent Form"}
               </h3>
               <p className="text-xs text-slate-400">
                 {isDoctor
@@ -151,17 +159,28 @@ export default function TeleconsentModal({
                 ✓
               </div>
               <div>
-                <h4 className="text-lg font-bold text-white">Teleconsent Signed & Cryptographically Sealed</h4>
+                <h4 className="text-lg font-bold text-white">
+                  Teleconsent Signed & Cryptographically Sealed
+                </h4>
                 <p className="text-xs text-slate-400 mt-1">
-                  Your digital signature has been recorded and bound to this clinical consultation record.
+                  Your digital signature has been recorded and bound to this
+                  clinical consultation record.
                 </p>
               </div>
               <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-left font-mono text-[11px] text-slate-300 space-y-1">
-                <div><span className="text-slate-500">Signatory:</span> {signedResult.signature_name}</div>
-                <div><span className="text-slate-500">Timestamp:</span> {signedResult.signed_at}</div>
+                <div>
+                  <span className="text-slate-500">Signatory:</span>{" "}
+                  {signedResult.signature_name}
+                </div>
+                <div>
+                  <span className="text-slate-500">Timestamp:</span>{" "}
+                  {signedResult.signed_at}
+                </div>
                 <div className="break-all">
                   <span className="text-slate-500">SHA-256 Seal:</span>{" "}
-                  <span className="text-emerald-400">{signedResult.cryptographic_seal_sha256}</span>
+                  <span className="text-emerald-400">
+                    {signedResult.cryptographic_seal_sha256}
+                  </span>
                 </div>
               </div>
               <button
@@ -241,15 +260,23 @@ export default function TeleconsentModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Urgency:</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Urgency:
+                </label>
                 <select
                   value={urgency}
                   onChange={(e) => setUrgency(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-teal-500"
                 >
-                  <option value="routine">Routine Teleconsultation Consent</option>
-                  <option value="urgent">Urgent Clinical Escalation Consent</option>
-                  <option value="emergency_exception">Special Telehealth Protocol</option>
+                  <option value="routine">
+                    Routine Teleconsultation Consent
+                  </option>
+                  <option value="urgent">
+                    Urgent Clinical Escalation Consent
+                  </option>
+                  <option value="emergency_exception">
+                    Special Telehealth Protocol
+                  </option>
                 </select>
               </div>
 
@@ -266,7 +293,9 @@ export default function TeleconsentModal({
                   disabled={isSubmitting}
                   className="px-5 py-2 rounded-xl text-xs font-semibold text-white bg-teal-600 hover:bg-teal-500 shadow-lg shadow-teal-900/30 transition disabled:opacity-50"
                 >
-                  {isSubmitting ? "Dispatching..." : "Push Consent to Patient Screen"}
+                  {isSubmitting
+                    ? "Dispatching..."
+                    : "Push Consent to Patient Screen"}
                 </button>
               </div>
             </form>
@@ -278,7 +307,8 @@ export default function TeleconsentModal({
                   Proposed Teleconsultation Protocol
                 </div>
                 <h4 className="text-sm font-bold text-white">
-                  {activeRequest?.procedure_name || "Clinical Telehealth Protocol"}
+                  {activeRequest?.procedure_name ||
+                    "Clinical Telehealth Protocol"}
                 </h4>
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {activeRequest?.procedure_description ||
@@ -297,7 +327,9 @@ export default function TeleconsentModal({
                       key={idx}
                       className="p-2.5 rounded-lg bg-slate-950 border border-slate-800/80 text-xs text-slate-300 flex items-start gap-2.5"
                     >
-                      <span className="text-teal-400 font-bold">{idx + 1}.</span>
+                      <span className="text-teal-400 font-bold">
+                        {idx + 1}.
+                      </span>
                       <span className="leading-relaxed">{clause}</span>
                     </div>
                   ))}
@@ -313,8 +345,10 @@ export default function TeleconsentModal({
                   className="mt-0.5 rounded border-slate-700 text-teal-600 focus:ring-teal-500"
                 />
                 <span className="text-xs text-slate-200 leading-relaxed">
-                  I have read and understood the clauses above. I agree that my digital signature carries the same legal
-                  validity as a physical handwritten signature under the Information Technology Act.
+                  I have read and understood the clauses above. I agree that my
+                  digital signature carries the same legal validity as a
+                  physical handwritten signature under the Information
+                  Technology Act.
                 </span>
               </label>
 
@@ -343,10 +377,16 @@ export default function TeleconsentModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || !declarationAccepted || !signatureName.trim()}
+                  disabled={
+                    isSubmitting ||
+                    !declarationAccepted ||
+                    !signatureName.trim()
+                  }
                   className="px-6 py-2.5 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 shadow-lg shadow-teal-900/30 transition disabled:opacity-50"
                 >
-                  {isSubmitting ? "Sealing Signature..." : "Cryptographically Sign Teleconsent"}
+                  {isSubmitting
+                    ? "Sealing Signature..."
+                    : "Cryptographically Sign Teleconsent"}
                 </button>
               </div>
             </form>
