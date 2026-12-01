@@ -375,7 +375,7 @@ export const authApi = {
       body: JSON.stringify(payload),
     }),
   logout: () => apiRequest("/auth/logout", { method: "POST" }),
-  me: () => apiRequest("/auth/me"),
+  me: (options) => apiRequest("/auth/me", options),
   requestRecovery: (email) =>
     apiRequest("/auth/recovery", {
       method: "POST",

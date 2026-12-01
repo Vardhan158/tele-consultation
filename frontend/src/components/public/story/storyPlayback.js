@@ -6,9 +6,9 @@ export function playbackProgress(progress, reducedMotion) {
   return stills[Math.min(stills.length - 1, Math.floor(progress * stills.length))];
 }
 
-// Match the stethoscope's 7.5% interpolation at 60 Hz on any refresh rate.
+// High-responsiveness smooth interpolation for butter-smooth 3D scrolling.
 export function easeStoryProgress(current, target, elapsedMs) {
   const difference = target - current;
-  if (Math.abs(difference) <= .0002) return target;
-  return current + difference * (1 - .925 ** (Math.min(elapsedMs, 64) / (1000 / 60)));
+  if (Math.abs(difference) <= .00005) return target;
+  return current + difference * (1 - .35 ** (Math.min(elapsedMs, 64) / (1000 / 60)));
 }

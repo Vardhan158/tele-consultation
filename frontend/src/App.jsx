@@ -3,10 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { authApi, patientApi } from "./lib/api";
 import Layout from "./components/layout/Layout";
 import AuthScreen from "./components/auth/AuthScreen";
-import ServicesScreen from "./components/public/ServicesScreen";
 import LandingScreen from "./components/public/LandingScreen";
-import AboutUsScreen from "./components/public/AboutUsScreen";
-import FaqsScreen from "./components/public/FaqsScreen";
 import ContactScreen from "./components/public/ContactScreen";
 import DashboardScreen from "./components/screens/DashboardScreen";
 import FindDoctorsScreen from "./components/screens/FindDoctorsScreen";
@@ -110,14 +107,15 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState(() => tabFromLocation());
   const [navParams, setNavParams] = useState(null);
   const [authenticated, setAuthenticated] = useState(false);
-  const [authChecking, setAuthChecking] = useState(true);
   const [entryMode, setEntryMode] = useState(() => entryModeFromLocation());
   const [patient, setPatient] = useState(null);
   const [registeredDoctorEmail, setRegisteredDoctorEmail] = useState("");
 
   const refreshUser = async () => {
     try {
-      const result = await authApi.me();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const result = await authApi.me({ signal: controller.signal }).finally(() => clearTimeout(timeoutId));
       if (result?.authenticated) {
         setAuthenticated(true);
         let userState = { ...result };
@@ -151,7 +149,7 @@ function AppContent() {
   };
 
   useEffect(() => {
-    refreshUser().finally(() => setAuthChecking(false));
+    refreshUser();
   }, []);
 
   const navigateEntry = (mode) => {
@@ -174,11 +172,7 @@ function AppContent() {
     PUBLIC_PATHS[location.pathname] ||
     (PATH_TO_TAB[location.pathname] ? "login" : entryMode);
 
-  if (authChecking) return null;
 
-  if (location.pathname === "/services") return <ServicesScreen />;
-  if (location.pathname === "/about" || location.pathname === "/about-us") return <AboutUsScreen />;
-  if (location.pathname === "/faqs") return <FaqsScreen />;
   if (location.pathname === "/contact") return <ContactScreen />;
 
   if (!authenticated) {

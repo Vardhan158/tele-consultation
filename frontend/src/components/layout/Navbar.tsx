@@ -6,9 +6,9 @@ import { authApi, patientApi, notificationApi, adminNotificationApi } from "../.
 const PUBLIC_NAV_LINKS = [
   { label: "Home", path: "/" },
   { label: "Find Doctors", path: "/find-doctors" },
-  { label: "Services", path: "/services", sectionId: "services" },
-  { label: "About Us", path: "/about-us", sectionId: "about" },
-  { label: "FAQs", path: "/faqs" },
+  { label: "Services", path: "/#services", sectionId: "services" },
+  { label: "About Us", path: "/#about", sectionId: "about" },
+  { label: "FAQs", path: "/#faqs", sectionId: "faqs" },
   { label: "Contact", path: "/contact" },
 ];
 
@@ -152,10 +152,6 @@ export default function Navbar() {
 
   const isLightPage = [
     "/find-doctors",
-    "/faqs",
-    "/services",
-    "/about",
-    "/about-us",
     "/contact",
     "/login",
     "/register",
