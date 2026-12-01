@@ -25,6 +25,10 @@ async def get_principal(request: Request) -> Principal:
     load roles/permissions, and bind the tenant. Fails closed until implemented.
     """
     raw_token = request.cookies.get("teleconsult_session")
+    if not raw_token:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            raw_token = auth_header[7:].strip()
     if not raw_token or not mongo_database.enabled:
         if get_settings().environment in {"dev", "local"}:
             if request.headers.get("X-Dev-Admin-Id"):
