@@ -35,6 +35,8 @@ from teleconsult.modules.insurance.routes import (
     list_clinic_admin_insurance_claims,
     get_clinic_admin_insurance_claim_detail,
     verify_clinic_admin_insurance_claim,
+    preview_clinic_admin_claim_document,
+    download_clinic_admin_claim_document,
     resubmit_patient_insurance_claim,
     get_clinic_admin_claim_document_package,
     submit_claim_to_insurer,
@@ -2058,12 +2060,29 @@ async def test_clinic_admin_verify_claim_mark_ready(mock_db, clinic_admin_princi
     assert exc.value.status_code == 422
     assert "rejected" in exc.value.detail.lower()
 
-    # 2. Mark Ready for Submission successfully
+    # 2. Cannot mark ready while documents are still pending explicit verification
+    with pytest.raises(HTTPException) as exc_pending:
+        await verify_clinic_admin_insurance_claim(
+            claim_id=claim_id,
+            payload=ClinicAdminClaimVerifyRequest(
+                action="mark_ready",
+                remarks="Attempting to mark ready without verifying docs.",
+            ),
+            principal=clinic_admin_principal,
+        )
+    assert exc_pending.value.status_code == 422
+    assert "verified" in exc_pending.value.detail.lower()
+
+    # 3. Mark Ready for Submission successfully after explicit verification of all documents
     res = await verify_clinic_admin_insurance_claim(
         claim_id=claim_id,
         payload=ClinicAdminClaimVerifyRequest(
             action="mark_ready",
             remarks="All clinical records and payment receipts verified.",
+            document_decisions=[
+                ClaimDocumentVerificationItem(document_id="doc-inv", status="verified"),
+                ClaimDocumentVerificationItem(document_id="doc-card", status="verified"),
+            ],
         ),
         principal=clinic_admin_principal,
     )
@@ -2074,6 +2093,7 @@ async def test_clinic_admin_verify_claim_mark_ready(mock_db, clinic_admin_princi
     updated_claim = await mock_db["insurance_claims"].find_one({"id": claim_id})
     assert updated_claim["status"] == "ready_for_submission"
     assert updated_claim["reviewer_id"] == "clinic-admin-001"
+    assert all(d.get("verification_status") == "verified" and d.get("verified_by") == "clinic-admin-001" for d in updated_claim["documents"])
     assert len(updated_claim["timeline"]) == 2
     assert updated_claim["timeline"][-1]["status"] == "ready_for_submission"
 
@@ -2085,6 +2105,7 @@ async def test_clinic_admin_verify_claim_mark_ready(mock_db, clinic_admin_princi
     audits = [a for a in mock_db["audit_logs"].docs if a.get("action") == "insurance_claim.verified"]
     assert len(audits) >= 1
     assert audits[-1]["resource_id"] == claim_id
+    assert audits[-1]["metadata"]["documents_verified_count"] == 2
 
 
 @pytest.mark.asyncio
@@ -3141,3 +3162,201 @@ async def test_claim_dossier_and_consent_pymongo_non_iterable_db_and_datetime_fi
     validated_consent2 = ClaimConsentResponse(**consent2)
     assert validated_consent2.consent_id == "cst-dt-1"
     assert isinstance(validated_consent2.accepted_at, str)
+
+
+@pytest.mark.asyncio
+async def test_clinic_admin_claim_document_preview_download_and_pending_defaults(
+    mock_db, clinic_admin_principal, patient_principal, tmp_path, monkeypatch
+):
+    """Verify pending verification defaults, secure Clinic Admin preview/download endpoints,
+    decryption of clinical summary, access controls (RBAC/tenant/consent), and audit logs."""
+    from fastapi.responses import FileResponse
+    from teleconsult.modules.insurance import routes as insurance_routes
+    from teleconsult.services.encryption import encrypt_clinical_text
+
+    monkeypatch.setattr(insurance_routes, "_ensure_storage_dir", lambda: tmp_path)
+
+    claim_id = "clm-doc-sec-001"
+    apt_id = "apt-doc-sec-001"
+    consent_id = "cst-doc-sec-001"
+    card_doc_id = "doc-card-sec-001"
+    rx_id = "rx-sec-001"
+    sum_id = "sum-sec-001"
+    now_iso = datetime.now(UTC).isoformat()
+
+    # Create uploaded card file in tmp storage
+    tenant_dir = tmp_path / "tenant-1"
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+    card_path = tenant_dir / "card.png"
+    card_path.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-content")
+
+    mock_db["insurance_documents"].docs.append({
+        "id": card_doc_id,
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "user_id": "patient-user-101",
+        "policy_id": "pol-sec-001",
+        "document_type": "insurance_card",
+        "file_name": "member_card.png",
+        "content_type": "image/png",
+        "storage_key": "tenant-1/card.png",
+    })
+    mock_db["insurance_policies"].docs.append({
+        "id": "pol-sec-001",
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "provider_name": "Star Health",
+        "policy_number": "SH-1234-9988",
+        "policy_number_masked": "XXXX-9988",
+        "policy_holder_name": "Srujan M S",
+        "relationship": "Self",
+        "insurance_type": "Individual",
+        "start_date": "2026-01-01",
+        "expiry_date": "2027-01-01",
+        "status": "Active",
+    })
+    mock_db["patients"].docs.append({
+        "id": "pat-sec-101",
+        "user_id": "patient-user-101",
+        "tenant_id": "tenant-1",
+        "full_name": "Srujan M S",
+        "phone": "+91 9876543210",
+        "email": "srujan@example.com",
+    })
+    mock_db["prescriptions"].docs.append({
+        "id": rx_id,
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "prescriber_name": "Dr. Ananya Hegde",
+        "content": '{"diagnosis": "Viral Fever", "medicines": [{"name": "Paracetamol 500mg", "dosage": "1 tab"}], "instructions": "Rest and hydrate."}',
+        "released_at": now_iso,
+    })
+    mock_db["consultation_summaries"].docs.append({
+        "id": sum_id,
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "content": encrypt_clinical_text("Patient presented with mild fever. Advised hydration."),
+        "released_at": now_iso,
+    })
+    mock_db["consents"].docs.append({
+        "id": consent_id,
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "patient_id": "patient-user-101",
+        "consent_type": "insurance_claim_data_sharing",
+        "status": "granted",
+        "accepted_at": now_iso,
+    })
+    mock_db["insurance_claims"].docs.append({
+        "id": claim_id,
+        "claim_reference": "KC-CLM-202612-SEC001",
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "user_id": "patient-user-101",
+        "patient_name": "Srujan M S",
+        "appointment_id": apt_id,
+        "appointment_display_id": "KC-APT-SEC001",
+        "doctor_name": "Dr. Ananya Hegde",
+        "specialty": "General Medicine",
+        "consultation_date": now_iso,
+        "policy_id": "pol-sec-001",
+        "provider_name": "Star Health",
+        "policy_number_masked": "XXXX-9988",
+        "fee_paise": 55000,
+        "currency": "INR",
+        "payment_id": "pay_sec_001",
+        "consent_id": consent_id,
+        "consent_status": "granted",
+        "patient_consented": True,
+        "status": "pending_document_verification",
+        "documents": [
+            {"id": card_doc_id, "category": "insurance_card", "title": "Insurance Card", "status": "Available", "file_name": "member_card.png"},
+            {"id": f"inv-{apt_id}", "category": "consultation_invoice", "title": "Tax Invoice", "status": "Available", "file_name": "Invoice.pdf"},
+            {"id": f"rcp-{apt_id}", "category": "payment_receipt", "title": "Payment Receipt", "status": "Available", "file_name": "Receipt.pdf"},
+            {"id": rx_id, "category": "prescription", "title": "Digital Prescription", "status": "Available", "file_name": "Rx.pdf"},
+            {"id": sum_id, "category": "consultation_summary", "title": "Clinical Summary", "status": "Available", "file_name": "Summary.txt"},
+            {"id": f"pat-{apt_id}", "category": "patient_profile", "title": "Patient Profile", "status": "Available"},
+            {"id": "pol-sec-001", "category": "insurance_policy", "title": "Policy Details", "status": "Available"},
+        ],
+        "created_at": now_iso,
+    })
+
+    # 1. Detail and document-package default every document to "pending" and expose Clinic Admin preview/download URLs
+    detail = await get_clinic_admin_insurance_claim_detail(claim_id=claim_id, principal=clinic_admin_principal)
+    assert all(d.verification_status == "pending" for d in detail["documents"])
+    assert all(f"/api/clinic-admin/insurance/claims/{claim_id}/documents/{d.id}/preview" == d.preview_url for d in detail["documents"])
+    assert all(f"/api/clinic-admin/insurance/claims/{claim_id}/documents/{d.id}/download" == d.download_url for d in detail["documents"])
+
+    pkg = await get_clinic_admin_claim_document_package(claim_id=claim_id, principal=clinic_admin_principal)
+    assert all(d.verification_status == "pending" for d in pkg["documents"])
+
+    # 2. Preview & download uploaded card
+    card_prev = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=card_doc_id, principal=clinic_admin_principal)
+    assert isinstance(card_prev, FileResponse)
+    assert card_prev.media_type == "image/png"
+
+    card_dl = await download_clinic_admin_claim_document(claim_id=claim_id, document_id=card_doc_id, principal=clinic_admin_principal)
+    assert isinstance(card_dl, FileResponse)
+    assert "attachment" in card_dl.headers.get("content-disposition", "")
+
+    # 3. Preview invoice, receipt, prescription, encrypted summary, profile, policy
+    inv_prev = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=f"inv-{apt_id}", principal=clinic_admin_principal)
+    assert inv_prev.media_type in {"application/pdf", "text/plain"}
+
+    rcp_dl = await download_clinic_admin_claim_document(claim_id=claim_id, document_id=f"rcp-{apt_id}", principal=clinic_admin_principal)
+    assert rcp_dl.media_type in {"application/pdf", "text/plain"}
+    assert "attachment" in rcp_dl.headers.get("content-disposition", "")
+
+    rx_prev = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=rx_id, principal=clinic_admin_principal)
+    assert rx_prev.media_type in {"application/pdf", "text/plain"}
+
+    sum_prev = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=sum_id, principal=clinic_admin_principal)
+    assert sum_prev.media_type == "text/plain"
+    assert "Patient presented with mild fever" in sum_prev.body.decode()
+    assert "enc:v1:" not in sum_prev.body.decode()
+
+    prof_prev = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=f"pat-{apt_id}", principal=clinic_admin_principal)
+    assert "Srujan M S" in prof_prev.body.decode()
+
+    pol_prev = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id="pol-sec-001", principal=clinic_admin_principal)
+    assert "XXXX-9988" in pol_prev.body.decode()
+    assert "SH-1234-9988" not in pol_prev.body.decode()
+
+    # 4. Audit logs recorded for preview and download
+    preview_audits = [a for a in mock_db["audit_logs"].docs if a.get("action") == "insurance_claim_document.previewed"]
+    download_audits = [a for a in mock_db["audit_logs"].docs if a.get("action") == "insurance_claim_document.downloaded"]
+    assert len(preview_audits) >= 6
+    assert len(download_audits) >= 2
+
+    # 5. Access Controls: non-existent doc on claim -> 404
+    with pytest.raises(HTTPException) as exc_missing:
+        await preview_clinic_admin_claim_document(claim_id=claim_id, document_id="doc-unrelated", principal=clinic_admin_principal)
+    assert exc_missing.value.status_code == 404
+
+    # 6. Access Controls: Cross-tenant Clinic Admin -> 404
+    other_tenant_admin = MongoPrincipal(
+        user_id="clinic-admin-other",
+        tenant_id="tenant-2",
+        role="clinic_admin",
+        clinic_id="clinic-2",
+    )
+    with pytest.raises(HTTPException) as exc_tenant:
+        await download_clinic_admin_claim_document(claim_id=claim_id, document_id=card_doc_id, principal=other_tenant_admin)
+    assert exc_tenant.value.status_code == 404
+
+    # 7. Access Controls: Principal lacking clinic:insurance:read -> PermissionError (mapped to 403 by FastAPI)
+    unpriv_admin = MongoPrincipal(
+        user_id="support-1",
+        tenant_id="tenant-1",
+        role="patient",
+        clinic_id="clinic-1",
+    )
+    with pytest.raises(PermissionError):
+        await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=card_doc_id, principal=unpriv_admin)
+
+    # 8. Access Controls: Withdrawn patient consent -> 403
+    await mock_db["consents"].update_one({"id": consent_id}, {"$set": {"status": "withdrawn"}})
+    with pytest.raises(HTTPException) as exc_consent:
+        await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=card_doc_id, principal=clinic_admin_principal)
+    assert exc_consent.value.status_code == 403
+

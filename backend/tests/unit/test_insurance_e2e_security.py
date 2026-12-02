@@ -41,6 +41,8 @@ from teleconsult.modules.insurance.routes import (
     list_clinic_admin_insurance_claims,
     get_clinic_admin_insurance_claim_detail,
     verify_clinic_admin_insurance_claim,
+    preview_clinic_admin_claim_document,
+    download_clinic_admin_claim_document,
     resubmit_patient_insurance_claim,
     get_clinic_admin_claim_document_package,
     submit_claim_to_insurer,
@@ -539,6 +541,17 @@ async def test_complete_clinic_admin_journey_e2e(mock_db, patient_user, clinic_a
 
     claim_detail = await get_clinic_admin_insurance_claim_detail(claim_id=claim_id, principal=clinic_admin_user)
     assert claim_detail["status"] == "pending_document_verification"
+    assert len(claim_detail["documents"]) >= 4
+    assert all(d.verification_status == "pending" for d in claim_detail["documents"])
+    assert all(f"/api/clinic-admin/insurance/claims/{claim_id}/documents/{d.id}/preview" == d.preview_url for d in claim_detail["documents"])
+    assert all(f"/api/clinic-admin/insurance/claims/{claim_id}/documents/{d.id}/download" == d.download_url for d in claim_detail["documents"])
+
+    # Step 1b: Admin previews & downloads a supporting document before verification decision
+    sample_doc = claim_detail["documents"][0]
+    prev_res = await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=sample_doc.id, principal=clinic_admin_user)
+    assert prev_res is not None
+    dl_res = await download_clinic_admin_claim_document(claim_id=claim_id, document_id=sample_doc.id, principal=clinic_admin_user)
+    assert dl_res is not None
 
     # Step 2: Admin requests corrections on documents
     verify_res_cor = await verify_clinic_admin_insurance_claim(
@@ -568,12 +581,29 @@ async def test_complete_clinic_admin_journey_e2e(mock_db, patient_user, clinic_a
     )
     assert resubmit_res["status"] == "pending_document_verification"
 
-    # Step 4: Admin verifies all docs and marks Ready for Submission
+    # Step 3b: Marking ready without verifying all docs must be blocked (422)
+    with pytest.raises(HTTPException) as exc_unverified:
+        await verify_clinic_admin_insurance_claim(
+            claim_id=claim_id,
+            payload=ClinicAdminClaimVerifyRequest(
+                action="mark_ready",
+                remarks="Trying to skip verification",
+            ),
+            principal=clinic_admin_user,
+        )
+    assert exc_unverified.value.status_code == 422
+
+    # Step 4: Admin explicitly verifies all docs and marks Ready for Submission
+    refreshed_detail = await get_clinic_admin_insurance_claim_detail(claim_id=claim_id, principal=clinic_admin_user)
     verify_res_ready = await verify_clinic_admin_insurance_claim(
         claim_id=claim_id,
         payload=ClinicAdminClaimVerifyRequest(
             action="mark_ready",
             remarks="All documents verified and compliant",
+            document_decisions=[
+                ClaimDocumentVerificationItem(document_id=d.id, status="verified")
+                for d in refreshed_detail["documents"]
+            ],
         ),
         principal=clinic_admin_user,
     )
@@ -1052,9 +1082,17 @@ async def test_negative_scenario_11_excess_reimbursement_blocked(mock_db, patien
     claim_id = sub_res["id"]
 
     # Verify and set approved amount = ₹500.00
+    claim_detail_11 = await get_clinic_admin_insurance_claim_detail(claim_id=claim_id, principal=clinic_admin_user)
     await verify_clinic_admin_insurance_claim(
         claim_id=claim_id,
-        payload=ClinicAdminClaimVerifyRequest(action="mark_ready", remarks="Verified all documents"),
+        payload=ClinicAdminClaimVerifyRequest(
+            action="mark_ready",
+            remarks="Verified all documents",
+            document_decisions=[
+                ClaimDocumentVerificationItem(document_id=d.id, status="verified")
+                for d in claim_detail_11["documents"]
+            ],
+        ),
         principal=clinic_admin_user,
     )
     await submit_claim_to_insurer(
@@ -1126,9 +1164,17 @@ async def test_negative_scenario_12_duplicate_reimbursement_reference(mock_db, p
     )
     claim_id = sub_res["id"]
 
+    claim_detail_12 = await get_clinic_admin_insurance_claim_detail(claim_id=claim_id, principal=clinic_admin_user)
     await verify_clinic_admin_insurance_claim(
         claim_id=claim_id,
-        payload=ClinicAdminClaimVerifyRequest(action="mark_ready", remarks="Verified all documents"),
+        payload=ClinicAdminClaimVerifyRequest(
+            action="mark_ready",
+            remarks="Verified all documents",
+            document_decisions=[
+                ClaimDocumentVerificationItem(document_id=d.id, status="verified")
+                for d in claim_detail_12["documents"]
+            ],
+        ),
         principal=clinic_admin_user,
     )
     await submit_claim_to_insurer(

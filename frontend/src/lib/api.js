@@ -993,6 +993,45 @@ export const insuranceApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  fetchClinicAdminClaimDocPreviewBlob: async (claimId, docId, previewUrl = null) => {
+    const rawPath = previewUrl
+      ? (previewUrl.startsWith("/api/v1") ? previewUrl : previewUrl.replace(/^\/api(?=\/)/, ""))
+      : `/clinic-admin/insurance/claims/${encodeURIComponent(claimId)}/documents/${encodeURIComponent(docId)}/preview`;
+    const fullUrl = rawPath.startsWith("http") ? rawPath : `${API_BASE_URL}${rawPath}`;
+    const res = await fetch(fullUrl, { credentials: "include" });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || "Failed to load supporting document preview");
+    }
+    const contentType = res.headers.get("content-type") || "application/octet-stream";
+    const blob = await res.blob();
+    const objectUrl = window.URL.createObjectURL(blob);
+    let textContent = null;
+    if (contentType.includes("text/plain")) {
+      textContent = await blob.text();
+    }
+    return { objectUrl, contentType, textContent };
+  },
+  downloadClinicAdminClaimDoc: async (claimId, docId, fileName = null, downloadUrl = null) => {
+    const rawPath = downloadUrl
+      ? (downloadUrl.startsWith("/api/v1") ? downloadUrl : downloadUrl.replace(/^\/api(?=\/)/, ""))
+      : `/clinic-admin/insurance/claims/${encodeURIComponent(claimId)}/documents/${encodeURIComponent(docId)}/download`;
+    const fullUrl = rawPath.startsWith("http") ? rawPath : `${API_BASE_URL}${rawPath}`;
+    const res = await fetch(fullUrl, { credentials: "include" });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || "Failed to download supporting document");
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName || `claim-document-${docId}`;
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(link);
+  },
   // Checkpoint 9: Insurer Submission & Claim Status Tracking
   getClaimDocumentPackage: (claimId) =>
     apiRequest(`/clinic-admin/insurance/claims/${claimId}/document-package`),
