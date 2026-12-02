@@ -3325,7 +3325,9 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                   </div>
 
                                   <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                                    {evidenceDocId ? (
+                                    {evidenceDocId &&
+                                    tx.supporting_evidence_available !==
+                                      false ? (
                                       <>
                                         <button
                                           type="button"
@@ -3369,6 +3371,13 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                           </span>
                                         </button>
                                       </>
+                                    ) : evidenceDocId ? (
+                                      <span
+                                        className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                                        title="Settlement evidence file is temporarily unavailable. Clinic administration can re-upload it."
+                                      >
+                                        Awaiting clinic re-upload
+                                      </span>
                                     ) : (
                                       <span className="text-[10px] text-zinc-400 italic">
                                         Evidence unavailable

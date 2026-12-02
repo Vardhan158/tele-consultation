@@ -1148,7 +1148,15 @@ export const insuranceApi = {
   // Checkpoint 10: Patient Reimbursement Tracking
   uploadReimbursementEvidence: (claimId, formData) =>
     apiRequest(
-      `/clinic-admin/insurance/claims/${claimId}/reimbursement-evidence`,
+      `/clinic-admin/insurance/claims/${encodeURIComponent(claimId)}/reimbursement-evidence`,
+      {
+        method: "POST",
+        body: formData,
+      },
+    ),
+  reuploadReimbursementEvidence: (claimId, transactionId, formData) =>
+    apiRequest(
+      `/clinic-admin/insurance/claims/${encodeURIComponent(claimId)}/reimbursements/${encodeURIComponent(transactionId)}/reupload-evidence`,
       {
         method: "POST",
         body: formData,
@@ -1249,9 +1257,20 @@ export const insuranceApi = {
     const res = await fetch(fullUrl, { credentials: "include" });
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
-      throw new Error(errJson.detail || "Failed to load settlement evidence preview");
+      throw new Error(
+        errJson.detail ||
+          `Failed to load settlement evidence preview (${res.status})`,
+      );
     }
-    const contentType = res.headers.get("content-type") || "application/pdf";
+    const rawType = (
+      res.headers.get("content-type") || "application/pdf"
+    ).toLowerCase();
+    if (rawType.includes("text/html")) {
+      throw new Error(
+        "Unexpected HTML response when loading settlement evidence preview.",
+      );
+    }
+    const contentType = rawType === "image/jpg" ? "image/jpeg" : rawType;
     const blob = await res.blob();
     const objectUrl = window.URL.createObjectURL(blob);
     let textContent = null;
@@ -1268,13 +1287,28 @@ export const insuranceApi = {
     const res = await fetch(fullUrl, { credentials: "include" });
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
-      throw new Error(errJson.detail || "Failed to download settlement evidence");
+      throw new Error(
+        errJson.detail ||
+          `Failed to download settlement evidence (${res.status})`,
+      );
     }
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/html")) {
+      throw new Error(
+        "Unexpected HTML response when downloading settlement evidence.",
+      );
+    }
+    const disposition = res.headers.get("content-disposition") || "";
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+    const resolvedName =
+      fileName ||
+      (match ? decodeURIComponent(match[1].trim()) : null) ||
+      `reimbursement-evidence-${evidenceId}.pdf`;
     const blob = await res.blob();
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = fileName || `reimbursement-evidence-${evidenceId}.pdf`;
+    link.download = resolvedName;
     document.body.appendChild(link);
     link.click();
     window.URL.revokeObjectURL(url);

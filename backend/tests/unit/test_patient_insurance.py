@@ -44,6 +44,7 @@ from teleconsult.modules.insurance.routes import (
     upload_patient_additional_document,
     submit_patient_additional_documents,
     upload_reimbursement_evidence,
+    reupload_reimbursement_evidence,
     preview_clinic_admin_reimbursement_evidence,
     download_clinic_admin_reimbursement_evidence,
     record_claim_reimbursement,
@@ -4114,6 +4115,304 @@ async def test_patient_reimbursement_evidence_preview_download_two_transactions_
             f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/preview",
         )
         assert http_unauth.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_reimbursement_evidence_persists_across_redeploy_and_audited_reupload_recovery(
+    mock_db, tmp_path, monkeypatch, clinic_admin_principal, patient_principal
+):
+    """Verify:
+    1. Evidence bytes persist in MongoDB (base64 + SHA-256) so Preview/Download survive Render disk wipes.
+    2. Legacy metadata-only missing files report supporting_evidence_available=False and HTTP 404.
+    3. Clinic Admin audited re-upload restores evidence for both portals without duplicating transactions or altering financial totals.
+    4. Clinic isolation, patient ownership, RBAC permissions, and authentication are enforced.
+    """
+    import shutil
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    from httpx import ASGITransport, AsyncClient
+    from teleconsult.main import create_app
+    from teleconsult.config.settings import get_settings
+    import teleconsult.modules.insurance.routes as insurance_routes
+
+    storage_dir = tmp_path / "ephemeral_insurance_docs"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(insurance_routes, "PRIVATE_INSURANCE_DIR", storage_dir)
+
+    claim_id = "claim-persist-reimb-01"
+    now_iso = datetime.now(UTC).isoformat()
+
+    mock_db["patients"].docs.append({
+        "id": "pat-persist-01",
+        "tenant_id": "tenant-1",
+        "user_id": "patient-user-101",
+        "user_account_id": "patient-user-101",
+        "full_name": "Aarav Sharma",
+    })
+    mock_db["insurance_claims"].docs.append({
+        "id": claim_id,
+        "claim_reference": "CLM-PERSIST-001",
+        "tenant_id": "tenant-1",
+        "clinic_id": "clinic-1",
+        "patient_id": "pat-persist-01",
+        "user_id": "patient-user-101",
+        "appointment_id": "apt-persist-01",
+        "appointment_display_id": "KC-APT-PERSIST01",
+        "doctor_name": "Dr. Meera Nair",
+        "provider_name": "Star Health Insurance",
+        "policy_number_masked": "•••• •••• 7788",
+        "consultation_fee": "₹1000.00",
+        "fee_paise": 100000,
+        "currency": "INR",
+        "status": "approved",
+        "approved_amount": "800.00",
+        "approved_amount_paise": 80000,
+        "reimbursement_status": "awaiting_reimbursement",
+        "timeline": [],
+        "created_at": now_iso,
+        "submitted_at": now_iso,
+    })
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+
+    # 1. Upload & record TX1 (₹500) with persistent storage
+    evid_tx1 = await upload_reimbursement_evidence(
+        claim_id=claim_id,
+        file=UploadFile(
+            filename="settlement_advice_part1.pdf",
+            file=BytesIO(pdf_bytes),
+            headers={"content-type": "application/pdf"},
+        ),
+        principal=clinic_admin_principal,
+    )
+    stored_doc = await mock_db["insurance_documents"].find_one({"id": evid_tx1["id"]})
+    assert stored_doc is not None
+    assert stored_doc.get("storage_backend") == "mongodb_persistent"
+    assert stored_doc.get("file_data_base64")
+    assert stored_doc.get("file_sha256")
+
+    tx1_res = await record_claim_reimbursement(
+        claim_id=claim_id,
+        payload=RecordReimbursementRequest(
+            reimbursement_amount="500.00",
+            reimbursement_date="2026-04-10",
+            payment_reference="UTR-PERSIST-101",
+            payment_method="neft_rtgs",
+            supporting_evidence_id=evid_tx1["id"],
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert tx1_res["transaction"].supporting_evidence_available is True
+    assert tx1_res["transaction"].supporting_evidence_status == "available"
+    stored_doc_after = await mock_db["insurance_documents"].find_one({"id": evid_tx1["id"]})
+    assert stored_doc_after.get("transaction_id") == tx1_res["id"]
+
+    # 2. Simulate Render container redeployment: wipe entire local disk directory!
+    shutil.rmtree(storage_dir)
+    assert not storage_dir.exists()
+
+    # Both Clinic Admin AND Patient Preview/Download must still work by re-hydrating from MongoDB!
+    admin_prev = await preview_clinic_admin_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=evid_tx1["id"],
+        principal=clinic_admin_principal,
+    )
+    assert isinstance(admin_prev, FileResponse)
+    assert Path(admin_prev.path).read_bytes() == pdf_bytes
+
+    # Wipe disk again and verify Patient Download also re-hydrates independently
+    shutil.rmtree(storage_dir)
+    pat_dl = await download_patient_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=evid_tx1["id"],
+        principal=patient_principal,
+    )
+    assert isinstance(pat_dl, FileResponse)
+    assert pat_dl.media_type == "application/pdf"
+    assert Path(pat_dl.path).read_bytes() == pdf_bytes
+
+    # 3. Simulate legacy metadata-only missing file for TX2 (₹300, making claim fully_reimbursed)
+    legacy_doc_id = "reimb-doc-legacy-missing"
+    legacy_tx_id = "reimb-tx-legacy-02"
+    mock_db["insurance_documents"].docs.append({
+        "id": legacy_doc_id,
+        "tenant_id": "tenant-1",
+        "clinic_id": "clinic-1",
+        "claim_id": claim_id,
+        "transaction_id": legacy_tx_id,
+        "patient_id": "pat-persist-01",
+        "document_type": "reimbursement_evidence",
+        "file_name": "legacy_lost_receipt.png",
+        "content_type": "image/png",
+        "size_bytes": len(png_bytes),
+        "storage_key": "tenant-1_legacy_lost.png",  # Not on disk and NO file_data_base64
+        "created_at": now_iso,
+    })
+    mock_db["insurance_reimbursements"].docs.append({
+        "id": legacy_tx_id,
+        "tenant_id": "tenant-1",
+        "clinic_id": "clinic-1",
+        "claim_id": claim_id,
+        "patient_id": "pat-persist-01",
+        "reimbursement_amount": "300.00",
+        "amount_paise": 30000,
+        "currency": "INR",
+        "reimbursement_date": "2026-04-12",
+        "payment_reference": "UTR-LEGACY-202",
+        "payment_method": "upi",
+        "supporting_evidence_id": legacy_doc_id,
+        "supporting_evidence_name": "legacy_lost_receipt.png",
+        "status": "verified",
+        "created_at": now_iso,
+        "recorded_by": clinic_admin_principal.user_id,
+    })
+    await mock_db["insurance_claims"].update_one(
+        {"id": claim_id},
+        {
+            "$set": {
+                "reimbursement_status": "fully_reimbursed",
+                "reimbursed_amount": "800.00",
+                "reimbursed_amount_paise": 80000,
+                "pending_reimbursement_amount": "0.00",
+                "pending_reimbursement_amount_paise": 0,
+            }
+        },
+    )
+
+    # Check summary accurately flags TX1 as available and TX2 as missing_file
+    pat_summary_before = await get_patient_claim_reimbursements(claim_id=claim_id, principal=patient_principal)
+    admin_summary_before = await get_clinic_admin_claim_reimbursements(claim_id=claim_id, principal=clinic_admin_principal)
+    assert pat_summary_before["reimbursements_count"] == 2
+    assert pat_summary_before["reimbursed_amount_paise"] == 80000
+    assert pat_summary_before["pending_reimbursement_amount_paise"] == 0
+    tx_map_before = {tx["id"]: tx for tx in admin_summary_before["transactions"]}
+    assert tx_map_before[tx1_res["id"]]["supporting_evidence_available"] is True
+    assert tx_map_before[legacy_tx_id]["supporting_evidence_available"] is False
+    assert tx_map_before[legacy_tx_id]["supporting_evidence_status"] == "missing_file"
+
+    # Attempting to preview missing legacy file returns clean 404
+    with pytest.raises(HTTPException) as exc_missing:
+        await preview_patient_reimbursement_evidence(
+            claim_id=claim_id, document_id=legacy_doc_id, principal=patient_principal
+        )
+    assert exc_missing.value.status_code == 404
+    assert "unavailable" in exc_missing.value.detail.lower()
+
+    # 4. Clinic Isolation check: another clinic admin cannot re-upload or preview
+    other_clinic_admin = MongoPrincipal(
+        user_id="clinic-admin-other",
+        tenant_id="tenant-1",
+        role="clinic_admin",
+        clinic_id="clinic-2",
+    )
+    with pytest.raises(HTTPException) as exc_clinic_reup:
+        await reupload_reimbursement_evidence(
+            claim_id=claim_id,
+            transaction_id=legacy_tx_id,
+            file=UploadFile(
+                filename="rogue.png",
+                file=BytesIO(png_bytes),
+                headers={"content-type": "image/png"},
+            ),
+            principal=other_clinic_admin,
+        )
+    assert exc_clinic_reup.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_clinic_prev:
+        await preview_clinic_admin_reimbursement_evidence(
+            claim_id=claim_id, document_id=evid_tx1["id"], principal=other_clinic_admin
+        )
+    assert exc_clinic_prev.value.status_code == 404
+
+    # 5. Authorized, audited re-upload on the already-settled claim restores evidence WITHOUT duplicate transactions
+    reupload_res = await reupload_reimbursement_evidence(
+        claim_id=claim_id,
+        transaction_id=legacy_tx_id,
+        file=UploadFile(
+            filename="recovered_settlement_receipt.png",
+            file=BytesIO(png_bytes),
+            headers={"content-type": "image/png"},
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert reupload_res["id"] == legacy_doc_id
+    assert reupload_res["transaction_id"] == legacy_tx_id
+    assert reupload_res["supporting_evidence_available"] is True
+    assert reupload_res["supporting_evidence_status"] == "available"
+
+    # Financial state & transaction count must be strictly preserved
+    tx_rows = [
+        tx for tx in mock_db["insurance_reimbursements"].docs if tx.get("claim_id") == claim_id
+    ]
+    assert len(tx_rows) == 2
+    pat_summary_after = await get_patient_claim_reimbursements(claim_id=claim_id, principal=patient_principal)
+    assert pat_summary_after["reimbursements_count"] == 2
+    assert pat_summary_after["approved_amount_paise"] == 80000
+    assert pat_summary_after["reimbursed_amount_paise"] == 80000
+    assert pat_summary_after["pending_reimbursement_amount_paise"] == 0
+    assert pat_summary_after["reimbursement_status"] == "fully_reimbursed"
+    tx_map_after = {tx["id"]: tx for tx in pat_summary_after["transactions"]}
+    assert tx_map_after[legacy_tx_id]["supporting_evidence_available"] is True
+    assert tx_map_after[legacy_tx_id]["supporting_evidence_status"] == "available"
+    assert tx_map_after[legacy_tx_id]["supporting_evidence_name"] == "recovered_settlement_receipt.png"
+
+    # Audit log entry created
+    audit_entries = [
+        a for a in mock_db["audit_logs"].docs
+        if a.get("action") == "insurance_reimbursement.evidence_reuploaded"
+        and a.get("resource_id") == legacy_tx_id
+    ]
+    assert len(audit_entries) == 1
+    assert audit_entries[0]["metadata"]["evidence_id"] == legacy_doc_id
+
+    # Wipe disk AGAIN after re-upload and test HTTP layer for both Clinic Admin and Patient
+    shutil.rmtree(storage_dir)
+    app = create_app()
+    transport = ASGITransport(app=app)
+    admin_headers = {
+        "X-Dev-Role": "clinic_admin",
+        "X-Dev-User-Id": "clinic-admin-001",
+        "X-Dev-Tenant-Id": "tenant-1",
+        "X-Dev-Clinic-Id": "clinic-1",
+    }
+    patient_headers = {
+        "X-Dev-Patient-Id": "patient-user-101",
+        "X-Dev-Tenant-Id": "tenant-1",
+    }
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Clinic Admin HTTP preview
+        res_admin_prev = await client.get(
+            f"/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{legacy_doc_id}/preview",
+            headers=admin_headers,
+        )
+        assert res_admin_prev.status_code == 200
+        assert res_admin_prev.headers["content-type"].startswith("image/png")
+        assert res_admin_prev.content == png_bytes
+
+        # Patient HTTP download
+        res_pat_dl = await client.get(
+            f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{legacy_doc_id}/download",
+            headers=patient_headers,
+        )
+        assert res_pat_dl.status_code == 200
+        assert res_pat_dl.headers["content-type"].startswith("image/png")
+        assert res_pat_dl.content == png_bytes
+
+        # Cross-patient access -> 404
+        res_cross_pat = await client.get(
+            f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{legacy_doc_id}/preview",
+            headers={"X-Dev-Patient-Id": "patient-other", "X-Dev-Tenant-Id": "tenant-1"},
+        )
+        assert res_cross_pat.status_code == 404
+
+        # Unauthenticated HTTP -> 401
+        monkeypatch.setattr(get_settings(), "environment", "prod")
+        res_unauth = await client.get(
+            f"/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{legacy_doc_id}/preview",
+        )
+        assert res_unauth.status_code == 401
+
 
 
 
