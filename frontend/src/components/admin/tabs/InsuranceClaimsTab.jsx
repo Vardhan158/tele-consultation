@@ -88,6 +88,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   const [evidenceFileName, setEvidenceFileName] = useState("");
   const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const [recordingReimbursement, setRecordingReimbursement] = useState(false);
+  const [reuploadingTxId, setReuploadingTxId] = useState(null);
+  const [reimbursementEvidenceError, setReimbursementEvidenceError] = useState("");
 
   // Load Active Providers for Filter
   useEffect(() => {
@@ -564,6 +566,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     setReimbursementSummary(null);
     setReimbursementLoading(true);
     setEvidenceFileName("");
+    setReimbursementEvidenceError("");
     try {
       const summary = await insuranceApi.getClaimReimbursements(claim.id);
       setReimbursementSummary(summary);
@@ -594,6 +597,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     setReimbursementModalClaim(null);
     setReimbursementSummary(null);
     setEvidenceFileName("");
+    setReimbursementEvidenceError("");
   };
 
   const handleUploadReimbursementEvidence = async (file) => {
@@ -629,9 +633,48 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     }
   };
 
+  const handleReuploadReimbursementEvidence = async (claimId, tx, file) => {
+    if (!file || !claimId || !tx?.id) return;
+    const ext = "." + file.name.split(".").pop().toLowerCase();
+    if (![".pdf", ".jpg", ".jpeg", ".png"].includes(ext)) {
+      showToast("Only PDF, JPG, and PNG files are allowed.", "error");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast("File size exceeds the 10 MB limit.", "error");
+      return;
+    }
+
+    setReuploadingTxId(tx.id);
+    setReimbursementEvidenceError("");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await insuranceApi.reuploadReimbursementEvidence(
+        claimId,
+        tx.id,
+        formData,
+      );
+      showToast(
+        res.message || "Missing settlement evidence re-uploaded securely.",
+        "success",
+      );
+      const updatedSummary = await insuranceApi.getClaimReimbursements(claimId);
+      setReimbursementSummary(updatedSummary);
+      fetchClaims(currentPage);
+    } catch (err) {
+      const msg = err.message || "Failed to re-upload settlement evidence.";
+      setReimbursementEvidenceError(msg);
+      showToast(msg, "error");
+    } finally {
+      setReuploadingTxId(null);
+    }
+  };
+
   const handlePreviewReimbursementEvidence = async (claimId, tx) => {
     if (!tx?.supporting_evidence_id) return;
     setPreviewLoadingDocId(tx.supporting_evidence_id);
+    setReimbursementEvidenceError("");
     try {
       const { objectUrl, contentType, textContent } =
         await insuranceApi.fetchReimbursementEvidenceBlob(
@@ -639,6 +682,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
           tx.supporting_evidence_id,
           tx.supporting_evidence_preview_url || null,
         );
+      if (previewDoc?.url) {
+        window.URL.revokeObjectURL(previewDoc.url);
+      }
       setPreviewDoc({
         id: tx.supporting_evidence_id,
         claimId,
@@ -655,7 +701,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         textContent,
       });
     } catch (err) {
-      showToast(err.message || "Failed to preview settlement evidence.", "error");
+      const msg = err.message || "Failed to preview settlement evidence.";
+      setReimbursementEvidenceError(msg);
+      showToast(msg, "error");
     } finally {
       setPreviewLoadingDocId(null);
     }
@@ -664,6 +712,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   const handleDownloadReimbursementEvidence = async (claimId, tx) => {
     if (!tx?.supporting_evidence_id) return;
     setDownloadingDocId(tx.supporting_evidence_id);
+    setReimbursementEvidenceError("");
     try {
       await insuranceApi.downloadReimbursementEvidence(
         claimId,
@@ -672,7 +721,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         tx.supporting_evidence_url || tx.evidence_url || null,
       );
     } catch (err) {
-      showToast(err.message || "Failed to download settlement evidence.", "error");
+      const msg = err.message || "Failed to download settlement evidence.";
+      setReimbursementEvidenceError(msg);
+      showToast(msg, "error");
     } finally {
       setDownloadingDocId(null);
     }
@@ -2652,100 +2703,171 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                       </span>
                     </div>
 
+                    {reimbursementEvidenceError && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <span className="material-symbols-outlined text-sm shrink-0">
+                            error
+                          </span>
+                          <span>{reimbursementEvidenceError}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReimbursementEvidenceError("")}
+                          className="text-rose-500 hover:text-rose-800 cursor-pointer shrink-0"
+                        >
+                          <span className="material-symbols-outlined text-sm">
+                            close
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
                     {transactions.length > 0 ? (
                       <div className="space-y-2">
-                        {transactions.map((tx) => (
-                          <div
-                            key={tx.id}
-                            className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
-                          >
-                            <div className="space-y-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-bold text-xs text-emerald-800">
-                                  ₹{tx.reimbursement_amount || tx.amount || "0.00"}
-                                </span>
-                                <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-zinc-100 text-zinc-700 border border-zinc-200 font-mono">
-                                  {tx.payment_method_label || tx.payment_method}
-                                </span>
-                                <span className="font-mono text-xs font-semibold text-zinc-800">
-                                  Ref: {tx.payment_reference}
-                                </span>
+                        {transactions.map((tx) => {
+                          const hasEvidenceId = Boolean(tx.supporting_evidence_id);
+                          const isEvidenceMissing =
+                            !hasEvidenceId ||
+                            tx.supporting_evidence_available === false;
+                          const isReuploading = reuploadingTxId === tx.id;
+                          return (
+                            <div
+                              key={tx.id}
+                              className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                            >
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-xs text-emerald-800">
+                                    ₹{tx.reimbursement_amount || tx.amount || "0.00"}
+                                  </span>
+                                  <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-zinc-100 text-zinc-700 border border-zinc-200 font-mono">
+                                    {tx.payment_method_label || tx.payment_method}
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-zinc-800">
+                                    Ref: {tx.payment_reference}
+                                  </span>
+                                  {isEvidenceMissing && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
+                                      <span className="material-symbols-outlined text-[11px]">
+                                        warning
+                                      </span>
+                                      Evidence File Missing
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-zinc-500 flex items-center gap-2 flex-wrap">
+                                  <span>
+                                    Date: <strong>{tx.reimbursement_date}</strong>
+                                  </span>
+                                  <span>&bull;</span>
+                                  <span>
+                                    Recorded by:{" "}
+                                    {tx.recorded_by_name || tx.recorded_by || "Admin"}
+                                  </span>
+                                  {tx.notes && (
+                                    <>
+                                      <span>&bull;</span>
+                                      <span className="italic">{tx.notes}</span>
+                                    </>
+                                  )}
+                                </div>
                               </div>
-                              <div className="text-[11px] text-zinc-500 flex items-center gap-2 flex-wrap">
-                                <span>
-                                  Date: <strong>{tx.reimbursement_date}</strong>
-                                </span>
-                                <span>&bull;</span>
-                                <span>
-                                  Recorded by:{" "}
-                                  {tx.recorded_by_name || tx.recorded_by || "Admin"}
-                                </span>
-                                {tx.notes && (
+
+                              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto flex-wrap">
+                                {hasEvidenceId && !isEvidenceMissing && (
                                   <>
-                                    <span>&bull;</span>
-                                    <span className="italic">{tx.notes}</span>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        previewLoadingDocId ===
+                                        tx.supporting_evidence_id
+                                      }
+                                      onClick={() =>
+                                        handlePreviewReimbursementEvidence(
+                                          reimbursementModalClaim.id,
+                                          tx,
+                                        )
+                                      }
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">
+                                        visibility
+                                      </span>
+                                      <span>
+                                        {previewLoadingDocId ===
+                                        tx.supporting_evidence_id
+                                          ? "Loading..."
+                                          : "View"}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        downloadingDocId ===
+                                        tx.supporting_evidence_id
+                                      }
+                                      onClick={() =>
+                                        handleDownloadReimbursementEvidence(
+                                          reimbursementModalClaim.id,
+                                          tx,
+                                        )
+                                      }
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] bg-white hover:bg-zinc-50 disabled:opacity-50 rounded-lg border border-zinc-200 flex items-center gap-1 transition cursor-pointer"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">
+                                        download
+                                      </span>
+                                      <span>Evidence</span>
+                                    </button>
                                   </>
                                 )}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                              {tx.supporting_evidence_id && (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      previewLoadingDocId ===
-                                      tx.supporting_evidence_id
-                                    }
-                                    onClick={() =>
-                                      handlePreviewReimbursementEvidence(
-                                        reimbursementModalClaim.id,
-                                        tx,
-                                      )
-                                    }
-                                    className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
+                                {isEvidenceMissing && (
+                                  <label
+                                    className={`px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 rounded-lg border border-amber-300 flex items-center gap-1 transition ${
+                                      isReuploading
+                                        ? "opacity-60 cursor-wait"
+                                        : "cursor-pointer"
+                                    }`}
+                                    title="Re-upload missing settlement evidence without creating duplicate transactions"
                                   >
                                     <span className="material-symbols-outlined text-xs">
-                                      visibility
+                                      {isReuploading ? "hourglass_top" : "upload_file"}
                                     </span>
                                     <span>
-                                      {previewLoadingDocId ===
-                                      tx.supporting_evidence_id
-                                        ? "Loading..."
-                                        : "View"}
+                                      {isReuploading
+                                        ? "Re-uploading..."
+                                        : "Re-upload Evidence"}
                                     </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      downloadingDocId ===
-                                      tx.supporting_evidence_id
-                                    }
-                                    onClick={() =>
-                                      handleDownloadReimbursementEvidence(
-                                        reimbursementModalClaim.id,
-                                        tx,
-                                      )
-                                    }
-                                    className="px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] bg-white hover:bg-zinc-50 disabled:opacity-50 rounded-lg border border-zinc-200 flex items-center gap-1 transition cursor-pointer"
-                                  >
-                                    <span className="material-symbols-outlined text-xs">
-                                      download
-                                    </span>
-                                    <span>Evidence</span>
-                                  </button>
-                                </>
-                              )}
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-0.5">
-                                <span className="material-symbols-outlined text-[11px]">
-                                  verified
+                                    <input
+                                      type="file"
+                                      accept=".pdf,.jpg,.jpeg,.png"
+                                      disabled={isReuploading}
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) {
+                                          handleReuploadReimbursementEvidence(
+                                            reimbursementModalClaim.id,
+                                            tx,
+                                            file,
+                                          );
+                                        }
+                                        e.target.value = "";
+                                      }}
+                                    />
+                                  </label>
+                                )}
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-0.5">
+                                  <span className="material-symbols-outlined text-[11px]">
+                                    verified
+                                  </span>
+                                  Recorded
                                 </span>
-                                Recorded
-                              </span>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : (
                       <div className="p-4 rounded-xl border border-dashed border-zinc-300 text-center text-zinc-500 bg-zinc-50/50">
@@ -3107,7 +3229,15 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   </p>
                   <button
                     type="button"
-                    onClick={() => handleDownloadClaimDoc(previewDoc.claimId, previewDoc.doc)}
+                    onClick={() =>
+                      previewDoc.doc?.isReimbursementEvidence
+                        ? handleDownloadReimbursementEvidence(previewDoc.claimId, {
+                            supporting_evidence_id: previewDoc.id,
+                            supporting_evidence_name: previewDoc.name,
+                            supporting_evidence_url: previewDoc.doc?.download_url,
+                          })
+                        : handleDownloadClaimDoc(previewDoc.claimId, previewDoc.doc)
+                    }
                     className="px-4 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] rounded-xl cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <span className="material-symbols-outlined text-sm">download</span>

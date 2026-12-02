@@ -804,6 +804,8 @@ class ReimbursementTransactionItem(BaseModel):
     supporting_evidence_name: str | None = None
     supporting_evidence_url: str | None = None
     supporting_evidence_preview_url: str | None = None
+    supporting_evidence_available: bool = True
+    supporting_evidence_status: str = "available"
     notes: str | None = None
     created_at: str
     recorded_by: str | None = None
@@ -898,6 +900,21 @@ class ReimbursementEvidenceUploadResponse(BaseModel):
     download_url: str
     preview_url: str
     created_at: str
+
+
+class ReimbursementEvidenceReuploadResponse(BaseModel):
+    id: str
+    claim_id: str
+    transaction_id: str
+    file_name: str
+    content_type: str
+    size_bytes: int
+    download_url: str
+    preview_url: str
+    supporting_evidence_available: bool = True
+    supporting_evidence_status: str = "available"
+    reuploaded_at: str
+    message: str
 
 
 class PreflightClaimValidationRequest(BaseModel):

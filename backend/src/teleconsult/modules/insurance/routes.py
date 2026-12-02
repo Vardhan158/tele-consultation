@@ -3,6 +3,7 @@
 - Patient Portal: My Insurance Policies & Active Providers (Checkpoint 2)
 - Patient Portal: Policy Registration & Secure Document Upload (Checkpoint 3)
 """
+import base64
 from datetime import UTC, datetime
 import hashlib
 import json
@@ -68,6 +69,7 @@ from teleconsult.modules.insurance.schemas import (
     ClaimReimbursementSummaryResponse,
     RecordReimbursementRequest,
     RecordReimbursementResponse,
+    ReimbursementEvidenceReuploadResponse,
     ReimbursementEvidenceUploadResponse,
     ReimbursementTransactionItem,
     SubmitToInsurerRequest,
@@ -100,6 +102,124 @@ MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB limit
 def _ensure_storage_dir() -> Path:
     PRIVATE_INSURANCE_DIR.mkdir(parents=True, exist_ok=True)
     return PRIVATE_INSURANCE_DIR
+
+
+def _normalize_insurance_content_type(raw_content_type: str | None, file_name: str | None = None) -> str:
+    ct = (raw_content_type or "").lower().strip()
+    if ct == "image/jpg":
+        ct = "image/jpeg"
+    if not ct or ct == "application/octet-stream":
+        ext = Path(file_name or "").suffix.lower()
+        if ext == ".pdf":
+            ct = "application/pdf"
+        elif ext in {".jpg", ".jpeg"}:
+            ct = "image/jpeg"
+        elif ext == ".png":
+            ct = "image/png"
+    return ct
+
+
+def _persist_insurance_file_bytes(*, data: bytes, storage_key: str) -> dict[str, Any]:
+    """Persist insurance document bytes to MongoDB (base64 + SHA-256) and local cache."""
+    storage_dir = _ensure_storage_dir().resolve()
+    target_path = (storage_dir / storage_key).resolve()
+    if storage_dir not in target_path.parents:
+        raise HTTPException(status_code=400, detail="Invalid file storage path")
+    try:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_bytes(data)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save document to storage: {str(e)}")
+
+    return {
+        "target_path": target_path,
+        "file_data_base64": base64.b64encode(data).decode("ascii"),
+        "file_sha256": hashlib.sha256(data).hexdigest(),
+        "storage_backend": "mongodb_persistent",
+    }
+
+
+def _has_retrievable_insurance_file(doc: dict[str, Any] | None) -> bool:
+    """Return True if document has persistent MongoDB bytes or a valid file in PRIVATE_INSURANCE_DIR."""
+    if not doc:
+        return False
+    if doc.get("file_data_base64"):
+        return True
+    storage_dir = _ensure_storage_dir().resolve()
+    file_path: Path | None = None
+    if doc.get("storage_key"):
+        file_path = (storage_dir / str(doc["storage_key"])).resolve()
+    elif doc.get("storage_path"):
+        file_path = Path(str(doc["storage_path"])).resolve()
+    return bool(file_path and storage_dir in file_path.parents and file_path.is_file())
+
+
+def _resolve_or_rehydrate_insurance_file(doc: dict[str, Any] | None) -> Path:
+    """Return a valid local file Path inside PRIVATE_INSURANCE_DIR, re-hydrating from MongoDB if ephemeral disk was wiped."""
+    if not doc:
+        raise HTTPException(
+            status_code=404,
+            detail="Document file content unavailable. Please contact clinic administration to re-upload.",
+        )
+
+    storage_dir = _ensure_storage_dir().resolve()
+    storage_key = doc.get("storage_key")
+    file_path: Path | None = None
+
+    if storage_key:
+        candidate = (storage_dir / str(storage_key)).resolve()
+        if storage_dir not in candidate.parents:
+            raise HTTPException(status_code=404, detail="Document file content unavailable")
+        file_path = candidate
+    elif doc.get("storage_path"):
+        candidate = Path(str(doc["storage_path"])).resolve()
+        if storage_dir in candidate.parents:
+            file_path = candidate
+
+    if file_path is not None and file_path.is_file():
+        return file_path
+
+    encoded = doc.get("file_data_base64")
+    if encoded:
+        try:
+            raw_bytes = base64.b64decode(encoded)
+        except Exception:
+            raise HTTPException(
+                status_code=404,
+                detail="Document file content unavailable (corrupted persistent payload). Please re-upload.",
+            )
+        expected_hash = doc.get("file_sha256")
+        if expected_hash and hashlib.sha256(raw_bytes).hexdigest() != expected_hash:
+            raise HTTPException(
+                status_code=404,
+                detail="Document integrity verification failed. Please re-upload.",
+            )
+        if file_path is None:
+            ext = Path(str(doc.get("file_name") or "doc.pdf")).suffix.lower() or ".pdf"
+            fallback_key = f"{doc.get('tenant_id', 'tenant')}_{doc.get('id', uuid4().hex)}{ext}"
+            file_path = (storage_dir / fallback_key).resolve()
+            if storage_dir not in file_path.parents:
+                raise HTTPException(status_code=404, detail="Document file content unavailable")
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_bytes(raw_bytes)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to restore document content: {str(e)}")
+        return file_path
+
+    raise HTTPException(
+        status_code=404,
+        detail="Document file content unavailable. Please contact clinic administration to re-upload the evidence document.",
+    )
+
+
+def _assert_clinic_admin_claim_access(principal: MongoPrincipal, claim: dict[str, Any]) -> None:
+    """Enforce clinic isolation when a claim is bound to a specific clinic distinct from tenant fallback."""
+    p_clinic = str(principal.clinic_id).strip() if principal.clinic_id else ""
+    c_clinic = str(claim.get("clinic_id")).strip() if claim.get("clinic_id") else ""
+    c_tenant = str(claim.get("tenant_id")).strip() if claim.get("tenant_id") else ""
+    if p_clinic and c_clinic and c_clinic != c_tenant and p_clinic != c_clinic:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
 
 
 async def clinic_admin_dep(request: Request) -> MongoPrincipal:
@@ -253,32 +373,22 @@ async def _save_insurance_document(
 ) -> dict[str, Any]:
     """Validate and store an insurance card, policy document, or supporting document in secure private storage."""
     data = await file.read()
+    if len(data) == 0:
+        raise HTTPException(400, f"File '{file.filename}' is empty")
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(413, f"File '{file.filename}' exceeds the maximum allowed size of 10 MB")
 
-    content_type = (file.content_type or "application/octet-stream").lower()
-    if content_type == "image/jpg":
-        content_type = "image/jpeg"
+    content_type = _normalize_insurance_content_type(file.content_type, file.filename)
     if content_type not in ALLOWED_FILE_TYPES:
         raise HTTPException(400, f"Unsupported file type '{content_type}'. Only PDF, JPG, and PNG are allowed.")
 
-    storage_dir = _ensure_storage_dir()
     doc_id = str(uuid4())
     ext = Path(file.filename or "doc").suffix.lower()
     if not ext:
-        ext = ".pdf" if content_type == "application/pdf" else ".png"
+        ext = ".pdf" if content_type == "application/pdf" else (".jpg" if content_type == "image/jpeg" else ".png")
 
     safe_storage_key = f"{tenant_id}_{patient_id}_{doc_id}{ext}"
-    target_path = (storage_dir / safe_storage_key).resolve()
-
-    # Avoid path traversal
-    if storage_dir.resolve() not in target_path.parents:
-        raise HTTPException(400, "Invalid file storage path")
-
-    try:
-        target_path.write_bytes(data)
-    except Exception as e:
-        raise HTTPException(500, f"Failed to save document to storage: {str(e)}")
+    persisted = _persist_insurance_file_bytes(data=data, storage_key=safe_storage_key)
 
     now = datetime.now(UTC).isoformat()
     doc_record = {
@@ -294,6 +404,10 @@ async def _save_insurance_document(
         "content_type": content_type,
         "size_bytes": len(data),
         "storage_key": safe_storage_key,
+        "storage_path": str(persisted["target_path"]),
+        "file_data_base64": persisted["file_data_base64"],
+        "file_sha256": persisted["file_sha256"],
+        "storage_backend": persisted["storage_backend"],
         "created_at": now,
     }
     await db["insurance_documents"].insert_one(doc_record)
@@ -991,15 +1105,12 @@ async def download_insurance_document(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found or access denied")
 
-    storage_dir = _ensure_storage_dir()
-    file_path = (storage_dir / doc["storage_key"]).resolve()
-
-    if storage_dir.resolve() not in file_path.parents or not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Document file content unavailable")
+    file_path = _resolve_or_rehydrate_insurance_file(doc)
+    content_type = _normalize_insurance_content_type(doc.get("content_type"), doc.get("file_name")) or "application/octet-stream"
 
     return FileResponse(
         path=file_path,
-        media_type=doc["content_type"],
+        media_type=content_type,
         filename=doc["file_name"],
         content_disposition_type="attachment",
     )
@@ -1025,15 +1136,12 @@ async def preview_insurance_document(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found or access denied")
 
-    storage_dir = _ensure_storage_dir()
-    file_path = (storage_dir / doc["storage_key"]).resolve()
-
-    if storage_dir.resolve() not in file_path.parents or not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Document file content unavailable")
+    file_path = _resolve_or_rehydrate_insurance_file(doc)
+    content_type = _normalize_insurance_content_type(doc.get("content_type"), doc.get("file_name")) or "application/octet-stream"
 
     return FileResponse(
         path=file_path,
-        media_type=doc["content_type"],
+        media_type=content_type,
         filename=doc["file_name"],
         content_disposition_type="inline",
     )
@@ -3354,6 +3462,21 @@ async def _compute_claim_reimbursement_summary(
 
     status_label = REIMBURSEMENT_STATUS_LABELS[status_key]
 
+    evidence_ids = [
+        str(tx["supporting_evidence_id"]).strip()
+        for tx in tx_docs
+        if tx.get("supporting_evidence_id")
+    ]
+    evidence_docs_map: dict[str, dict[str, Any]] = {}
+    if evidence_ids:
+        ev_cursor = db["insurance_documents"].find({
+            "id": {"$in": evidence_ids},
+            "tenant_id": claim.get("tenant_id"),
+        })
+        async for ev_doc in ev_cursor:
+            if ev_doc.get("id"):
+                evidence_docs_map[str(ev_doc["id"])] = ev_doc
+
     tx_items = []
     claim_id = claim.get("id", "")
     for tx in tx_docs:
@@ -3369,8 +3492,19 @@ async def _compute_claim_reimbursement_summary(
 
         evidence_url = None
         evidence_preview_url = None
-        evidence_name = tx.get("supporting_evidence_name")
-        evidence_id = tx.get("supporting_evidence_id")
+        evidence_id = str(tx.get("supporting_evidence_id") or "").strip() or None
+        evidence_doc = evidence_docs_map.get(evidence_id) if evidence_id else None
+        if not evidence_id:
+            evidence_available = False
+            evidence_status = "not_attached"
+        elif evidence_doc and _has_retrievable_insurance_file(evidence_doc):
+            evidence_available = True
+            evidence_status = "available"
+        else:
+            evidence_available = False
+            evidence_status = "missing_file"
+
+        evidence_name = (evidence_doc.get("file_name") if evidence_doc else None) or tx.get("supporting_evidence_name")
         if evidence_id:
             if mask_ref_for_patient:
                 evidence_url = f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/download"
@@ -3395,6 +3529,8 @@ async def _compute_claim_reimbursement_summary(
             "supporting_evidence_name": evidence_name,
             "supporting_evidence_url": evidence_url,
             "supporting_evidence_preview_url": evidence_preview_url,
+            "supporting_evidence_available": evidence_available,
+            "supporting_evidence_status": evidence_status,
             "notes": tx.get("notes"),
             "created_at": tx.get("created_at", ""),
             "recorded_by": recorded_by,
@@ -4256,6 +4392,7 @@ async def get_clinic_admin_insurance_claim_detail(
     claim = await db["insurance_claims"].find_one(query)
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
 
     status_raw = claim.get("status", "pending_document_verification")
     status_label = claim.get("status_label") or CLAIM_STATUS_LABELS.get(status_raw, status_raw.replace("_", " ").title())
@@ -4743,6 +4880,7 @@ async def _serve_clinic_admin_claim_document(
     })
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
 
     # Enforce active patient data sharing consent
     consent_status = claim.get("consent_status", "granted")
@@ -4819,16 +4957,14 @@ async def _serve_clinic_admin_claim_document(
             if doc.get("policy_id") != claim.get("policy_id"):
                 raise HTTPException(status_code=403, detail="Document ownership mismatch for this claim")
 
-        storage_dir = _ensure_storage_dir()
-        file_path = (storage_dir / str(doc.get("storage_key", ""))).resolve()
-        if storage_dir.resolve() not in file_path.parents or not file_path.is_file():
-            raise HTTPException(status_code=404, detail="Document file content unavailable")
+        file_path = _resolve_or_rehydrate_insurance_file(doc)
+        content_type = _normalize_insurance_content_type(doc.get("content_type"), doc.get("file_name")) or "application/octet-stream"
 
         file_name = doc.get("file_name") or doc_entry.get("file_name") or f"{document_id}.bin"
         await _record_doc_audit(file_name)
         return FileResponse(
             path=file_path,
-            media_type=doc.get("content_type") or "application/octet-stream",
+            media_type=content_type,
             filename=file_name,
             content_disposition_type=disposition,
         )
@@ -5622,33 +5758,35 @@ async def upload_patient_additional_document(
             detail=f"Cannot upload additional documents for claim with status '{claim.get('status')}'. Additional uploads are only permitted when insurer status is 'Additional Documents Required'."
         )
 
-    content_type = file.content_type or "application/octet-stream"
+    content_type = _normalize_insurance_content_type(file.content_type, file.filename)
     if content_type not in ALLOWED_FILE_TYPES:
         raise HTTPException(status_code=400, detail=f"File type '{content_type}' is not supported. Use PDF, JPEG, or PNG.")
 
     file_bytes = await file.read()
+    if len(file_bytes) == 0:
+        raise HTTPException(status_code=400, detail="Uploaded document file is empty.")
     if len(file_bytes) > MAX_FILE_BYTES:
         raise HTTPException(status_code=400, detail="File size exceeds maximum limit of 10 MB.")
 
     file_id = f"doc-{uuid4().hex[:12]}"
-    file_ext = Path(file.filename or "doc.pdf").suffix.lower()
+    file_ext = Path(file.filename or "doc.pdf").suffix.lower() or (".pdf" if content_type == "application/pdf" else (".jpg" if content_type == "image/jpeg" else ".png"))
     storage_filename = f"{file_id}{file_ext}"
-    storage_path = PRIVATE_INSURANCE_DIR / storage_filename
-
-    try:
-        storage_path.write_bytes(file_bytes)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to store uploaded document securely: {e}")
+    persisted = _persist_insurance_file_bytes(data=file_bytes, storage_key=storage_filename)
 
     now_iso = datetime.now(UTC).isoformat()
     doc_record = {
         "id": file_id,
         "tenant_id": principal.tenant_id,
+        "claim_id": claim["id"],
         "patient_id": claim_patient_id,
         "file_name": file.filename or "supporting_doc",
         "content_type": content_type,
         "size_bytes": len(file_bytes),
         "storage_key": storage_filename,
+        "storage_path": str(persisted["target_path"]),
+        "file_data_base64": persisted["file_data_base64"],
+        "file_sha256": persisted["file_sha256"],
+        "storage_backend": persisted["storage_backend"],
         "document_type": "additional_requested_document",
         "created_at": now_iso,
     }
@@ -5805,36 +5943,42 @@ async def upload_reimbursement_evidence(
     claim = await db["insurance_claims"].find_one(query)
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
 
     file_bytes = await file.read()
+    if len(file_bytes) == 0:
+        raise HTTPException(400, "Uploaded evidence file is empty")
     if len(file_bytes) > MAX_FILE_BYTES:
         raise HTTPException(413, "File exceeds the 10 MB size limit")
 
-    content_type = (file.content_type or "application/pdf").lower()
-    if content_type == "image/jpg":
-        content_type = "image/jpeg"
+    content_type = _normalize_insurance_content_type(file.content_type, file.filename) or "application/pdf"
     if content_type not in ALLOWED_FILE_TYPES:
         raise HTTPException(400, f"Unsupported file type '{content_type}'. Only PDF, JPG, and PNG are allowed.")
 
-    storage_dir = _ensure_storage_dir()
     file_id = f"reimb-doc-{uuid4().hex[:10]}"
-    ext = Path(file.filename or "doc.pdf").suffix.lower() or ".pdf"
+    ext = Path(file.filename or "doc.pdf").suffix.lower()
+    if not ext:
+        ext = ".pdf" if content_type == "application/pdf" else (".jpg" if content_type == "image/jpeg" else ".png")
     storage_key = f"{principal.tenant_id}_{file_id}{ext}"
-    file_path = storage_dir / storage_key
-    file_path.write_bytes(file_bytes)
+    persisted = _persist_insurance_file_bytes(data=file_bytes, storage_key=storage_key)
 
     now_iso = datetime.now(UTC).isoformat()
     doc_meta = {
         "id": file_id,
         "tenant_id": principal.tenant_id,
+        "clinic_id": claim.get("clinic_id") or principal.clinic_id,
         "claim_id": claim["id"],
         "patient_id": claim.get("patient_id", ""),
         "document_type": "reimbursement_evidence",
-        "file_name": file.filename or "reimbursement_evidence",
+        "file_name": file.filename or f"reimbursement_evidence{ext}",
         "content_type": content_type,
         "size_bytes": len(file_bytes),
         "storage_key": storage_key,
-        "storage_path": str(file_path),
+        "storage_path": str(persisted["target_path"]),
+        "file_data_base64": persisted["file_data_base64"],
+        "file_sha256": persisted["file_sha256"],
+        "storage_backend": persisted["storage_backend"],
+        "uploaded_by": principal.user_id,
         "created_at": now_iso,
     }
     await db["insurance_documents"].insert_one(doc_meta)
@@ -5842,7 +5986,7 @@ async def upload_reimbursement_evidence(
     return {
         "id": file_id,
         "claim_id": claim["id"],
-        "file_name": file.filename or "reimbursement_evidence",
+        "file_name": doc_meta["file_name"],
         "content_type": content_type,
         "size_bytes": len(file_bytes),
         "download_url": f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{file_id}/download",
@@ -5866,30 +6010,46 @@ async def _serve_clinic_admin_reimbursement_evidence(
     })
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
 
     doc = await db["insurance_documents"].find_one({
         "id": document_id,
         "tenant_id": principal.tenant_id,
-        "claim_id": claim["id"],
     })
     if not doc:
         raise HTTPException(status_code=404, detail="Reimbursement evidence document not found")
+    if doc.get("claim_id") and doc.get("claim_id") != claim["id"]:
+        raise HTTPException(status_code=404, detail="Reimbursement evidence document not found for this claim")
 
-    storage_dir = _ensure_storage_dir().resolve()
-    if doc.get("storage_key"):
-        file_path = (storage_dir / doc["storage_key"]).resolve()
-    elif doc.get("storage_path"):
-        file_path = Path(doc["storage_path"]).resolve()
-    else:
-        raise HTTPException(status_code=404, detail="Document file content unavailable")
+    # Verify doc belongs either to this claim upload or to a verified reimbursement transaction on this claim
+    if doc.get("claim_id") != claim["id"]:
+        tx_cursor = db["insurance_reimbursements"].find({
+            "tenant_id": principal.tenant_id,
+            "claim_id": claim["id"],
+            "supporting_evidence_id": document_id,
+        })
+        linked_tx = None
+        async for tx in tx_cursor:
+            if _is_verified_reimbursement_tx(tx):
+                linked_tx = tx
+                break
+        if not linked_tx:
+            raise HTTPException(status_code=404, detail="Reimbursement evidence document not found for this claim")
 
-    if storage_dir not in file_path.parents or not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Document file content unavailable")
+    file_name = doc.get("file_name") or "reimbursement_evidence.pdf"
+    content_type = _normalize_insurance_content_type(doc.get("content_type"), file_name) or "application/pdf"
+    if content_type not in {"application/pdf", "image/jpeg", "image/png"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported settlement evidence format '{content_type or 'unknown'}'. Only PDF, JPG, and PNG are supported.",
+        )
+
+    file_path = _resolve_or_rehydrate_insurance_file(doc)
 
     return FileResponse(
         path=file_path,
-        media_type=doc.get("content_type") or "application/pdf",
-        filename=doc.get("file_name") or "reimbursement_evidence.pdf",
+        media_type=content_type,
+        filename=file_name,
         content_disposition_type=disposition,
     )
 
@@ -5924,6 +6084,168 @@ async def download_clinic_admin_reimbursement_evidence(
     )
 
 
+@router.post(
+    "/clinic-admin/insurance/claims/{claim_id}/reimbursements/{transaction_id}/reupload-evidence",
+    response_model=ReimbursementEvidenceReuploadResponse,
+)
+async def reupload_reimbursement_evidence(
+    claim_id: str,
+    transaction_id: str,
+    file: UploadFile = File(...),
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+) -> dict[str, Any]:
+    """Authorized, audited re-upload of missing settlement evidence for an existing reimbursement transaction.
+    Preserves existing transaction records, claim amounts, and financial calculations without creating duplicates."""
+    require_permission(principal, "clinic:insurance:write")
+    db = mongo_database.database()
+
+    claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_id}, {"claim_reference": claim_id}],
+    })
+    if not claim:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
+
+    tx = await db["insurance_reimbursements"].find_one({
+        "id": transaction_id,
+        "tenant_id": principal.tenant_id,
+        "claim_id": claim["id"],
+    })
+    if not tx or not _is_verified_reimbursement_tx(tx):
+        raise HTTPException(status_code=404, detail="Reimbursement transaction not found")
+
+    file_bytes = await file.read()
+    if len(file_bytes) == 0:
+        raise HTTPException(status_code=400, detail="Uploaded evidence file is empty")
+    if len(file_bytes) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds the 10 MB size limit")
+
+    content_type = _normalize_insurance_content_type(file.content_type, file.filename) or "application/pdf"
+    if content_type not in {"application/pdf", "image/jpeg", "image/png"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{content_type}'. Only PDF, JPG, and PNG are allowed.",
+        )
+
+    existing_evidence_id = str(tx.get("supporting_evidence_id") or "").strip()
+    doc_id = existing_evidence_id or f"reimb-doc-{uuid4().hex[:10]}"
+    existing_doc = await db["insurance_documents"].find_one({
+        "id": doc_id,
+        "tenant_id": principal.tenant_id,
+    })
+    if existing_doc and existing_doc.get("claim_id") and existing_doc.get("claim_id") != claim["id"]:
+        doc_id = f"reimb-doc-{uuid4().hex[:10]}"
+        existing_doc = None
+
+    ext = Path(file.filename or "reimbursement_evidence.pdf").suffix.lower()
+    if not ext:
+        ext = ".pdf" if content_type == "application/pdf" else (".jpg" if content_type == "image/jpeg" else ".png")
+    clean_file_name = (file.filename or f"reimbursement_evidence{ext}").strip() or f"reimbursement_evidence{ext}"
+    storage_key = f"{principal.tenant_id}_{doc_id}{ext}"
+    persisted = _persist_insurance_file_bytes(data=file_bytes, storage_key=storage_key)
+
+    now_iso = datetime.now(UTC).isoformat()
+    doc_fields = {
+        "id": doc_id,
+        "tenant_id": principal.tenant_id,
+        "clinic_id": claim.get("clinic_id") or principal.clinic_id,
+        "claim_id": claim["id"],
+        "transaction_id": tx["id"],
+        "patient_id": claim.get("patient_id") or claim.get("user_id") or "",
+        "document_type": "reimbursement_evidence",
+        "file_name": clean_file_name,
+        "content_type": content_type,
+        "size_bytes": len(file_bytes),
+        "storage_key": storage_key,
+        "storage_path": str(persisted["target_path"]),
+        "file_data_base64": persisted["file_data_base64"],
+        "file_sha256": persisted["file_sha256"],
+        "storage_backend": persisted["storage_backend"],
+        "reuploaded_at": now_iso,
+        "reuploaded_by": principal.user_id,
+    }
+    if existing_doc:
+        await db["insurance_documents"].update_one(
+            {"id": doc_id, "tenant_id": principal.tenant_id},
+            {"$set": doc_fields},
+        )
+    else:
+        await db["insurance_documents"].insert_one({
+            **doc_fields,
+            "created_at": now_iso,
+        })
+
+    # Update ONLY evidence linkage metadata on the existing transaction (never duplicate or alter amounts)
+    await db["insurance_reimbursements"].update_one(
+        {"id": tx["id"], "tenant_id": principal.tenant_id},
+        {
+            "$set": {
+                "supporting_evidence_id": doc_id,
+                "supporting_evidence_name": clean_file_name,
+                "evidence_reuploaded_at": now_iso,
+                "evidence_reuploaded_by": principal.user_id,
+                "updated_at": now_iso,
+            }
+        },
+    )
+
+    masked_ref = mask_transaction_reference(tx.get("payment_reference", ""))
+    timeline_entry = {
+        "stage": "reimbursement",
+        "status": claim.get("reimbursement_status") or "evidence_reuploaded",
+        "title": "Settlement Evidence Re-uploaded",
+        "description": f"Settlement evidence for transaction {masked_ref} was securely re-uploaded ({clean_file_name}).",
+        "occurred_at": now_iso,
+        "actor_role": "clinic_admin",
+    }
+    updated_timeline = list(claim.get("timeline") or [])
+    updated_timeline.append(timeline_entry)
+    await db["insurance_claims"].update_one(
+        {"id": claim["id"]},
+        {"$set": {"timeline": updated_timeline, "updated_at": now_iso}},
+    )
+
+    claim_ref = claim.get("claim_reference") or claim["id"]
+    await db["audit_logs"].insert_one({
+        "id": f"audit-{uuid4().hex[:12]}",
+        "tenant_id": principal.tenant_id,
+        "clinic_id": principal.clinic_id,
+        "actor_id": principal.user_id,
+        "actor_role": "clinic_admin",
+        "action": "insurance_reimbursement.evidence_reuploaded",
+        "resource_type": "insurance_reimbursement",
+        "resource_id": tx["id"],
+        "metadata": {
+            "claim_id": claim["id"],
+            "claim_reference": claim_ref,
+            "transaction_id": tx["id"],
+            "previous_evidence_id": existing_evidence_id or None,
+            "evidence_id": doc_id,
+            "file_name": clean_file_name,
+            "content_type": content_type,
+            "size_bytes": len(file_bytes),
+            "file_sha256": persisted["file_sha256"],
+        },
+        "created_at": now_iso,
+    })
+
+    return {
+        "id": doc_id,
+        "claim_id": claim["id"],
+        "transaction_id": tx["id"],
+        "file_name": clean_file_name,
+        "content_type": content_type,
+        "size_bytes": len(file_bytes),
+        "download_url": f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{doc_id}/download",
+        "preview_url": f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{doc_id}/preview",
+        "supporting_evidence_available": True,
+        "supporting_evidence_status": "available",
+        "reuploaded_at": now_iso,
+        "message": f"Settlement evidence '{clean_file_name}' re-uploaded securely without altering financial records.",
+    }
+
+
 @router.post("/clinic-admin/insurance/claims/{claim_id}/reimbursements", response_model=RecordReimbursementResponse)
 async def record_claim_reimbursement(
     claim_id: str,
@@ -5942,6 +6264,7 @@ async def record_claim_reimbursement(
     claim = await db["insurance_claims"].find_one(query)
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
 
     claim_status = claim.get("status", "")
     if claim_status not in {"approved", "partially_approved"}:
@@ -6027,11 +6350,23 @@ async def record_claim_reimbursement(
             detail="Supporting evidence document (remittance advice or insurer payment receipt) is mandatory to record reimbursement.",
         )
 
-    # Resolve supporting evidence name
+    # Resolve and validate supporting evidence document when present in insurance_documents
     evidence_name = "reimbursement_evidence.pdf"
     doc = await db["insurance_documents"].find_one({"id": clean_evidence_id})
+    evidence_available = False
     if doc:
+        if doc.get("tenant_id") != principal.tenant_id or (doc.get("claim_id") and doc.get("claim_id") != claim["id"]):
+            raise HTTPException(
+                status_code=404,
+                detail="Supporting evidence document not found for this claim",
+            )
+        if not _has_retrievable_insurance_file(doc):
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded supporting evidence file content is missing. Please re-upload the evidence document before recording reimbursement.",
+            )
         evidence_name = doc.get("file_name", evidence_name)
+        evidence_available = True
 
     tx_doc = {
         "id": tx_id,
@@ -6054,6 +6389,11 @@ async def record_claim_reimbursement(
         "recorded_by_name": getattr(principal, "full_name", None) or principal.user_id,
     }
     await db["insurance_reimbursements"].insert_one(tx_doc)
+    if doc:
+        await db["insurance_documents"].update_one(
+            {"id": clean_evidence_id, "tenant_id": principal.tenant_id},
+            {"$set": {"claim_id": claim["id"], "transaction_id": tx_id}},
+        )
 
     # Timeline entry
     claim_ref = claim.get("claim_reference") or claim["id"]
@@ -6151,6 +6491,8 @@ async def record_claim_reimbursement(
         supporting_evidence_name=evidence_name,
         supporting_evidence_url=evidence_url,
         supporting_evidence_preview_url=evidence_preview_url,
+        supporting_evidence_available=evidence_available,
+        supporting_evidence_status="available" if evidence_available else "missing_file",
         notes=payload.notes.strip() if payload.notes else None,
         created_at=now_iso,
         recorded_by=principal.user_id,
@@ -6189,6 +6531,7 @@ async def get_clinic_admin_claim_reimbursements(
     claim = await db["insurance_claims"].find_one(query)
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+    _assert_clinic_admin_claim_access(principal, claim)
 
     reimb_summary = await _compute_claim_reimbursement_summary(db, claim, mask_ref_for_patient=False)
     fee_paise = claim.get("fee_paise", 0)
@@ -6327,17 +6670,7 @@ async def _serve_patient_reimbursement_evidence(
         raise HTTPException(status_code=404, detail="Reimbursement evidence document not found")
 
     file_name = doc.get("file_name") or linked_tx.get("supporting_evidence_name") or "reimbursement_evidence.pdf"
-    content_type = (doc.get("content_type") or "").lower().strip()
-    if content_type == "image/jpg":
-        content_type = "image/jpeg"
-    if not content_type or content_type == "application/octet-stream":
-        ext = Path(file_name).suffix.lower()
-        if ext == ".pdf":
-            content_type = "application/pdf"
-        elif ext in {".jpg", ".jpeg"}:
-            content_type = "image/jpeg"
-        elif ext == ".png":
-            content_type = "image/png"
+    content_type = _normalize_insurance_content_type(doc.get("content_type"), file_name)
 
     if content_type not in {"application/pdf", "image/jpeg", "image/png"}:
         raise HTTPException(
@@ -6345,16 +6678,7 @@ async def _serve_patient_reimbursement_evidence(
             detail=f"Unsupported settlement evidence format '{content_type or 'unknown'}'. Only PDF, JPG, and PNG are supported.",
         )
 
-    storage_dir = _ensure_storage_dir().resolve()
-    if doc.get("storage_key"):
-        file_path = (storage_dir / doc["storage_key"]).resolve()
-    elif doc.get("storage_path"):
-        file_path = Path(doc["storage_path"]).resolve()
-    else:
-        raise HTTPException(status_code=404, detail="Document file content unavailable")
-
-    if storage_dir not in file_path.parents or not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Document file content unavailable")
+    file_path = _resolve_or_rehydrate_insurance_file(doc)
 
     return FileResponse(
         path=file_path,
