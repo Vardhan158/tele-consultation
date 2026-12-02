@@ -17,6 +17,7 @@ export default function DoctorManagementTab() {
   const [reasonText, setReasonText] = useState("");
   const [suspendModal, setSuspendModal] = useState(null); // { doctorId: string, doctorName: string }
   const [suspendReason, setSuspendReason] = useState("");
+  const [uploadDocType, setUploadDocType] = useState("medical_council_certificate");
 
   const loadDoctors = () => {
     setLoading(true);
@@ -307,20 +308,21 @@ export default function DoctorManagementTab() {
       {/* Doctor Profile Details Modal */}
       {selectedDoctor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#162623]/50 backdrop-blur-xs p-4">
-          <div className="care-card max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
+          <div className="care-card max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden p-0">
+            <div className="flex items-center justify-between border-b border-[#577877]/15 px-6 pt-5 pb-3 shrink-0">
               <h3 className="text-base font-bold text-[#162623]">
                 Doctor Credential Profile
               </h3>
               <button
+                type="button"
                 onClick={() => setSelectedDoctor(null)}
-                className="text-xs font-semibold text-[#577877] hover:underline"
+                className="text-xs font-semibold text-[#577877] hover:underline cursor-pointer"
               >
                 Close ✕
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs px-6 py-4 overflow-y-auto flex-1">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-sm text-[#25836F]">
                   {selectedDoctor.full_name}
@@ -711,7 +713,21 @@ export default function DoctorManagementTab() {
                   </div>
                 )}
 
-                <div className="pt-2">
+                <div className="pt-2 flex flex-wrap items-center gap-2">
+                  <select
+                    value={uploadDocType}
+                    onChange={(e) => setUploadDocType(e.target.value)}
+                    aria-label="Credential document type"
+                    className="rounded-lg border border-[#577877]/25 bg-white px-2.5 py-1.5 text-[11px] text-[#162623] focus:border-[#25836F] focus:outline-none"
+                  >
+                    <option value="medical_council_certificate">Medical Council Registration Certificate</option>
+                    <option value="qualification_certificate">Medical Qualification Certificate (MBBS)</option>
+                    <option value="identity_proof">Government-Issued Identity Proof</option>
+                    <option value="specialty_certificate">Specialty / PG Certificate</option>
+                    <option value="renewal_proof">Registration Renewal Proof</option>
+                    <option value="clinic_authorization">Clinic Authorization Letter</option>
+                    <option value="indemnity_insurance">Professional Indemnity Insurance</option>
+                  </select>
                   <label className="inline-flex cursor-pointer rounded-lg border border-[#25836F]/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#25836F] hover:bg-[#F0F5F7]">
                     Upload credential document
                     <input
@@ -722,27 +738,44 @@ export default function DoctorManagementTab() {
                         const file = event.target.files?.[0];
                         if (!file) return;
                         try {
-                          const result = await adminApi.uploadDoctorCredential(
-                            selectedDoctor.id,
-                            file,
-                          );
-                          setSelectedDoctor((current) => ({
-                            ...current,
-                            credential_document: {
+                          const result = await adminApi.uploadDoctorDocument(selectedDoctor.id, uploadDocType, file);
+                          let refreshedDocs = null;
+                          try {
+                            refreshedDocs = await adminApi.doctorDocuments(selectedDoctor.id);
+                          } catch {
+                            refreshedDocs = null;
+                          }
+                          setSelectedDoctor((current) => {
+                            if (!current) return current;
+                            const fallbackDoc = {
+                              id: `${current.id}_${result.document_type || uploadDocType}`,
+                              document_type: result.document_type || uploadDocType,
+                              document_title: result.document_title || uploadDocType,
                               file_name: result.file_name,
                               uploaded_at: result.uploaded_at,
                               status: "pending_verification",
-                            },
-                          }));
-                          showToast(
-                            "Credential document uploaded for review.",
-                            "success",
-                          );
+                            };
+                            const existingDocs = Array.isArray(current.documents) ? current.documents : [];
+                            const nextDocs = Array.isArray(refreshedDocs)
+                              ? refreshedDocs
+                              : [
+                                  ...existingDocs.filter((d) => d.document_type !== fallbackDoc.document_type),
+                                  fallbackDoc,
+                                ];
+                            return {
+                              ...current,
+                              documents: nextDocs,
+                              credential_document: {
+                                file_name: result.file_name,
+                                uploaded_at: result.uploaded_at,
+                                status: "pending_verification",
+                              },
+                            };
+                          });
+                          loadDoctors();
+                          showToast("Credential document uploaded for review.", "success");
                         } catch (error) {
-                          showToast(
-                            error.message || "Credential upload failed.",
-                            "error",
-                          );
+                          showToast(error.message || "Credential upload failed.", "error");
                         }
                         event.target.value = "";
                       }}
@@ -762,7 +795,7 @@ export default function DoctorManagementTab() {
               </div>
             </div>
 
-            <div className="pt-2 flex items-center justify-between border-t border-[#577877]/15">
+            <div className="px-6 py-4 flex items-center justify-between border-t border-[#577877]/15 shrink-0 bg-white">
               {selectedDoctor.approval_status === "pending" ? (
                 <div className="flex gap-2">
                   <button
@@ -806,7 +839,7 @@ export default function DoctorManagementTab() {
       {/* Approval / Rejection Reason Modal */}
       {reasonModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#162623]/50 backdrop-blur-xs p-4">
-          <div className="care-card max-w-md w-full p-6 space-y-4">
+          <div className="care-card max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <h3 className="text-sm font-bold text-[#162623]">
               {reasonModal.type === "approve"
                 ? "Approve Doctor Credentials"
@@ -848,7 +881,7 @@ export default function DoctorManagementTab() {
       {/* Clinician Suspension Consequences & Confirmation Modal */}
       {suspendModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#162623]/60 backdrop-blur-xs p-4">
-          <div className="care-card max-w-lg w-full p-6 space-y-5 border border-amber-200">
+          <div className="care-card max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 border border-amber-200">
             <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-amber-600 text-xl">

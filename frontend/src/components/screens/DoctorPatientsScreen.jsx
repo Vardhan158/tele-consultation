@@ -88,17 +88,8 @@ export default function DoctorPatientsScreen() {
                     </div>
                     <div className="mt-2 grid gap-2 sm:grid-cols-2">
                       {CLINICAL_NOTE_FIELDS.map(([key, label]) => {
-                        const value = parseClinicalNote(note.content_reference)[
-                          key
-                        ];
-                        return value ? (
-                          <div key={key}>
-                            <p className="text-xs font-semibold">{label}</p>
-                            <p className="whitespace-pre-wrap text-[#577877]">
-                              {value}
-                            </p>
-                          </div>
-                        ) : null;
+                        const value = parseClinicalNote(note.content_reference)[key];
+                        return value ? <div key={key} className="min-w-0"><p className="text-xs font-semibold">{label}</p><p className="whitespace-pre-wrap break-words text-[#577877]">{value}</p></div> : null;
                       })}
                     </div>
                     {note.amendments?.length > 0 && (
@@ -107,34 +98,8 @@ export default function DoctorPatientsScreen() {
                           Amendment history
                         </p>
                         {note.amendments.map((amendment) => {
-                          const parsed = parseAmendment(
-                            amendment.content_reference,
-                          );
-                          return (
-                            <div
-                              key={amendment.id}
-                              className="text-xs text-[#577877]"
-                            >
-                              <p>
-                                Version {amendment.version} ·{" "}
-                                {new Date(
-                                  amendment.created_at,
-                                ).toLocaleString()}
-                              </p>
-                              {parsed.reason && (
-                                <p>
-                                  <strong>Reason:</strong> {parsed.reason}
-                                </p>
-                              )}
-                              {Object.entries(parsed.fields).map(
-                                ([label, value]) => (
-                                  <p key={label}>
-                                    <strong>{label}:</strong> {value}
-                                  </p>
-                                ),
-                              )}
-                            </div>
-                          );
+                          const parsed = parseAmendment(amendment.content_reference);
+                          return <div key={amendment.id} className="text-xs text-[#577877] min-w-0"><p>Version {amendment.version} · {new Date(amendment.created_at).toLocaleString()}</p>{parsed.reason && <p className="break-words"><strong>Reason:</strong> {parsed.reason}</p>}{Object.entries(parsed.fields).map(([label, value]) => <p key={label} className="break-words"><strong>{label}:</strong> {value}</p>)}</div>;
                         })}
                       </div>
                     )}

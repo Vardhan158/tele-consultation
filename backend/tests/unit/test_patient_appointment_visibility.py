@@ -241,11 +241,29 @@ async def test_finalized_note_is_locked_and_amendment_is_separate(portal, monkey
 
 async def test_patient_detail_retrieves_notes_by_authorized_appointment(portal, monkeypatch):
     from teleconsult.modules.consultation import doctor_routes
+    from teleconsult.services.encryption import encrypt_clinical_text
 
     rows, _ = portal
     rows["appointments"][0]["status"] = "completed"
-    rows["clinical_notes"] = [{"id": "note-patient", "tenant_id": "1", "appointment_id": "apt-45bde4b19136", "consultation_id": "apt-45bde4b19136", "doctor_id": DOCTOR, "author_id": DOCTOR, "status": "finalized", "content_reference": "Diagnosis:\nViral URI"}]
-    rows["clinical_note_amendments"] = []
+    rows["clinical_notes"] = [{
+        "id": "note-patient",
+        "tenant_id": "1",
+        "appointment_id": "apt-45bde4b19136",
+        "consultation_id": "apt-45bde4b19136",
+        "doctor_id": DOCTOR,
+        "author_id": DOCTOR,
+        "status": "finalized",
+        "content_reference": encrypt_clinical_text("Chief Complaint:\nPersistent cough\n\nAssessment:\nViral URI"),
+    }]
+    rows["clinical_note_amendments"] = [{
+        "id": "amend-patient-1",
+        "tenant_id": "1",
+        "note_id": "note-patient",
+        "author_id": DOCTOR,
+        "version": 1,
+        "content_reference": encrypt_clinical_text("Reason:\nClarify duration\n\nChanged information:\n3 days"),
+        "created_at": "2026-12-01T10:30:00Z",
+    }]
     db = {key: Collection(value) for key, value in rows.items()}
     monkeypatch.setattr(doctor_routes.mongo_database, "database", lambda: db)
     monkeypatch.setattr(doctor_routes, "get_settings", lambda: SimpleNamespace(mongodb_enabled=True))
@@ -254,6 +272,8 @@ async def test_patient_detail_retrieves_notes_by_authorized_appointment(portal, 
     assert len(result["notes"]) == 1
     assert result["notes"][0]["appointment_id"] == "apt-45bde4b19136"
     assert result["notes"][0]["status"] == "finalized"
+    assert result["notes"][0]["content_reference"] == "Chief Complaint:\nPersistent cough\n\nAssessment:\nViral URI"
+    assert result["notes"][0]["amendments"][0]["content_reference"] == "Reason:\nClarify duration\n\nChanged information:\n3 days"
 
 
 @pytest.mark.parametrize("change", [{"id": "missing"}, {"patient_id": "other"}, {"tenant_id": "2"}])

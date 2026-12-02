@@ -395,3 +395,244 @@ async def test_doctor_approval_and_rejection_flow_with_audit_logs(monkeypatch: p
     assert len(audit_logs_col._data) == 2
     assert audit_logs_col._data[1]["action"] == "doctor.rejection"
     assert audit_logs_col._data[1]["metadata"]["decision"] == "rejected"
+
+
+def test_doctor_credentials_schema_allows_multiple_documents_per_registration_number() -> None:
+    from teleconsult.kernel.mongodb.schema import INDEXES
+
+    cred_indexes = INDEXES["doctor_credentials"]
+    # Regression guard: (tenant_id, registration_number) must NOT be unique on doctor_credentials
+    for keys, opts in cred_indexes:
+        key_names = [k for k, _ in keys]
+        if key_names == ["tenant_id", "registration_number"]:
+            assert not opts.get("unique", False)
+
+    # Uniqueness is scoped per (tenant_id, doctor_id, document_type)
+    assert any(
+        [k for k, _ in keys] == ["tenant_id", "doctor_id", "document_type"] and opts.get("unique") is True
+        for keys, opts in cred_indexes
+    )
+
+
+@pytest.mark.asyncio
+async def test_ensure_schema_drops_legacy_unique_registration_index() -> None:
+    from teleconsult.kernel.mongodb.schema import COLLECTIONS, ensure_schema
+
+    dropped_indexes: list[str] = []
+    created_indexes: dict[str, list[object]] = {}
+
+    class SchemaMockCollection:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def index_information(self) -> dict[str, object]:
+            if self.name == "doctor_credentials":
+                return {
+                    "_id_": {"v": 2, "key": [("_id", 1)]},
+                    "tenant_id_1_registration_number_1": {
+                        "v": 2,
+                        "unique": True,
+                        "key": [("tenant_id", 1), ("registration_number", 1)],
+                        "sparse": True,
+                    },
+                }
+            return {"_id_": {"v": 2, "key": [("_id", 1)]}}
+
+        async def drop_index(self, name: str) -> None:
+            dropped_indexes.append(name)
+
+        async def create_indexes(self, models: list[object]) -> list[str]:
+            created_indexes[self.name] = models
+            return [f"idx_{self.name}"]
+
+        async def update_one(self, *args, **kwargs):
+            return None
+
+    class SchemaMockDB:
+        def __init__(self) -> None:
+            self._cols = {name: SchemaMockCollection(name) for name in COLLECTIONS}
+            self._cols["clinic_settings"] = SchemaMockCollection("clinic_settings")
+
+        async def list_collection_names(self) -> list[str]:
+            return list(COLLECTIONS.keys())
+
+        async def command(self, *args, **kwargs):
+            return {"ok": 1}
+
+        def __getitem__(self, name: str) -> SchemaMockCollection:
+            if name not in self._cols:
+                self._cols[name] = SchemaMockCollection(name)
+            return self._cols[name]
+
+    db = SchemaMockDB()
+    await ensure_schema(db)
+
+    assert "tenant_id_1_registration_number_1" in dropped_indexes
+    assert "doctor_credentials" in created_indexes
+
+
+@pytest.mark.asyncio
+async def test_register_doctor_multipart_multiple_credentials_same_registration_number(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from httpx import ASGITransport, AsyncClient
+    from pymongo.errors import BulkWriteError
+    import teleconsult.kernel.mongodb.client as mongo_client
+    import teleconsult.modules.identity.doctor_routes as doctor_routes_mod
+    from teleconsult.main import app
+
+    class StrictCredentialsCollection(MockMongoCollection):
+        async def delete_many(self, query):
+            self._data = [
+                d
+                for d in self._data
+                if not all(d.get(k) == v for k, v in query.items())
+            ]
+
+        async def insert_many(self, docs):
+            seen = {(d.get("tenant_id"), d.get("doctor_id"), d.get("document_type")) for d in self._data}
+            for doc in docs:
+                key = (doc.get("tenant_id"), doc.get("doctor_id"), doc.get("document_type"))
+                if key in seen:
+                    raise BulkWriteError({"writeErrors": [{"index": 0, "code": 11000}]})
+                seen.add(key)
+                self._data.append(dict(doc))
+
+    class DeletableMockCollection(MockMongoCollection):
+        async def delete_many(self, query):
+            self._data = [
+                d
+                for d in self._data
+                if not all(d.get(k) == v for k, v in query.items())
+            ]
+
+    users_col = DeletableMockCollection([])
+    doctors_col = DeletableMockCollection([])
+    credentials_col = StrictCredentialsCollection([])
+    tokens_col = DeletableMockCollection([])
+
+    db = MockDatabase({
+        "users": users_col,
+        "doctors": doctors_col,
+        "doctor_credentials": credentials_col,
+        "recovery_tokens": tokens_col,
+    })
+
+    monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
+    monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: db)
+    monkeypatch.setattr(doctor_routes_mod, "PRIVATE_CREDENTIAL_ROOT", tmp_path / "credentials")
+
+    sent_emails: list[tuple[str, str]] = []
+
+    async def fake_send_email(email: str, code: str) -> None:
+        sent_emails.append((email, code))
+
+    monkeypatch.setattr(doctor_routes_mod, "send_verification_email", fake_send_email)
+
+    form_data = {
+        "full_name": "Dr. Kavya Nair",
+        "email": "kavya.nair@telehealth.in",
+        "mobile_number": "9876543210",
+        "date_of_birth": "1989-03-10",
+        "gender": "Female",
+        "state": "Karnataka",
+        "state_of_practice": "Karnataka",
+        "password": "StrongPassword123!",
+        "specialty": "Dermatology",
+        "clinic_name": "Kaizen Care Telehealth",
+        "registration_number": "KMC-2016234",
+        "medical_council": "Karnataka Medical Council",
+        "qualifications": "MBBS, MD",
+        "experience_years": "8",
+        "languages": "English, Kannada",
+    }
+    files = {
+        "medical_council_certificate": ("council.pdf", b"%PDF-1.4 council", "application/pdf"),
+        "qualification_certificate": ("mbbs.pdf", b"%PDF-1.4 degree", "application/pdf"),
+        "identity_proof": ("aadhaar.png", b"\x89PNG\r\n\x1a\n id", "image/png"),
+    }
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
+        resp = await client.post("/doctor/register", data=form_data, files=files)
+
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["status"] == "verification_required"
+    assert len(credentials_col._data) == 3
+    assert {d["document_type"] for d in credentials_col._data} == {
+        "medical_council_certificate",
+        "qualification_certificate",
+        "identity_proof",
+    }
+    assert all(d["registration_number"] == "KMC-2016234" for d in credentials_col._data)
+    assert len(sent_emails) == 1
+
+    # Also verify rollback if insert_many raises BulkWriteError
+    async def failing_insert_many(docs):
+        credentials_col._data.append(dict(docs[0]))
+        raise BulkWriteError({"writeErrors": [{"index": 1, "code": 11000}]})
+
+    monkeypatch.setattr(credentials_col, "insert_many", failing_insert_many)
+    form_data_2 = {**form_data, "email": "kavya.second@telehealth.in", "registration_number": "KMC-999888"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
+        resp2 = await client.post("/doctor/register", data=form_data_2, files=files)
+
+    assert resp2.status_code == 409
+    assert not await users_col.find_one({"email": "kavya.second@telehealth.in"})
+    assert not await doctors_col.find_one({"registration_number": "KMC-999888"})
+    assert not await credentials_col.find_one({"registration_number": "KMC-999888"})
+
+
+@pytest.mark.asyncio
+async def test_download_doctor_document_supports_unicode_emoji_filename(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import teleconsult.kernel.authz.policy as policy_mod
+    import teleconsult.kernel.mongodb.client as mongo_client
+    import teleconsult.modules.identity.doctor_routes as doctor_routes_mod
+
+    tenant_id = get_settings().default_tenant_id
+    doctor_id = "doc-unicode-404"
+    img_bytes = b"\xff\xd8\xff\xe0JPEG-SAMPLE"
+
+    doctors_col = MockMongoCollection([{"id": doctor_id, "user_id": doctor_id, "tenant_id": tenant_id}])
+    credentials_col = MockMongoCollection([
+        {
+            "id": "cred-emoji-1",
+            "tenant_id": tenant_id,
+            "doctor_id": doctor_id,
+            "document_type": "medical_council_certificate",
+            "file_name": "Love Is Temporary, Money Is Power \U0001f4b8.jpeg",
+            "content_type": "image/jpeg",
+            "storage_key": f"{tenant_id}/{doctor_id}_medical_council_certificate.jpg",
+            "file_data_base64": base64.b64encode(img_bytes).decode(),
+        }
+    ])
+    db = MockDatabase({"doctors": doctors_col, "doctor_credentials": credentials_col})
+
+    monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
+    monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: db)
+    monkeypatch.setattr(doctor_routes_mod, "PRIVATE_CREDENTIAL_ROOT", tmp_path / "credentials")
+
+    async def mock_admin_principal(request):
+        return Principal(
+            user_id="admin-1",
+            tenant_id=tenant_id,
+            roles=frozenset({"clinic_admin"}),
+            permissions=frozenset({"clinic:doctor:read"}),
+        )
+
+    monkeypatch.setattr(policy_mod, "get_principal", mock_admin_principal)
+
+    resp = await download_doctor_document(
+        doctor_id=doctor_id,
+        document_type="medical_council_certificate",
+        request=MockRequest(query_params={"inline": "true"}),
+    )
+    cd = resp.headers["content-disposition"]
+    cd.encode("latin-1")  # Must not raise UnicodeEncodeError in ASGI/Starlette
+    assert cd.startswith("inline; filename=")
+    assert "filename*=UTF-8''" in cd
+    assert resp.body == img_bytes
+
+
