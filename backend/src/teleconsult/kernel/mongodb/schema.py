@@ -255,6 +255,17 @@ async def ensure_schema(db: Any = None) -> dict[str, Any]:
                 pass
         specs = INDEXES.get(name, [])
         if specs:
+            if name == "doctor_credentials":
+                try:
+                    pipeline = [
+                        {"$group": {"_id": {"tenant_id": "$tenant_id", "registration_number": "$registration_number"}, "ids": {"$push": "$_id"}, "count": {"$sum": 1}}},
+                        {"$match": {"count": {"$gt": 1}, "_id.registration_number": {"$ne": None}}}
+                    ]
+                    async for doc in db["doctor_credentials"].aggregate(pipeline):
+                        for extra_id in doc["ids"][:-1]:
+                            await db["doctor_credentials"].delete_one({"_id": extra_id})
+                except Exception:
+                    pass
             try:
                 await db[name].create_indexes([
                     __import__("pymongo").IndexModel(keys, **options) for keys, options in specs
