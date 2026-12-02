@@ -50,6 +50,7 @@ from teleconsult.modules.insurance.routes import (
     get_clinic_admin_claim_reimbursements,
     get_patient_claim_reimbursements,
     mask_transaction_reference,
+    preflight_validate_claim,
 )
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.modules.insurance.schemas import (
@@ -65,6 +66,7 @@ from teleconsult.modules.insurance.schemas import (
     InsurerStatusUpdateRequest,
     PatientSubmitAdditionalDocsRequest,
     RecordReimbursementRequest,
+    PreflightClaimValidationRequest,
 )
 
 
@@ -3549,5 +3551,255 @@ async def test_reimbursement_550_pending_balance_calculation_and_reconciliation_
     assert summary_end["reimbursed_amount_paise"] == 55000
     assert summary_end["reimbursement_status"] == "fully_reimbursed"
     assert summary_end["reimbursement_status_label"] == "Fully Reimbursed"
+
+
+@pytest.mark.asyncio
+async def test_preflight_prescription_accuracy_and_eligibility_distinction(
+    mock_db, patient_principal
+):
+    """Ensure preflight checks never claim a digital prescription was released when none exists
+    in clinical records, and clearly separate internal dossier readiness from insurer eligibility."""
+    apt_id = "apt-preflight-rx-check"
+    policy_id = "pol-preflight-rx"
+
+    mock_db["patients"].docs.append({
+        "id": "pat-101",
+        "tenant_id": "tenant-1",
+        "user_id": "patient-user-101",
+        "full_name": "Aarav Mehta",
+    })
+    mock_db["appointments"].docs.append({
+        "id": apt_id,
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "user_id": "patient-user-101",
+        "doctor_name": "Dr. Ananya Hegde",
+        "specialty": "General Medicine",
+        "status": "completed",
+        "payment_status": "captured",
+        "razorpay_payment_id": "pay_RZP_PREFLIGHT",
+        "total_payable_paise": 55000,
+        "currency": "INR",
+        "starts_at": "2026-11-25T10:00:00Z",
+    })
+    mock_db["consultation_summaries"].docs.append({
+        "id": "sum-preflight",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "status": "released",
+    })
+    mock_db["insurance_policies"].docs.append({
+        "id": policy_id,
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "user_id": "patient-user-101",
+        "provider_id": "prov-1",
+        "provider_name": "Kaizen Test Health Insurance",
+        "policy_number": "KZN-2026-9988",
+        "policy_holder_name": "Aarav Mehta",
+        "relationship": "Self",
+        "status": "Active",
+        "start_date": "2026-01-01",
+        "expiry_date": "2027-01-01",
+    })
+
+    # 1. No prescription record in db["prescriptions"] and not medically required
+    res_no_rx = await preflight_validate_claim(
+        payload=PreflightClaimValidationRequest(appointment_id=apt_id, policy_id=policy_id),
+        principal=patient_principal,
+    )
+    rx_check = next(c for c in res_no_rx["checks"] if c.key == "prescription_released")
+    assert rx_check.passed is True
+    assert "verified digital prescription released" not in rx_check.message.lower()
+    assert "no prescription issued" in rx_check.message.lower()
+    assert res_no_rx["is_submission_ready"] is True
+    assert res_no_rx["internal_readiness_label"] == "Internal Dossier Complete (100%)"
+    assert res_no_rx["insurer_eligibility_status"] == "not_confirmed"
+    assert res_no_rx["insurer_eligibility_label"] == "Not Confirmed by Insurer"
+
+    # 2. Draft prescription exists in clinical records -> must NOT pass as released
+    mock_db["prescriptions"].docs.append({
+        "id": "rx-draft-001",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "status": "draft",
+    })
+    res_draft_rx = await preflight_validate_claim(
+        payload=PreflightClaimValidationRequest(appointment_id=apt_id, policy_id=policy_id),
+        principal=patient_principal,
+    )
+    rx_check_draft = next(c for c in res_draft_rx["checks"] if c.key == "prescription_released")
+    assert rx_check_draft.passed is False
+    assert "draft" in rx_check_draft.message.lower()
+    assert res_draft_rx["is_submission_ready"] is False
+
+    # 3. Released prescription exists -> passes with actual clinical prescription ID
+    await mock_db["prescriptions"].update_one({"id": "rx-draft-001"}, {"$set": {"status": "released"}})
+    res_released_rx = await preflight_validate_claim(
+        payload=PreflightClaimValidationRequest(appointment_id=apt_id, policy_id=policy_id),
+        principal=patient_principal,
+    )
+    rx_check_rel = next(c for c in res_released_rx["checks"] if c.key == "prescription_released")
+    assert rx_check_rel.passed is True
+    assert "rx-draft-001" in rx_check_rel.message
+
+    # 4. Existing approved claim updates insurer eligibility distinction
+    mock_db["insurance_claims"].docs.append({
+        "id": "clm-preflight-approved",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "provider_name": "Kaizen Test Health Insurance",
+        "status": "approved",
+    })
+    res_approved = await preflight_validate_claim(
+        payload=PreflightClaimValidationRequest(appointment_id=apt_id, policy_id=policy_id),
+        principal=patient_principal,
+    )
+    assert res_approved["insurer_eligibility_status"] == "confirmed_eligible"
+    assert res_approved["insurer_eligibility_label"] == "Confirmed Eligible (Insurer Approved)"
+
+
+@pytest.mark.asyncio
+async def test_patient_claim_detail_dynamic_lifecycle_and_clinical_records(
+    mock_db, clinic_admin_principal, patient_principal
+):
+    """Verify patient claim list & detail endpoints expose real clinical prescription availability,
+    submitted_to_insurer_at, submission_method_label, dynamic lifecycle messages, adjudication notes,
+    and distinct internal readiness vs insurer eligibility without hardcoded fallback strings."""
+    claim_id = "claim-lifecycle-dyn-001"
+    apt_id = "apt-lifecycle-dyn-001"
+    now_iso = datetime.now(UTC).isoformat()
+
+    mock_db["appointments"].docs.append({
+        "id": apt_id,
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "user_id": "patient-user-101",
+        "status": "completed",
+        "payment_status": "captured",
+        "razorpay_payment_id": "pay_RZP_LC_001",
+    })
+    mock_db["insurance_claims"].docs.append({
+        "id": claim_id,
+        "claim_reference": "CLM-2026-LC01",
+        "tenant_id": "tenant-1",
+        "clinic_id": "clinic-1",
+        "patient_id": "patient-user-101",
+        "appointment_id": apt_id,
+        "appointment_display_id": "KC-APT-00LC01",
+        "doctor_name": "Dr. Ananya Hegde",
+        "specialty": "Cardiology",
+        "provider_id": "prov-1",
+        "provider_name": "Kaizen Test Health Insurance",
+        "policy_id": "pol-lc-1",
+        "policy_number_masked": "•••• •••• 7788",
+        "consultation_fee": "₹550.00",
+        "fee_paise": 55000,
+        "payment_id": "pay_RZP_LC_001",
+        "payment_status": "captured",
+        "status": "ready_for_submission",
+        "documents": [
+            {
+                "id": "doc-lc-1",
+                "category": "tax_invoice",
+                "title": "Consultation Tax Invoice",
+                "status": "Available",
+                "verification_status": "verified",
+            }
+        ],
+        "timeline": [],
+        "created_at": now_iso,
+        "submitted_at": now_iso,
+    })
+
+    # 1. Before insurer submission, and with NO prescription in clinical records
+    detail_ready = await get_patient_insurance_claim_detail(
+        claim_id=claim_id,
+        principal=patient_principal,
+    )
+    assert detail_ready["prescription_available"] is False
+    assert detail_ready["prescription_status"] == "not_issued"
+    assert "No Prescription Issued" in detail_ready["prescription_availability_label"]
+    assert detail_ready["internal_readiness_status"] == "internally_verified"
+    assert detail_ready["insurer_eligibility_status"] == "not_confirmed"
+    assert detail_ready["payment_status_label"] == "Verified (Razorpay)"
+    assert detail_ready["submitted_to_insurer_at"] is None
+    assert detail_ready["current_stage_label"] == "Insurer Dispatch Queue"
+
+    # 2. Clinic Admin submits to insurer via TPA Portal on explicit date
+    await submit_claim_to_insurer(
+        claim_id=claim_id,
+        payload=SubmitToInsurerRequest(
+            insurer_claim_reference="TPA-2026-88991",
+            submission_method="tpa_portal",
+            submission_date="2026-12-01",
+            notes="Uploaded consolidated dossier on MediAssist TPA",
+        ),
+        principal=clinic_admin_principal,
+    )
+    list_after_submit = await list_patient_insurance_claims(principal=patient_principal)
+    item_after_submit = next(i for i in list_after_submit if i["id"] == claim_id)
+    assert item_after_submit["submitted_to_insurer_at"] == "2026-12-01"
+    assert item_after_submit["submission_method_label"] == "TPA Portal"
+    assert item_after_submit["insurer_eligibility_status"] == "under_insurer_review"
+    assert "TPA-2026-88991" in item_after_submit["lifecycle_message"]
+
+    detail_after_submit = await get_patient_insurance_claim_detail(
+        claim_id=claim_id,
+        principal=patient_principal,
+    )
+    assert detail_after_submit["submitted_to_insurer_at"] == "2026-12-01"
+    assert detail_after_submit["submission_method_label"] == "TPA Portal"
+    assert detail_after_submit["submission_notes"] == "Uploaded consolidated dossier on MediAssist TPA"
+
+    # 3. Insurer requests additional documents
+    await update_insurer_claim_status(
+        claim_id=claim_id,
+        payload=InsurerStatusUpdateRequest(
+            status="additional_documents_required",
+            requested_documents="Please attach signed diagnostic lab report",
+            notes="Query raised by TPA medical desk",
+        ),
+        principal=clinic_admin_principal,
+    )
+    detail_query = await get_patient_insurance_claim_detail(
+        claim_id=claim_id,
+        principal=patient_principal,
+    )
+    assert detail_query["requested_documents_reason"] == "Please attach signed diagnostic lab report"
+    assert detail_query["lifecycle_message"] == "Please attach signed diagnostic lab report"
+    assert detail_query["insurer_eligibility_status"] == "pending_additional_info"
+
+    # 4. Insurer approves claim for ₹550 with adjudication notes
+    await update_insurer_claim_status(
+        claim_id=claim_id,
+        payload=InsurerStatusUpdateRequest(
+            status="approved",
+            approved_amount="₹550",
+            settlement_reference="INS-SETTL-LC01",
+            notes="Approved after policy audit",
+        ),
+        principal=clinic_admin_principal,
+    )
+    # Also simulate a released prescription added to clinical records
+    mock_db["prescriptions"].docs.append({
+        "id": "rx-lc-001",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "status": "released",
+    })
+
+    detail_approved = await get_patient_insurance_claim_detail(
+        claim_id=claim_id,
+        principal=patient_principal,
+    )
+    assert detail_approved["adjudication_notes"] == "Approved after policy audit"
+    assert detail_approved["insurer_eligibility_status"] == "confirmed_eligible"
+    assert detail_approved["reimbursement_status"] == "awaiting_reimbursement"
+    assert "No reimbursement settlement transactions have been recorded yet" in detail_approved["reimbursement_status_message"]
+    assert detail_approved["prescription_available"] is True
+    assert detail_approved["prescription_status"] == "released"
+    assert detail_approved["current_stage_label"] == "Awaiting Reimbursement"
+
 
 

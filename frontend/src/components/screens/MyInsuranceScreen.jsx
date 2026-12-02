@@ -11,6 +11,47 @@ const INSURANCE_TYPE_OPTIONS = [
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png"];
 
+const formatCurrency = (value, currency = "INR") => {
+  if (value === null || value === undefined || value === "") return "—";
+  const curr = String(currency || "INR").toUpperCase();
+  const sym = curr === "INR" ? "₹" : `${curr} `;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "—";
+    return `${sym}${value.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  const raw = String(value).trim();
+  if (!raw) return "—";
+  const cleaned = raw
+    .replace(/^(?:INR|Rs\.?)\s*/i, "")
+    .replace(/₹/g, "")
+    .replace(/,/g, "")
+    .trim();
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed)) {
+    return `${sym}${raw.replace(/₹/g, "").trim()}`;
+  }
+  return `${sym}${parsed.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+};
+
+const formatDateTime = (value, dateOnly = false) => {
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const d = new Date(`${raw}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString();
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return dateOnly ? parsed.toLocaleDateString() : parsed.toLocaleString();
+};
+
 const getClaimStatusBadge = (status, label) => {
   switch (status) {
     case "ready_for_submission":
@@ -1086,7 +1127,8 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
 
                       <div className="flex items-center gap-2 self-end sm:self-auto">
                         <span className="text-xs font-bold text-[#185A4D] bg-[#F0F5F7] px-3 py-1 rounded-lg">
-                          Requested: {claim.consultation_fee}
+                          Requested:{" "}
+                          {formatCurrency(claim.consultation_fee, claim.currency)}
                         </span>
                         <button
                           type="button"
@@ -1139,49 +1181,60 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                     </div>
 
                     {/* Insurer Submission Banner if submitted */}
-                    {claim.insurer_claim_reference && (
-                      <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs text-teal-950 flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
-                          <span className="material-symbols-outlined text-base text-teal-700 shrink-0">
-                            send
-                          </span>
-                          <div>
-                            <span className="font-semibold text-teal-950">
-                              Insurer Reference:{" "}
+                    {claim.insurer_claim_reference && (() => {
+                      const cardSubmittedAt =
+                        claim.submitted_to_insurer_at ||
+                        claim.insurer_submission_date;
+                      const cardMethod =
+                        claim.submission_method_label ||
+                        claim.submission_method ||
+                        claim.insurer_submission_method;
+                      return (
+                        <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs text-teal-950 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <span className="material-symbols-outlined text-base text-teal-700 shrink-0">
+                              send
                             </span>
-                            <span className="font-mono font-bold text-teal-800">
-                              {claim.insurer_claim_reference}
+                            <div>
+                              <span className="font-semibold text-teal-950">
+                                Insurer Reference:{" "}
+                              </span>
+                              <span className="font-mono font-bold text-teal-800">
+                                {claim.insurer_claim_reference}
+                              </span>
+                            </div>
+                          </div>
+                          {(cardSubmittedAt || cardMethod) && (
+                            <span className="text-[11px] text-teal-700 font-medium">
+                              {cardSubmittedAt
+                                ? `Submitted: ${formatDateTime(cardSubmittedAt, true)}`
+                                : "Transmitted"}
+                              {cardMethod ? ` via ${cardMethod}` : ""}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Additional Documents Required Banner */}
+                    {isAddDocsRequired &&
+                      (claim.requested_documents_reason ||
+                        claim.requested_documents) && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
+                          <span className="material-symbols-outlined text-base text-amber-600 mt-0.5 shrink-0">
+                            upload_file
+                          </span>
+                          <div className="min-w-0">
+                            <span className="font-bold block text-[11px] text-amber-950">
+                              Insurer Query / Action Required:
+                            </span>
+                            <span className="text-[11px] text-amber-900 line-clamp-2">
+                              {claim.requested_documents_reason ||
+                                claim.requested_documents}
                             </span>
                           </div>
                         </div>
-                        {claim.insurer_submission_date && (
-                          <span className="text-[11px] text-teal-700 font-medium">
-                            Submitted:{" "}
-                            {new Date(
-                              claim.insurer_submission_date,
-                            ).toLocaleDateString()}{" "}
-                            via {claim.insurer_submission_method || "Portal"}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Additional Documents Required Banner */}
-                    {isAddDocsRequired && claim.requested_documents && (
-                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
-                        <span className="material-symbols-outlined text-base text-amber-600 mt-0.5 shrink-0">
-                          upload_file
-                        </span>
-                        <div className="min-w-0">
-                          <span className="font-bold block text-[11px] text-amber-950">
-                            Insurer Query / Action Required:
-                          </span>
-                          <span className="text-[11px] text-amber-900 line-clamp-2">
-                            {claim.requested_documents}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                      )}
 
                     {/* Approved / Settlement Banner */}
                     {isApproved && (
@@ -1194,7 +1247,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             Claim Approved by Insurer:
                           </span>
                           <span className="font-bold text-emerald-700">
-                            ₹{claim.approved_amount}
+                            {formatCurrency(
+                              claim.approved_amount,
+                              claim.currency,
+                            )}
                           </span>
                         </div>
                         {claim.settlement_reference && (
@@ -1214,7 +1270,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                           </span>
                           <span className="font-bold">Partially Approved:</span>
                           <span className="font-bold text-amber-800">
-                            ₹{claim.approved_amount}
+                            {formatCurrency(
+                              claim.approved_amount,
+                              claim.currency,
+                            )}
                           </span>
                         </div>
                         {claim.co_pay_or_deduction_reason && (
@@ -1234,13 +1293,15 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                           </span>
                           <span className="font-bold">Claim Rejected:</span>
                           <span className="text-rose-900">
-                            {claim.rejection_reason || "Check claim details"}
+                            {claim.rejection_reason ||
+                              claim.lifecycle_message ||
+                              "Check claim details"}
                           </span>
                         </div>
                       </div>
                     )}
 
-                    {/* Reimbursement status badge in claim card if available (Checkpoint 10) */}
+                    {/* Reimbursement status badge in claim card if available */}
                     {claim.reimbursement_status && (
                       <div className="p-2 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs text-teal-950 flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5">
@@ -1257,7 +1318,11 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                         </div>
                         {claim.reimbursed_amount && (
                           <span className="font-bold text-teal-900 bg-white/80 px-2 py-0.5 rounded border border-teal-200 text-[11px]">
-                            ₹{claim.reimbursed_amount} settled
+                            {formatCurrency(
+                              claim.reimbursed_amount,
+                              claim.currency,
+                            )}{" "}
+                            settled
                           </span>
                         )}
                       </div>
@@ -1307,15 +1372,19 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                       </div>
                       <div>
                         <span className="text-zinc-400 block text-[11px]">
-                          Audit Queue
+                          Current Stage
                         </span>
                         <span className="font-semibold text-[#185A4D]">
-                          {claim.insurer_claim_reference
-                            ? "Insurer Processing"
-                            : "Clinic Admin Review"}
+                          {claim.current_stage_label || statusBadge.label}
                         </span>
                       </div>
                     </div>
+
+                    {claim.lifecycle_message && (
+                      <p className="text-[11px] text-zinc-500 pt-1 border-t border-zinc-100">
+                        {claim.lifecycle_message}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -2387,209 +2456,342 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                 {/* Modal Body */}
                 <div className="p-6 overflow-y-auto flex-1 space-y-5 text-xs text-zinc-800 leading-relaxed">
                   {/* Claim Overview Cards */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/70 p-4 rounded-xl border border-[#25836F]/20">
-                    <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                        Claim Amount
-                      </span>
-                      <span className="font-bold text-sm text-[#185A4D]">
-                        {viewingClaim.consultation_fee}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                        Payment Status
-                      </span>
-                      <span className="font-semibold text-emerald-800 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-xs text-emerald-600">
-                          verified
-                        </span>
-                        Verified (Razorpay)
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                        Insurer Reference
-                      </span>
-                      <span className="font-mono font-bold text-zinc-800">
-                        {viewingClaim.insurer_claim_reference ||
-                          "Pending Submission"}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                        Policy Number
-                      </span>
-                      <span className="font-mono font-semibold text-zinc-800">
-                        {viewingClaim.policy_number_masked}
-                      </span>
-                    </div>
-                  </div>
+                  {(() => {
+                    const isPaymentVerified = ["captured", "success", "paid"].includes(
+                      String(viewingClaim.payment_status || "").toLowerCase(),
+                    );
+                    const insurerSubmittedAt =
+                      viewingClaim.submitted_to_insurer_at ||
+                      viewingClaim.insurer_submission_date;
+                    const transmissionMethod =
+                      viewingClaim.submission_method_label ||
+                      viewingClaim.submission_method ||
+                      viewingClaim.insurer_submission_method;
 
-                  {/* PHASE 1 (F-01): PRE-FLIGHT CLAIM HEALTH & AUDIT CHECKER CARD */}
-                  <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-teal-700 text-lg">
-                          health_and_safety
-                        </span>
-                        <div>
-                          <h5 className="font-bold text-xs text-teal-950 uppercase tracking-wider">
-                            Pre-Flight Claim Health Audit
-                          </h5>
-                          <p className="text-[11px] text-teal-700">
-                            Live prerequisite audit validating documentation,
-                            fees, and policy alignment.
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {claimPreflightLoading ? (
-                          <span className="text-[11px] text-teal-700 animate-pulse font-medium">
-                            Auditing claim...
-                          </span>
-                        ) : claimPreflight ? (
-                          <span
-                            className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                              claimPreflight.readiness_score === 100
-                                ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                : claimPreflight.readiness_score >= 70
-                                  ? "bg-amber-100 text-amber-800 border-amber-300"
-                                  : "bg-rose-100 text-rose-800 border-rose-300"
-                            }`}
-                          >
-                            {claimPreflight.readiness_score}% Readiness
-                          </span>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRunPreflightAudit(
-                              viewingClaim.appointment_id,
-                              viewingClaim.policy_id,
-                            )
-                          }
-                          className="p-1 rounded hover:bg-teal-100 text-teal-800 cursor-pointer"
-                          title="Re-run health check"
-                        >
-                          <span className="material-symbols-outlined text-base">
-                            refresh
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {claimPreflight && (
-                      <div className="space-y-1.5">
-                        <div className="w-full bg-zinc-200 rounded-full h-2 overflow-hidden">
-                          <div
-                            className={`h-2 rounded-full transition-all duration-500 ${
-                              claimPreflight.readiness_score === 100
-                                ? "bg-emerald-600"
-                                : claimPreflight.readiness_score >= 70
-                                  ? "bg-amber-500"
-                                  : "bg-rose-500"
-                            }`}
-                            style={{
-                              width: `${claimPreflight.readiness_score}%`,
-                            }}
-                          />
-                        </div>
-                        <p className="text-[11px] text-zinc-700 font-medium">
-                          {claimPreflight.summary_message}
-                        </p>
-                      </div>
-                    )}
-
-                    {claimPreflight?.checks && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                        {claimPreflight.checks.map((check) => (
-                          <div
-                            key={check.key}
-                            className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
-                              check.passed
-                                ? "bg-white border-emerald-200 text-zinc-800"
-                                : check.severity === "error"
-                                  ? "bg-rose-50 border-rose-200 text-rose-900"
-                                  : "bg-amber-50 border-amber-200 text-amber-900"
-                            }`}
-                          >
+                    return (
+                      <>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/70 p-4 rounded-xl border border-[#25836F]/20">
+                          <div>
+                            <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                              Claim Amount
+                            </span>
+                            <span className="font-bold text-sm text-[#185A4D]">
+                              {formatCurrency(
+                                viewingClaim.consultation_fee,
+                                viewingClaim.currency,
+                              )}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                              Payment Status
+                            </span>
                             <span
-                              className={`material-symbols-outlined text-base shrink-0 mt-0.5 ${
-                                check.passed
-                                  ? "text-emerald-600"
-                                  : check.severity === "error"
-                                    ? "text-rose-600"
-                                    : "text-amber-600"
+                              className={`font-semibold flex items-center gap-1 ${
+                                isPaymentVerified
+                                  ? "text-emerald-800"
+                                  : "text-amber-800"
                               }`}
                             >
-                              {check.passed
-                                ? "check_circle"
-                                : check.severity === "error"
-                                  ? "cancel"
-                                  : "warning"}
-                            </span>
-                            <div className="space-y-0.5 min-w-0">
-                              <span className="font-semibold block truncate">
-                                {check.title}
+                              <span
+                                className={`material-symbols-outlined text-xs ${
+                                  isPaymentVerified
+                                    ? "text-emerald-600"
+                                    : "text-amber-600"
+                                }`}
+                              >
+                                {isPaymentVerified ? "verified" : "schedule"}
                               </span>
-                              <p className="text-[11px] opacity-85 leading-tight">
-                                {check.message}
+                              <span>
+                                {viewingClaim.payment_status_label ||
+                                  viewingClaim.payment_status ||
+                                  "Unavailable"}
+                              </span>
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                              Insurer Reference
+                            </span>
+                            <span className="font-mono font-bold text-zinc-800">
+                              {viewingClaim.insurer_claim_reference ||
+                                viewingClaim.insurer_reference_label ||
+                                "—"}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                              Policy Number
+                            </span>
+                            <span className="font-mono font-semibold text-zinc-800">
+                              {viewingClaim.policy_number_masked}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Lifecycle, Internal Readiness vs Insurer Eligibility & Clinical Prescription Summary */}
+                        <div className="p-4 rounded-xl border border-zinc-200 bg-white space-y-3">
+                          {viewingClaim.lifecycle_message && (
+                            <div className="flex items-start gap-2 text-xs text-zinc-700 bg-zinc-50 p-2.5 rounded-lg border border-zinc-200/80">
+                              <span className="material-symbols-outlined text-base text-[#185A4D] shrink-0 mt-0.5">
+                                info
+                              </span>
+                              <div>
+                                <span className="font-bold text-zinc-900 block text-[11px]">
+                                  Current Claim Lifecycle:{" "}
+                                  {viewingClaim.current_stage_label ||
+                                    modalBadge.label}
+                                </span>
+                                <span className="text-[11px] text-zinc-600">
+                                  {viewingClaim.lifecycle_message}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                            <div className="p-2.5 rounded-lg bg-[#F0F5F7]/70 border border-[#25836F]/20 space-y-0.5">
+                              <span className="text-[10px] uppercase font-bold text-zinc-500 block">
+                                Internal Document Readiness
+                              </span>
+                              <span className="font-bold text-[#185A4D] block">
+                                {viewingClaim.internal_readiness_label ||
+                                  modalBadge.label}
+                              </span>
+                              <span className="text-[10px] text-zinc-500 block">
+                                Clinic dossier &amp; record completeness
+                              </span>
+                            </div>
+
+                            <div
+                              className={`p-2.5 rounded-lg border space-y-0.5 ${
+                                viewingClaim.insurer_eligibility_status ===
+                                "confirmed_eligible"
+                                  ? "bg-emerald-50/70 border-emerald-200"
+                                  : viewingClaim.insurer_eligibility_status ===
+                                      "not_eligible"
+                                    ? "bg-rose-50/70 border-rose-200"
+                                    : viewingClaim.insurer_eligibility_status ===
+                                          "partially_eligible" ||
+                                        viewingClaim.insurer_eligibility_status ===
+                                          "pending_additional_info"
+                                      ? "bg-amber-50/70 border-amber-200"
+                                      : "bg-slate-50 border-slate-200"
+                              }`}
+                            >
+                              <span className="text-[10px] uppercase font-bold text-zinc-500 block">
+                                Insurer-Confirmed Eligibility
+                              </span>
+                              <span className="font-bold text-zinc-900 block">
+                                {viewingClaim.insurer_eligibility_label ||
+                                  "Not Confirmed by Insurer"}
+                              </span>
+                              {viewingClaim.insurer_eligibility_message && (
+                                <span className="text-[10px] text-zinc-600 block leading-snug">
+                                  {viewingClaim.insurer_eligibility_message}
+                                </span>
+                              )}
+                            </div>
+
+                            <div
+                              className={`p-2.5 rounded-lg border space-y-0.5 ${
+                                viewingClaim.prescription_available
+                                  ? "bg-emerald-50/60 border-emerald-200"
+                                  : "bg-zinc-50 border-zinc-200"
+                              }`}
+                            >
+                              <span className="text-[10px] uppercase font-bold text-zinc-500 block">
+                                Clinical Prescription Record
+                              </span>
+                              <span
+                                className={`font-bold block ${
+                                  viewingClaim.prescription_available
+                                    ? "text-emerald-800"
+                                    : "text-zinc-800"
+                                }`}
+                              >
+                                {viewingClaim.prescription_availability_label ||
+                                  "Checking clinical records"}
+                              </span>
+                              <span className="text-[10px] text-zinc-500 block">
+                                Verified against EHR prescriptions
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* INTERNAL DOCUMENT READINESS CHECK CARD */}
+                        <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="material-symbols-outlined text-teal-700 text-lg">
+                                health_and_safety
+                              </span>
+                              <div>
+                                <h5 className="font-bold text-xs text-teal-950 uppercase tracking-wider">
+                                  Internal Document Readiness Check
+                                </h5>
+                                <p className="text-[11px] text-teal-700">
+                                  Internal clinic check validating clinical
+                                  records, payment, and policy alignment. Final
+                                  eligibility is determined by your insurer.
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {claimPreflightLoading ? (
+                                <span className="text-[11px] text-teal-700 animate-pulse font-medium">
+                                  Auditing claim...
+                                </span>
+                              ) : claimPreflight ? (
+                                <span
+                                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                                    claimPreflight.readiness_score === 100
+                                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                      : claimPreflight.readiness_score >= 70
+                                        ? "bg-amber-100 text-amber-800 border-amber-300"
+                                        : "bg-rose-100 text-rose-800 border-rose-300"
+                                  }`}
+                                >
+                                  {claimPreflight.readiness_score}% Internal Docs
+                                  Ready
+                                </span>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRunPreflightAudit(
+                                    viewingClaim.appointment_id,
+                                    viewingClaim.policy_id,
+                                  )
+                                }
+                                className="p-1 rounded hover:bg-teal-100 text-teal-800 cursor-pointer"
+                                title="Re-run readiness check"
+                              >
+                                <span className="material-symbols-outlined text-base">
+                                  refresh
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {claimPreflight && (
+                            <div className="space-y-1.5">
+                              <div className="w-full bg-zinc-200 rounded-full h-2 overflow-hidden">
+                                <div
+                                  className={`h-2 rounded-full transition-all duration-500 ${
+                                    claimPreflight.readiness_score === 100
+                                      ? "bg-emerald-600"
+                                      : claimPreflight.readiness_score >= 70
+                                        ? "bg-amber-500"
+                                        : "bg-rose-500"
+                                  }`}
+                                  style={{
+                                    width: `${claimPreflight.readiness_score}%`,
+                                  }}
+                                />
+                              </div>
+                              <p className="text-[11px] text-zinc-700 font-medium">
+                                {claimPreflight.summary_message}
                               </p>
-                              {!check.passed && check.action_hint && (
-                                <p className="text-[10px] font-medium text-teal-800 mt-1 bg-teal-100/70 px-1.5 py-0.5 rounded">
-                                  Tip: {check.action_hint}
+                              {claimPreflight.insurer_eligibility_note && (
+                                <p className="text-[11px] text-teal-900 bg-white/80 border border-teal-200/70 rounded-lg px-2.5 py-1.5">
+                                  <strong>Insurer Decision Notice: </strong>
+                                  {claimPreflight.insurer_eligibility_note}
                                 </p>
                               )}
                             </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                          )}
 
-                  {/* Insurer Submission Card */}
-                  {viewingClaim.insurer_claim_reference && (
-                    <div className="p-4 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
-                      <div className="flex items-center gap-2 font-bold text-xs text-teal-950">
-                        <span className="material-symbols-outlined text-lg text-teal-700">
-                          send
-                        </span>
-                        <span>Insurer Transmission Record (Checkpoint 9)</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white/80 p-3 rounded-lg border border-teal-100 text-xs">
-                        <div>
-                          <span className="text-zinc-500 block text-[10px] uppercase font-bold">
-                            Insurer Claim Ref
-                          </span>
-                          <span className="font-mono font-bold text-teal-900">
-                            {viewingClaim.insurer_claim_reference}
-                          </span>
+                          {claimPreflight?.checks && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                              {claimPreflight.checks.map((check) => (
+                                <div
+                                  key={check.key}
+                                  className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                                    check.passed
+                                      ? "bg-white border-emerald-200 text-zinc-800"
+                                      : check.severity === "error"
+                                        ? "bg-rose-50 border-rose-200 text-rose-900"
+                                        : "bg-amber-50 border-amber-200 text-amber-900"
+                                  }`}
+                                >
+                                  <span
+                                    className={`material-symbols-outlined text-base shrink-0 mt-0.5 ${
+                                      check.passed
+                                        ? "text-emerald-600"
+                                        : check.severity === "error"
+                                          ? "text-rose-600"
+                                          : "text-amber-600"
+                                    }`}
+                                  >
+                                    {check.passed
+                                      ? "check_circle"
+                                      : check.severity === "error"
+                                        ? "cancel"
+                                        : "warning"}
+                                  </span>
+                                  <div className="space-y-0.5 min-w-0">
+                                    <span className="font-semibold block truncate">
+                                      {check.title}
+                                    </span>
+                                    <p className="text-[11px] opacity-85 leading-tight">
+                                      {check.message}
+                                    </p>
+                                    {!check.passed && check.action_hint && (
+                                      <p className="text-[10px] font-medium text-teal-800 mt-1 bg-teal-100/70 px-1.5 py-0.5 rounded">
+                                        Tip: {check.action_hint}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        <div>
-                          <span className="text-zinc-500 block text-[10px] uppercase font-bold">
-                            Submission Date
-                          </span>
-                          <span className="font-semibold text-zinc-800">
-                            {viewingClaim.insurer_submission_date
-                              ? new Date(
-                                  viewingClaim.insurer_submission_date,
-                                ).toLocaleString()
-                              : "Recorded"}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-zinc-500 block text-[10px] uppercase font-bold">
-                            Transmission Method
-                          </span>
-                          <span className="font-semibold text-zinc-800">
-                            {viewingClaim.insurer_submission_method ||
-                              "Insurer Portal"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+
+                        {/* Insurer Submission Card */}
+                        {viewingClaim.insurer_claim_reference && (
+                          <div className="p-4 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+                            <div className="flex items-center gap-2 font-bold text-xs text-teal-950">
+                              <span className="material-symbols-outlined text-lg text-teal-700">
+                                send
+                              </span>
+                              <span>Insurer Transmission Record</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white/80 p-3 rounded-lg border border-teal-100 text-xs">
+                              <div>
+                                <span className="text-zinc-500 block text-[10px] uppercase font-bold">
+                                  Insurer Claim Ref
+                                </span>
+                                <span className="font-mono font-bold text-teal-900">
+                                  {viewingClaim.insurer_claim_reference}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-zinc-500 block text-[10px] uppercase font-bold">
+                                  Submission Date
+                                </span>
+                                <span className="font-semibold text-zinc-800">
+                                  {insurerSubmittedAt
+                                    ? formatDateTime(insurerSubmittedAt)
+                                    : "Not recorded"}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-zinc-500 block text-[10px] uppercase font-bold">
+                                  Transmission Method
+                                </span>
+                                <span className="font-semibold text-zinc-800">
+                                  {transmissionMethod || "Not specified"}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* Insurer Adjudication: Approved */}
                   {isApproved && (
@@ -2608,7 +2810,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             Approved Settlement Amount
                           </span>
                           <span className="text-base font-bold text-emerald-700">
-                            ₹{viewingClaim.approved_amount}
+                            {formatCurrency(
+                              viewingClaim.approved_amount,
+                              viewingClaim.currency,
+                            )}
                           </span>
                         </div>
                         <div>
@@ -2647,7 +2852,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             Approved Amount
                           </span>
                           <span className="text-base font-bold text-amber-800">
-                            ₹{viewingClaim.approved_amount}
+                            {formatCurrency(
+                              viewingClaim.approved_amount,
+                              viewingClaim.currency,
+                            )}
                           </span>
                         </div>
                         <div>
@@ -2734,7 +2942,9 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                           Documents / Information Requested by Insurer
                         </span>
                         <p className="text-xs text-amber-950 font-medium">
-                          {viewingClaim.requested_documents}
+                          {viewingClaim.requested_documents_reason ||
+                            viewingClaim.requested_documents ||
+                            "No specific details recorded by insurer."}
                         </p>
                       </div>
 
@@ -2889,7 +3099,7 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                     </div>
                   )}
 
-                  {/* Reimbursement Details Section (Checkpoint 10) */}
+                  {/* Reimbursement Details Section */}
                   {(viewingClaim.approved_amount ||
                     viewingClaim.reimbursement_status ||
                     isApproved ||
@@ -2910,7 +3120,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             </h4>
                             <span className="text-[11px] text-teal-800">
                               Post-consultation insurance reimbursement tracking
-                              (Checkpoint 10)
                             </span>
                           </div>
                         </div>
@@ -2949,7 +3158,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             Original Paid Fee
                           </span>
                           <span className="font-bold text-xs text-[#185A4D]">
-                            {viewingClaim.consultation_fee}
+                            {formatCurrency(
+                              viewingClaim.consultation_fee,
+                              viewingClaim.currency,
+                            )}
                           </span>
                         </div>
                         <div>
@@ -2957,7 +3169,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             Claim Amount
                           </span>
                           <span className="font-bold text-xs text-zinc-800">
-                            {viewingClaim.consultation_fee}
+                            {formatCurrency(
+                              viewingClaim.consultation_fee,
+                              viewingClaim.currency,
+                            )}
                           </span>
                         </div>
                         <div>
@@ -2966,7 +3181,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                           </span>
                           <span className="font-bold text-xs text-emerald-800">
                             {viewingClaim.approved_amount
-                              ? `₹${viewingClaim.approved_amount}`
+                              ? formatCurrency(
+                                  viewingClaim.approved_amount,
+                                  viewingClaim.currency,
+                                )
                               : "—"}
                           </span>
                         </div>
@@ -2975,9 +3193,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                             Reimbursed to You
                           </span>
                           <span className="font-bold text-xs text-teal-900">
-                            {viewingClaim.reimbursed_amount
-                              ? `₹${viewingClaim.reimbursed_amount}`
-                              : "₹0.00"}
+                            {formatCurrency(
+                              viewingClaim.reimbursed_amount ?? "0.00",
+                              viewingClaim.currency,
+                            )}
                           </span>
                         </div>
                         <div className="col-span-2 sm:col-span-1">
@@ -2993,10 +3212,19 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                 : "text-emerald-700"
                             }`}
                           >
-                            {viewingClaim.pending_reimbursement_amount
-                              ? `₹${viewingClaim.pending_reimbursement_amount}`
+                            {viewingClaim.pending_reimbursement_amount !==
+                              null &&
+                            viewingClaim.pending_reimbursement_amount !==
+                              undefined
+                              ? formatCurrency(
+                                  viewingClaim.pending_reimbursement_amount,
+                                  viewingClaim.currency,
+                                )
                               : viewingClaim.approved_amount
-                                ? `₹${viewingClaim.approved_amount}`
+                                ? formatCurrency(
+                                    viewingClaim.approved_amount,
+                                    viewingClaim.currency,
+                                  )
                                 : "—"}
                           </span>
                         </div>
@@ -3027,102 +3255,108 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                               const evidenceUrl =
                                 tx.supporting_evidence_url || tx.evidence_url;
                               return (
-                              <div
-                                key={tx.id}
-                                className="p-3 rounded-lg border border-teal-100 bg-white/95 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs"
-                              >
-                                <div className="space-y-0.5 min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="font-bold text-xs text-emerald-800">
-                                      ₹
-                                      {tx.reimbursement_amount ||
-                                        tx.amount ||
-                                        "0.00"}
-                                    </span>
-                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-zinc-100 text-zinc-700 font-mono">
-                                      {tx.payment_method_label ||
-                                        tx.payment_method}
-                                    </span>
-                                    <span className="font-mono text-xs font-semibold text-zinc-800">
-                                      Ref:{" "}
-                                      {tx.payment_reference_masked ||
-                                        tx.payment_reference}
-                                    </span>
+                                <div
+                                  key={tx.id}
+                                  className="p-3 rounded-lg border border-teal-100 bg-white/95 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs"
+                                >
+                                  <div className="space-y-0.5 min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="font-bold text-xs text-emerald-800">
+                                        {formatCurrency(
+                                          tx.reimbursement_amount ??
+                                            tx.amount ??
+                                            "0.00",
+                                          tx.currency || viewingClaim.currency,
+                                        )}
+                                      </span>
+                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-zinc-100 text-zinc-700 font-mono">
+                                        {tx.payment_method_label ||
+                                          tx.payment_method}
+                                      </span>
+                                      <span className="font-mono text-xs font-semibold text-zinc-800">
+                                        Ref:{" "}
+                                        {tx.payment_reference_masked ||
+                                          tx.payment_reference}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
+                                      <span>
+                                        Date:{" "}
+                                        <strong>
+                                          {formatDateTime(
+                                            tx.reimbursement_date,
+                                            true,
+                                          ) || tx.reimbursement_date}
+                                        </strong>
+                                      </span>
+                                      {tx.notes && (
+                                        <>
+                                          <span>&bull;</span>
+                                          <span className="italic">
+                                            {tx.notes}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
                                   </div>
-                                  <div className="text-[11px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
-                                    <span>
-                                      Date:{" "}
-                                      <strong>{tx.reimbursement_date}</strong>
-                                    </span>
-                                    {tx.notes && (
+
+                                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                                    {evidenceDocId && (
                                       <>
-                                        <span>&bull;</span>
-                                        <span className="italic">
-                                          {tx.notes}
-                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handlePreviewDocument({
+                                              id: evidenceDocId,
+                                              file_name: evidenceDocName,
+                                            })
+                                          }
+                                          className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
+                                        >
+                                          <span className="material-symbols-outlined text-xs">
+                                            visibility
+                                          </span>
+                                          <span>Preview</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleDownloadDocument({
+                                              id: evidenceDocId,
+                                              file_name: evidenceDocName,
+                                            })
+                                          }
+                                          className="p-1 text-teal-700 hover:text-teal-950 rounded-lg hover:bg-teal-100 transition cursor-pointer"
+                                          title="Download Evidence"
+                                        >
+                                          <span className="material-symbols-outlined text-sm">
+                                            download
+                                          </span>
+                                        </button>
                                       </>
+                                    )}
+                                    {!evidenceDocId && evidenceUrl && (
+                                      <a
+                                        href={evidenceUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition"
+                                      >
+                                        <span className="material-symbols-outlined text-xs">
+                                          attach_file
+                                        </span>
+                                        <span>Evidence</span>
+                                      </a>
                                     )}
                                   </div>
                                 </div>
-
-                                <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                                  {evidenceDocId && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handlePreviewDocument({
-                                            id: evidenceDocId,
-                                            file_name: evidenceDocName,
-                                          })
-                                        }
-                                        className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
-                                      >
-                                        <span className="material-symbols-outlined text-xs">
-                                          visibility
-                                        </span>
-                                        <span>Preview</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleDownloadDocument({
-                                            id: evidenceDocId,
-                                            file_name: evidenceDocName,
-                                          })
-                                        }
-                                        className="p-1 text-teal-700 hover:text-teal-950 rounded-lg hover:bg-teal-100 transition cursor-pointer"
-                                        title="Download Evidence"
-                                      >
-                                        <span className="material-symbols-outlined text-sm">
-                                          download
-                                        </span>
-                                      </button>
-                                    </>
-                                  )}
-                                  {!evidenceDocId && evidenceUrl && (
-                                    <a
-                                      href={evidenceUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition"
-                                    >
-                                      <span className="material-symbols-outlined text-xs">
-                                        attach_file
-                                      </span>
-                                      <span>Evidence</span>
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
                               );
                             })}
                           </div>
                         ) : (
                           <div className="p-3 rounded-lg border border-dashed border-teal-200 text-center text-teal-800/80 bg-white/50 text-[11px]">
-                            Claim approved by insurer. Awaiting direct
-                            reimbursement deposit from{" "}
-                            {viewingClaim.provider_name}.
+                            {viewingClaim.reimbursement_status_message ||
+                              `No reimbursement transactions recorded yet for ${viewingClaim.provider_name}.`}
                           </div>
                         )}
                       </div>
@@ -3220,29 +3454,48 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                       {viewingClaim.documents?.length || 0})
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {viewingClaim.documents?.map((doc) => (
-                        <div
-                          key={doc.id}
-                          className="p-2.5 rounded-lg border border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="material-symbols-outlined text-base text-[#185A4D] shrink-0">
-                              description
-                            </span>
-                            <div className="min-w-0">
-                              <span className="font-semibold text-[11px] text-zinc-900 truncate block">
-                                {doc.title}
+                      {viewingClaim.documents?.map((doc) => {
+                        const verStatus = String(
+                          doc.verification_status || "pending",
+                        ).toLowerCase();
+                        const badgeCls =
+                          verStatus === "verified"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : verStatus === "rejected"
+                              ? "bg-rose-100 text-rose-800"
+                              : "bg-amber-100 text-amber-800";
+                        const badgeLabel =
+                          verStatus === "verified"
+                            ? "Verified"
+                            : verStatus === "rejected"
+                              ? "Correction Needed"
+                              : "Pending Review";
+                        return (
+                          <div
+                            key={doc.id}
+                            className="p-2.5 rounded-lg border border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="material-symbols-outlined text-base text-[#185A4D] shrink-0">
+                                description
                               </span>
-                              <span className="text-[10px] text-zinc-500 font-mono">
-                                {doc.category}
-                              </span>
+                              <div className="min-w-0">
+                                <span className="font-semibold text-[11px] text-zinc-900 truncate block">
+                                  {doc.title}
+                                </span>
+                                <span className="text-[10px] text-zinc-500 font-mono">
+                                  {doc.category}
+                                </span>
+                              </div>
                             </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${badgeCls}`}
+                            >
+                              {badgeLabel}
+                            </span>
                           </div>
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">
-                            {doc.status}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
