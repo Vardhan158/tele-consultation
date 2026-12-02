@@ -111,6 +111,7 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState(() => tabFromLocation());
   const [navParams, setNavParams] = useState(null);
   const [authenticated, setAuthenticated] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [entryMode, setEntryMode] = useState(() => entryModeFromLocation());
   const [patient, setPatient] = useState(null);
   const [registeredDoctorEmail, setRegisteredDoctorEmail] = useState("");
@@ -151,12 +152,25 @@ function AppContent() {
       setAuthenticated(false);
       setPatient(null);
       return null;
+    } finally {
+      setCheckingAuth(false);
     }
   };
 
   useEffect(() => {
     refreshUser();
   }, []);
+
+  if (checkingAuth) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#F0F5F7]">
+        <div className="flex flex-col items-center space-y-4">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#295255] border-t-transparent" />
+          <p className="text-sm font-medium text-[#577877]">Loading Kaizen Care...</p>
+        </div>
+      </div>
+    );
+  }
 
   const navigateEntry = (mode) => {
     const path =
