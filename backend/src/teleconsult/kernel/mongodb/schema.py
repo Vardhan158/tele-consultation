@@ -257,13 +257,17 @@ async def ensure_schema(db: Any = None) -> dict[str, Any]:
         if specs:
             if name == "doctor_credentials":
                 try:
-                    pipeline = [
-                        {"$group": {"_id": {"tenant_id": "$tenant_id", "registration_number": "$registration_number"}, "ids": {"$push": "$_id"}, "count": {"$sum": 1}}},
-                        {"$match": {"count": {"$gt": 1}, "_id.registration_number": {"$ne": None}}}
-                    ]
-                    async for doc in db["doctor_credentials"].aggregate(pipeline):
-                        for extra_id in doc["ids"][:-1]:
-                            await db["doctor_credentials"].delete_one({"_id": extra_id})
+                    docs = await db["doctor_credentials"].find({}).to_list(10000)
+                    seen = set()
+                    for doc in docs:
+                        reg = doc.get("registration_number")
+                        tid = doc.get("tenant_id")
+                        if reg:
+                            key = (tid, reg)
+                            if key in seen:
+                                await db["doctor_credentials"].delete_one({"_id": doc["_id"]})
+                            else:
+                                seen.add(key)
                 except Exception:
                     pass
             try:
