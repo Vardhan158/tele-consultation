@@ -147,7 +147,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       const initialDecisions = {};
       (detail.documents || []).forEach((d) => {
         initialDecisions[d.id] = {
-          status: d.verification_status === "rejected" ? "rejected" : "verified",
+          status:
+            d.verification_status === "rejected" ? "rejected" : "verified",
           remarks: d.verification_remarks || "",
         };
       });
@@ -203,26 +204,36 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
     if (action === "request_correction") {
       if (!verificationRemarks.trim()) {
-        showToast("Please provide mandatory correction remarks explaining the issue to the patient.", "error");
+        showToast(
+          "Please provide mandatory correction remarks explaining the issue to the patient.",
+          "error",
+        );
         return;
       }
     }
 
     if (action === "mark_ready") {
-      const hasRejected = Object.values(documentDecisions).some((d) => d.status === "rejected");
+      const hasRejected = Object.values(documentDecisions).some(
+        (d) => d.status === "rejected",
+      );
       if (hasRejected) {
-        showToast("Cannot mark claim as Ready for Submission while one or more documents are marked as Rejected. Please request corrections instead.", "error");
+        showToast(
+          "Cannot mark claim as Ready for Submission while one or more documents are marked as Rejected. Please request corrections instead.",
+          "error",
+        );
         return;
       }
     }
 
     setVerifying(true);
     try {
-      const payloadDecisions = Object.entries(documentDecisions).map(([document_id, decision]) => ({
-        document_id,
-        status: decision.status,
-        remarks: decision.remarks ? decision.remarks.trim() : null,
-      }));
+      const payloadDecisions = Object.entries(documentDecisions).map(
+        ([document_id, decision]) => ({
+          document_id,
+          status: decision.status,
+          remarks: decision.remarks ? decision.remarks.trim() : null,
+        }),
+      );
 
       const res = await insuranceApi.verifyClinicAdminClaim(claimDetail.id, {
         action,
@@ -230,11 +241,17 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         document_decisions: payloadDecisions,
       });
 
-      showToast(res.message || "Claim verification completed successfully.", "success");
+      showToast(
+        res.message || "Claim verification completed successfully.",
+        "success",
+      );
       handleCloseVerification();
       fetchClaims(currentPage);
     } catch (err) {
-      showToast(err.message || "Failed to submit verification decision.", "error");
+      showToast(
+        err.message || "Failed to submit verification decision.",
+        "error",
+      );
     } finally {
       setVerifying(false);
     }
@@ -257,7 +274,11 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       const pkg = await insuranceApi.getClaimDocumentPackage(claimId);
       setDocPackage(pkg);
     } catch (err) {
-      showToast(err.message || "Unable to load claim document package. Active patient consent may be missing.", "error");
+      showToast(
+        err.message ||
+          "Unable to load claim document package. Active patient consent may be missing.",
+        "error",
+      );
       setSubmitModalClaimId(null);
     } finally {
       setPackageLoading(false);
@@ -272,7 +293,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   const handleExecuteSubmitToInsurer = async (e) => {
     e.preventDefault();
     if (!submitForm.insurer_claim_reference.trim()) {
-      showToast("Insurer Claim Reference Number is required before marking as submitted.", "error");
+      showToast(
+        "Insurer Claim Reference Number is required before marking as submitted.",
+        "error",
+      );
       return;
     }
 
@@ -282,10 +306,14 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         insurer_claim_reference: submitForm.insurer_claim_reference.trim(),
         submission_method: submitForm.submission_method,
         submission_date: submitForm.submission_date,
-        acknowledgment_document: submitForm.acknowledgment_document.trim() || null,
+        acknowledgment_document:
+          submitForm.acknowledgment_document.trim() || null,
         notes: submitForm.notes.trim() || null,
       });
-      showToast(res.message || "Claim successfully submitted to insurer!", "success");
+      showToast(
+        res.message || "Claim successfully submitted to insurer!",
+        "success",
+      );
       handleCloseSubmitToInsurer();
       fetchClaims(currentPage);
     } catch (err) {
@@ -301,7 +329,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   const handleOpenStatusModal = (claim) => {
     setStatusModalClaim(claim);
     setStatusUpdateForm({
-      status: claim.status === "submitted_to_insurer" ? "under_insurer_review" : claim.status,
+      status:
+        claim.status === "submitted_to_insurer"
+          ? "under_insurer_review"
+          : claim.status,
       requested_documents: "",
       approved_amount: claim.consultation_fee || "",
       co_pay_or_deduction_reason: "",
@@ -320,10 +351,25 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     e.preventDefault();
     if (!statusModalClaim) return;
 
-    const { status, requested_documents, approved_amount, co_pay_or_deduction_reason, rejection_reason, settlement_reference, evidence_document, notes } = statusUpdateForm;
+    const {
+      status,
+      requested_documents,
+      approved_amount,
+      co_pay_or_deduction_reason,
+      rejection_reason,
+      settlement_reference,
+      evidence_document,
+      notes,
+    } = statusUpdateForm;
 
-    if (status === "additional_documents_required" && !requested_documents.trim()) {
-      showToast("Please specify the requested documents or insurer query.", "error");
+    if (
+      status === "additional_documents_required" &&
+      !requested_documents.trim()
+    ) {
+      showToast(
+        "Please specify the requested documents or insurer query.",
+        "error",
+      );
       return;
     }
     if (status === "approved") {
@@ -332,7 +378,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         return;
       }
       if (!settlement_reference.trim()) {
-        showToast("Insurer settlement letter or reference is required.", "error");
+        showToast(
+          "Insurer settlement letter or reference is required.",
+          "error",
+        );
         return;
       }
     }
@@ -342,7 +391,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         return;
       }
       if (!co_pay_or_deduction_reason.trim()) {
-        showToast("Co-pay or deduction reason is required for partial approvals.", "error");
+        showToast(
+          "Co-pay or deduction reason is required for partial approvals.",
+          "error",
+        );
         return;
       }
       if (!settlement_reference.trim()) {
@@ -363,16 +415,19 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
     setUpdatingStatus(true);
     try {
-      const res = await insuranceApi.updateInsurerClaimStatus(statusModalClaim.id, {
-        status,
-        requested_documents: requested_documents.trim() || null,
-        approved_amount: approved_amount.trim() || null,
-        co_pay_or_deduction_reason: co_pay_or_deduction_reason.trim() || null,
-        rejection_reason: rejection_reason.trim() || null,
-        settlement_reference: settlement_reference.trim() || null,
-        evidence_document: evidence_document.trim() || null,
-        notes: notes.trim() || null,
-      });
+      const res = await insuranceApi.updateInsurerClaimStatus(
+        statusModalClaim.id,
+        {
+          status,
+          requested_documents: requested_documents.trim() || null,
+          approved_amount: approved_amount.trim() || null,
+          co_pay_or_deduction_reason: co_pay_or_deduction_reason.trim() || null,
+          rejection_reason: rejection_reason.trim() || null,
+          settlement_reference: settlement_reference.trim() || null,
+          evidence_document: evidence_document.trim() || null,
+          notes: notes.trim() || null,
+        },
+      );
       showToast(res.message || "Claim status updated successfully.", "success");
       handleCloseStatusModal();
       fetchClaims(currentPage);
@@ -400,7 +455,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         notes: "",
       });
     } catch (err) {
-      showToast(err.message || "Failed to load reimbursement details.", "error");
+      showToast(
+        err.message || "Failed to load reimbursement details.",
+        "error",
+      );
     } finally {
       setReimbursementLoading(false);
     }
@@ -428,8 +486,14 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const res = await insuranceApi.uploadReimbursementEvidence(reimbursementModalClaim.id, formData);
-      setReimbursementForm((prev) => ({ ...prev, supporting_evidence_id: res.id }));
+      const res = await insuranceApi.uploadReimbursementEvidence(
+        reimbursementModalClaim.id,
+        formData,
+      );
+      setReimbursementForm((prev) => ({
+        ...prev,
+        supporting_evidence_id: res.id,
+      }));
       setEvidenceFileName(res.file_name || file.name);
       showToast("Payment evidence document uploaded successfully.", "success");
     } catch (err) {
@@ -445,14 +509,22 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
     const amt = parseFloat(reimbursementForm.reimbursement_amount);
     if (isNaN(amt) || amt <= 0) {
-      showToast("Please enter a valid reimbursement amount greater than zero.", "error");
+      showToast(
+        "Please enter a valid reimbursement amount greater than zero.",
+        "error",
+      );
       return;
     }
 
     if (reimbursementSummary) {
-      const pending = parseFloat(reimbursementSummary.pending_reimbursement_amount || "0");
+      const pending = parseFloat(
+        reimbursementSummary.pending_reimbursement_amount || "0",
+      );
       if (amt > pending) {
-        showToast(`Amount exceeds remaining pending balance of ₹${pending.toFixed(2)}.`, "error");
+        showToast(
+          `Amount exceeds remaining pending balance of ₹${pending.toFixed(2)}.`,
+          "error",
+        );
         return;
       }
     }
@@ -466,24 +538,36 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       return;
     }
     if (!reimbursementForm.supporting_evidence_id) {
-      showToast("Supporting evidence document (bank remittance advice or insurer payment receipt) is mandatory.", "error");
+      showToast(
+        "Supporting evidence document (bank remittance advice or insurer payment receipt) is mandatory.",
+        "error",
+      );
       return;
     }
 
     setRecordingReimbursement(true);
     try {
-      const res = await insuranceApi.recordClaimReimbursement(reimbursementModalClaim.id, {
-        reimbursement_amount: amt.toFixed(2),
-        reimbursement_date: reimbursementForm.reimbursement_date,
-        payment_reference: reimbursementForm.payment_reference.trim(),
-        payment_method: reimbursementForm.payment_method,
-        supporting_evidence_id: reimbursementForm.supporting_evidence_id || null,
-        notes: reimbursementForm.notes.trim() || null,
-      });
-      showToast(res.message || "Reimbursement recorded successfully!", "success");
+      const res = await insuranceApi.recordClaimReimbursement(
+        reimbursementModalClaim.id,
+        {
+          reimbursement_amount: amt.toFixed(2),
+          reimbursement_date: reimbursementForm.reimbursement_date,
+          payment_reference: reimbursementForm.payment_reference.trim(),
+          payment_method: reimbursementForm.payment_method,
+          supporting_evidence_id:
+            reimbursementForm.supporting_evidence_id || null,
+          notes: reimbursementForm.notes.trim() || null,
+        },
+      );
+      showToast(
+        res.message || "Reimbursement recorded successfully!",
+        "success",
+      );
 
       // Refresh modal summary and claims list
-      const updatedSummary = await insuranceApi.getClaimReimbursements(reimbursementModalClaim.id);
+      const updatedSummary = await insuranceApi.getClaimReimbursements(
+        reimbursementModalClaim.id,
+      );
       setReimbursementSummary(updatedSummary);
       setReimbursementForm({
         reimbursement_amount: updatedSummary.pending_reimbursement_amount || "",
@@ -508,15 +592,20 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-xs">
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#F0F5F7] text-[#185A4D] mb-2">
-            <span className="material-symbols-outlined text-sm">verified_user</span>
+            <span className="material-symbols-outlined text-sm">
+              verified_user
+            </span>
             Checkpoint 10 &bull; Patient Reimbursement Tracking
           </div>
           <h2 className="text-2xl font-bold text-zinc-900 tracking-tight flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#185A4D] text-3xl">local_hospital</span>
+            <span className="material-symbols-outlined text-[#185A4D] text-3xl">
+              local_hospital
+            </span>
             Insurance Claims Management
           </h2>
           <p className="text-sm text-zinc-500 mt-1 max-w-2xl">
-            Audit clinical records, verify patient consent, transmit authorized packages to insurers, and record patient reimbursement settlements.
+            Audit clinical records, verify patient consent, transmit authorized
+            packages to insurers, and record patient reimbursement settlements.
           </p>
         </div>
 
@@ -535,50 +624,82 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         {/* Pending Verification */}
         <div className="bg-white p-4 rounded-xl border border-amber-200 bg-amber-50/20 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-amber-800 uppercase">Pending Audit</span>
-            <span className="material-symbols-outlined text-amber-600 text-lg">hourglass_top</span>
+            <span className="text-[10px] font-bold text-amber-800 uppercase">
+              Pending Audit
+            </span>
+            <span className="material-symbols-outlined text-amber-600 text-lg">
+              hourglass_top
+            </span>
           </div>
-          <div className="text-xl font-bold text-amber-950 mt-1">{stats.pending_verification || 0}</div>
-          <div className="text-[10px] text-amber-600">Awaiting Clinic Admin</div>
+          <div className="text-xl font-bold text-amber-950 mt-1">
+            {stats.pending_verification || 0}
+          </div>
+          <div className="text-[10px] text-amber-600">
+            Awaiting Clinic Admin
+          </div>
         </div>
 
         {/* Correction Required */}
         <div className="bg-white p-4 rounded-xl border border-rose-200 bg-rose-50/20 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-rose-800 uppercase">Correction</span>
-            <span className="material-symbols-outlined text-rose-600 text-lg">warning</span>
+            <span className="text-[10px] font-bold text-rose-800 uppercase">
+              Correction
+            </span>
+            <span className="material-symbols-outlined text-rose-600 text-lg">
+              warning
+            </span>
           </div>
-          <div className="text-xl font-bold text-rose-950 mt-1">{stats.correction_required || 0}</div>
+          <div className="text-xl font-bold text-rose-950 mt-1">
+            {stats.correction_required || 0}
+          </div>
           <div className="text-[10px] text-rose-600">Patient Action Needed</div>
         </div>
 
         {/* Ready for Submission */}
         <div className="bg-white p-4 rounded-xl border border-emerald-300 bg-emerald-50/30 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-emerald-800 uppercase">Ready to Submit</span>
-            <span className="material-symbols-outlined text-emerald-600 text-lg">send</span>
+            <span className="text-[10px] font-bold text-emerald-800 uppercase">
+              Ready to Submit
+            </span>
+            <span className="material-symbols-outlined text-emerald-600 text-lg">
+              send
+            </span>
           </div>
-          <div className="text-xl font-bold text-emerald-950 mt-1">{stats.ready_for_submission || 0}</div>
+          <div className="text-xl font-bold text-emerald-950 mt-1">
+            {stats.ready_for_submission || 0}
+          </div>
           <div className="text-[10px] text-emerald-600">Verified by Admin</div>
         </div>
 
         {/* Submitted / Under Review */}
         <div className="bg-white p-4 rounded-xl border border-sky-200 bg-sky-50/20 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-sky-800 uppercase">With Insurer</span>
-            <span className="material-symbols-outlined text-sky-600 text-lg">published_with_changes</span>
+            <span className="text-[10px] font-bold text-sky-800 uppercase">
+              With Insurer
+            </span>
+            <span className="material-symbols-outlined text-sky-600 text-lg">
+              published_with_changes
+            </span>
           </div>
           <div className="text-xl font-bold text-sky-950 mt-1">
-            {(stats.submitted_to_insurer || 0) + (stats.under_insurer_review || 0) + (stats.additional_documents_required || 0)}
+            {(stats.submitted_to_insurer || 0) +
+              (stats.under_insurer_review || 0) +
+              (stats.additional_documents_required || 0)}
           </div>
-          <div className="text-[10px] text-sky-600">Submitted &amp; In Review</div>
+          <div className="text-[10px] text-sky-600">
+            Submitted &amp; In Review
+          </div>
         </div>
 
         {/* Approved Claims */}
         <div className="bg-white p-4 rounded-xl border border-teal-200 bg-teal-50/20 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-teal-800 uppercase">Approved</span>
-            <span className="material-symbols-outlined text-teal-600 text-lg">task_alt</span>
+            <span className="text-[10px] font-bold text-teal-800 uppercase">
+              Approved
+            </span>
+            <span className="material-symbols-outlined text-teal-600 text-lg">
+              task_alt
+            </span>
           </div>
           <div className="text-xl font-bold text-teal-950 mt-1">
             {(stats.approved || 0) + (stats.partially_approved || 0)}
@@ -589,17 +710,26 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         {/* Total Active Submissions */}
         <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-zinc-500 uppercase">Total Claims</span>
-            <span className="material-symbols-outlined text-zinc-500 text-lg">receipt_long</span>
+            <span className="text-[10px] font-bold text-zinc-500 uppercase">
+              Total Claims
+            </span>
+            <span className="material-symbols-outlined text-zinc-500 text-lg">
+              receipt_long
+            </span>
           </div>
-          <div className="text-xl font-bold text-zinc-900 mt-1">{stats.total || 0}</div>
+          <div className="text-xl font-bold text-zinc-900 mt-1">
+            {stats.total || 0}
+          </div>
           <div className="text-[10px] text-zinc-400">Claims in Lifecycle</div>
         </div>
       </div>
 
       {/* Filters & Search Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-zinc-200/80 shadow-xs space-y-3">
-        <form onSubmit={handleSearchSubmit} className="flex flex-col md:flex-row gap-3">
+        <form
+          onSubmit={handleSearchSubmit}
+          className="flex flex-col md:flex-row gap-3"
+        >
           <div className="relative flex-1">
             <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-lg">
               search
@@ -624,12 +754,16 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
               className="px-3 py-2 bg-zinc-50/60 border border-zinc-200 rounded-xl text-xs text-zinc-700 font-medium focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 cursor-pointer"
             >
               <option value="all">All Claim Statuses</option>
-              <option value="pending_document_verification">Pending Verification</option>
+              <option value="pending_document_verification">
+                Pending Verification
+              </option>
               <option value="correction_required">Correction Required</option>
               <option value="ready_for_submission">Ready for Submission</option>
               <option value="submitted_to_insurer">Submitted to Insurer</option>
               <option value="under_insurer_review">Under Insurer Review</option>
-              <option value="additional_documents_required">Additional Documents Required</option>
+              <option value="additional_documents_required">
+                Additional Documents Required
+              </option>
               <option value="approved">Approved</option>
               <option value="partially_approved">Partially Approved</option>
               <option value="rejected">Rejected</option>
@@ -659,7 +793,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
               Filter
             </button>
 
-            {(searchTerm || selectedStatus !== "all" || selectedProvider !== "all") && (
+            {(searchTerm ||
+              selectedStatus !== "all" ||
+              selectedProvider !== "all") && (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -679,11 +815,15 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
             <span className="material-symbols-outlined text-4xl text-[#185A4D] animate-spin">
               progress_activity
             </span>
-            <p className="text-xs font-semibold text-zinc-600">Loading claims lifecycle queue...</p>
+            <p className="text-xs font-semibold text-zinc-600">
+              Loading claims lifecycle queue...
+            </p>
           </div>
         ) : error ? (
           <div className="p-12 text-center space-y-3">
-            <span className="material-symbols-outlined text-4xl text-rose-500">error</span>
+            <span className="material-symbols-outlined text-4xl text-rose-500">
+              error
+            </span>
             <p className="text-xs font-semibold text-rose-700">{error}</p>
             <button
               type="button"
@@ -700,7 +840,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
             </div>
             <h3 className="text-sm font-bold text-zinc-900">No Claims Found</h3>
             <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-              No claims match the selected criteria. Try adjusting your search or status filter.
+              No claims match the selected criteria. Try adjusting your search
+              or status filter.
             </p>
           </div>
         ) : (
@@ -719,34 +860,52 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {claims.map((claim) => {
-                  const isPending = claim.status === "pending_document_verification";
+                  const isPending =
+                    claim.status === "pending_document_verification";
                   const isCorrection = claim.status === "correction_required";
                   const isReady = claim.status === "ready_for_submission";
                   const isSubmitted = claim.status === "submitted_to_insurer";
                   const isReview = claim.status === "under_insurer_review";
-                  const isAddDocs = claim.status === "additional_documents_required";
-                  const isApproved = claim.status === "approved" || claim.status === "partially_approved";
+                  const isAddDocs =
+                    claim.status === "additional_documents_required";
+                  const isApproved =
+                    claim.status === "approved" ||
+                    claim.status === "partially_approved";
                   const isRejected = claim.status === "rejected";
 
                   return (
-                    <tr key={claim.id} className="hover:bg-zinc-50/50 transition">
+                    <tr
+                      key={claim.id}
+                      className="hover:bg-zinc-50/50 transition"
+                    >
                       <td className="py-3.5 px-4 font-mono font-bold text-zinc-900">
                         <div>{claim.claim_reference}</div>
                         <span className="text-[10px] text-zinc-400 font-normal block font-sans">
-                          {claim.appointment_display_id} &bull; {new Date(claim.consultation_date).toLocaleDateString()}
+                          {claim.appointment_display_id} &bull;{" "}
+                          {new Date(
+                            claim.consultation_date,
+                          ).toLocaleDateString()}
                         </span>
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-zinc-900">{claim.patient_name}</div>
+                        <div className="font-semibold text-zinc-900">
+                          {claim.patient_name}
+                        </div>
                         <div className="text-[11px] text-zinc-500">
-                          {claim.patient_phone || claim.patient_email || `ID: ${claim.patient_id.slice(-6)}`}
+                          {claim.patient_phone ||
+                            claim.patient_email ||
+                            `ID: ${claim.patient_id.slice(-6)}`}
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-zinc-800">{claim.provider_name}</div>
-                        <div className="text-[11px] font-mono text-zinc-500">{claim.policy_number_masked}</div>
+                        <div className="font-semibold text-zinc-800">
+                          {claim.provider_name}
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-500">
+                          {claim.policy_number_masked}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4 font-mono">
@@ -755,12 +914,16 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                             {claim.insurer_claim_reference}
                           </span>
                         ) : (
-                          <span className="text-zinc-400 italic">Not Submitted</span>
+                          <span className="text-zinc-400 italic">
+                            Not Submitted
+                          </span>
                         )}
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-[#185A4D]">{claim.consultation_fee}</div>
+                        <div className="font-bold text-[#185A4D]">
+                          {claim.consultation_fee}
+                        </div>
                         {claim.approved_amount && (
                           <div className="text-[10px] font-semibold text-emerald-700">
                             Appr: {claim.approved_amount}
@@ -770,21 +933,28 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                           <div className="mt-1">
                             <span
                               className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold border ${
-                                claim.reimbursement_status === "fully_reimbursed"
+                                claim.reimbursement_status ===
+                                "fully_reimbursed"
                                   ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                  : claim.reimbursement_status === "partially_reimbursed"
-                                  ? "bg-sky-50 text-sky-800 border-sky-200"
-                                  : "bg-amber-50 text-amber-800 border-amber-200"
+                                  : claim.reimbursement_status ===
+                                      "partially_reimbursed"
+                                    ? "bg-sky-50 text-sky-800 border-sky-200"
+                                    : "bg-amber-50 text-amber-800 border-amber-200"
                               }`}
                             >
                               <span className="material-symbols-outlined text-[10px]">
-                                {claim.reimbursement_status === "fully_reimbursed"
+                                {claim.reimbursement_status ===
+                                "fully_reimbursed"
                                   ? "check"
-                                  : claim.reimbursement_status === "partially_reimbursed"
-                                  ? "timelapse"
-                                  : "schedule"}
+                                  : claim.reimbursement_status ===
+                                      "partially_reimbursed"
+                                    ? "timelapse"
+                                    : "schedule"}
                               </span>
-                              <span>{claim.reimbursement_status_label || claim.reimbursement_status}</span>
+                              <span>
+                                {claim.reimbursement_status_label ||
+                                  claim.reimbursement_status}
+                              </span>
                             </span>
                           </div>
                         )}
@@ -796,40 +966,40 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                             isPending
                               ? "bg-amber-100 text-amber-900 border-amber-300"
                               : isCorrection
-                              ? "bg-rose-100 text-rose-900 border-rose-300"
-                              : isReady
-                              ? "bg-emerald-100 text-emerald-900 border-emerald-300"
-                              : isSubmitted
-                              ? "bg-sky-100 text-sky-900 border-sky-300"
-                              : isReview
-                              ? "bg-indigo-100 text-indigo-900 border-indigo-300"
-                              : isAddDocs
-                              ? "bg-orange-100 text-orange-900 border-orange-300"
-                              : isApproved
-                              ? "bg-teal-100 text-teal-900 border-teal-300"
-                              : isRejected
-                              ? "bg-red-100 text-red-900 border-red-300"
-                              : "bg-zinc-100 text-zinc-700 border-zinc-200"
+                                ? "bg-rose-100 text-rose-900 border-rose-300"
+                                : isReady
+                                  ? "bg-emerald-100 text-emerald-900 border-emerald-300"
+                                  : isSubmitted
+                                    ? "bg-sky-100 text-sky-900 border-sky-300"
+                                    : isReview
+                                      ? "bg-indigo-100 text-indigo-900 border-indigo-300"
+                                      : isAddDocs
+                                        ? "bg-orange-100 text-orange-900 border-orange-300"
+                                        : isApproved
+                                          ? "bg-teal-100 text-teal-900 border-teal-300"
+                                          : isRejected
+                                            ? "bg-red-100 text-red-900 border-red-300"
+                                            : "bg-zinc-100 text-zinc-700 border-zinc-200"
                           }`}
                         >
                           <span className="material-symbols-outlined text-xs">
                             {isPending
                               ? "hourglass_top"
                               : isCorrection
-                              ? "warning"
-                              : isReady
-                              ? "send"
-                              : isSubmitted
-                              ? "outgoing_mail"
-                              : isReview
-                              ? "find_in_page"
-                              : isAddDocs
-                              ? "help_center"
-                              : isApproved
-                              ? "check_circle"
-                              : isRejected
-                              ? "cancel"
-                              : "info"}
+                                ? "warning"
+                                : isReady
+                                  ? "send"
+                                  : isSubmitted
+                                    ? "outgoing_mail"
+                                    : isReview
+                                      ? "find_in_page"
+                                      : isAddDocs
+                                        ? "help_center"
+                                        : isApproved
+                                          ? "check_circle"
+                                          : isRejected
+                                            ? "cancel"
+                                            : "info"}
                           </span>
                           <span>{claim.status_label || claim.status}</span>
                         </span>
@@ -841,10 +1011,14 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                           {isReady && (
                             <button
                               type="button"
-                              onClick={() => handleOpenSubmitToInsurer(claim.id)}
+                              onClick={() =>
+                                handleOpenSubmitToInsurer(claim.id)
+                              }
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#185A4D] text-white hover:bg-[#13493E] font-semibold text-xs shadow-xs transition cursor-pointer"
                             >
-                              <span className="material-symbols-outlined text-sm">send</span>
+                              <span className="material-symbols-outlined text-sm">
+                                send
+                              </span>
                               <span>Submit to Insurer</span>
                             </button>
                           )}
@@ -856,7 +1030,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                               onClick={() => handleOpenStatusModal(claim)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-700 text-white hover:bg-sky-800 font-semibold text-xs shadow-xs transition cursor-pointer"
                             >
-                              <span className="material-symbols-outlined text-sm">edit_calendar</span>
+                              <span className="material-symbols-outlined text-sm">
+                                edit_calendar
+                              </span>
                               <span>Update Status</span>
                             </button>
                           )}
@@ -865,10 +1041,14 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                           {isApproved && (
                             <button
                               type="button"
-                              onClick={() => handleOpenReimbursementModal(claim)}
+                              onClick={() =>
+                                handleOpenReimbursementModal(claim)
+                              }
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-700 text-white hover:bg-teal-800 font-semibold text-xs shadow-xs transition cursor-pointer"
                             >
-                              <span className="material-symbols-outlined text-sm">payments</span>
+                              <span className="material-symbols-outlined text-sm">
+                                payments
+                              </span>
                               <span>Reimbursement</span>
                             </button>
                           )}
@@ -880,9 +1060,13 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F0F5F7] text-[#185A4D] hover:bg-[#e0ecef] font-semibold text-xs transition cursor-pointer"
                           >
                             <span className="material-symbols-outlined text-sm">
-                              {isPending || isCorrection ? "fact_check" : "visibility"}
+                              {isPending || isCorrection
+                                ? "fact_check"
+                                : "visibility"}
                             </span>
-                            <span>{isPending || isCorrection ? "Verify" : "Details"}</span>
+                            <span>
+                              {isPending || isCorrection ? "Verify" : "Details"}
+                            </span>
                           </button>
                         </div>
                       </td>
@@ -898,8 +1082,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         {claims.length > 0 && totalPages > 1 && (
           <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-200 bg-zinc-50/60 text-xs">
             <span className="text-zinc-500">
-              Showing Page <strong className="text-zinc-800">{currentPage}</strong> of{" "}
-              <strong className="text-zinc-800">{totalPages}</strong> ({total} total claims)
+              Showing Page{" "}
+              <strong className="text-zinc-800">{currentPage}</strong> of{" "}
+              <strong className="text-zinc-800">{totalPages}</strong> ({total}{" "}
+              total claims)
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -913,7 +1099,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
               <button
                 type="button"
                 disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() =>
+                  setCurrentPage((p) => Math.min(totalPages, p + 1))
+                }
                 className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white font-semibold text-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-zinc-50 transition cursor-pointer"
               >
                 Next
@@ -935,16 +1123,22 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   progress_activity
                 </span>
                 <p className="text-xs font-semibold text-zinc-600">
-                  Validating patient consent and compiling authorized claim package...
+                  Validating patient consent and compiling authorized claim
+                  package...
                 </p>
               </div>
             ) : (
-              <form onSubmit={handleExecuteSubmitToInsurer} className="flex flex-col flex-1 overflow-hidden">
+              <form
+                onSubmit={handleExecuteSubmitToInsurer}
+                className="flex flex-col flex-1 overflow-hidden"
+              >
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0">
                   <div className="flex items-center gap-2.5">
                     <span className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-2xl">send</span>
+                      <span className="material-symbols-outlined text-2xl">
+                        send
+                      </span>
                     </span>
                     <div>
                       <div className="flex items-center gap-2">
@@ -956,7 +1150,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         </span>
                       </div>
                       <p className="text-[11px] text-zinc-500">
-                        Target Insurer: <strong>{docPackage.provider_name}</strong> &bull; Patient: <strong>{docPackage.patient_name}</strong>
+                        Target Insurer:{" "}
+                        <strong>{docPackage.provider_name}</strong> &bull;
+                        Patient: <strong>{docPackage.patient_name}</strong>
                       </p>
                     </div>
                   </div>
@@ -965,7 +1161,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     onClick={handleCloseSubmitToInsurer}
                     className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-xl">close</span>
+                    <span className="material-symbols-outlined text-xl">
+                      close
+                    </span>
                   </button>
                 </div>
 
@@ -975,17 +1173,23 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   <div className="p-4 rounded-xl border border-zinc-200 bg-zinc-50/60 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-base">domain</span>
+                        <span className="material-symbols-outlined text-base">
+                          domain
+                        </span>
                         Official Insurer Submission Channel
                       </h4>
                       {docPackage.provider_info.claim_submission_portal_url && (
                         <a
-                          href={docPackage.provider_info.claim_submission_portal_url}
+                          href={
+                            docPackage.provider_info.claim_submission_portal_url
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-3 py-1 bg-[#185A4D] text-white rounded-lg text-xs font-semibold hover:bg-[#13493E] transition"
                         >
-                          <span className="material-symbols-outlined text-xs">open_in_new</span>
+                          <span className="material-symbols-outlined text-xs">
+                            open_in_new
+                          </span>
                           <span>Open Insurer Portal</span>
                         </a>
                       )}
@@ -993,21 +1197,31 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                       <div>
-                        <span className="text-zinc-400 block text-[11px]">Submission Portal</span>
+                        <span className="text-zinc-400 block text-[11px]">
+                          Submission Portal
+                        </span>
                         <span className="font-semibold text-zinc-800 truncate block">
-                          {docPackage.provider_info.claim_submission_portal_url || "Manual Email / TPA"}
+                          {docPackage.provider_info
+                            .claim_submission_portal_url ||
+                            "Manual Email / TPA"}
                         </span>
                       </div>
                       <div>
-                        <span className="text-zinc-400 block text-[11px]">Official Claims Email</span>
+                        <span className="text-zinc-400 block text-[11px]">
+                          Official Claims Email
+                        </span>
                         <span className="font-semibold text-zinc-800 truncate block">
-                          {docPackage.provider_info.claim_submission_email || "claims@insurer.com"}
+                          {docPackage.provider_info.claim_submission_email ||
+                            "claims@insurer.com"}
                         </span>
                       </div>
                       <div>
-                        <span className="text-zinc-400 block text-[11px]">Helpline Contact</span>
+                        <span className="text-zinc-400 block text-[11px]">
+                          Helpline Contact
+                        </span>
                         <span className="font-semibold text-zinc-800">
-                          {docPackage.provider_info.contact_number || "Support Available"}
+                          {docPackage.provider_info.contact_number ||
+                            "Support Available"}
                         </span>
                       </div>
                     </div>
@@ -1017,11 +1231,16 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-base">lock</span>
-                        Authorized Clinical &amp; Payment Records ({docPackage.documents?.length || 0})
+                        <span className="material-symbols-outlined text-base">
+                          lock
+                        </span>
+                        Authorized Clinical &amp; Payment Records (
+                        {docPackage.documents?.length || 0})
                       </h4>
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                        <span className="material-symbols-outlined text-xs">check_circle</span>
+                        <span className="material-symbols-outlined text-xs">
+                          check_circle
+                        </span>
                         Active Patient Consent Verified
                       </span>
                     </div>
@@ -1070,20 +1289,25 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                       {/* Insurer Claim Reference Number (Mandatory) */}
                       <div className="space-y-1">
                         <label className="font-bold text-xs text-zinc-900 block">
-                          Insurer Claim Reference Number <span className="text-rose-500">*</span>
+                          Insurer Claim Reference Number{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
                           required
                           value={submitForm.insurer_claim_reference}
                           onChange={(e) =>
-                            setSubmitForm({ ...submitForm, insurer_claim_reference: e.target.value })
+                            setSubmitForm({
+                              ...submitForm,
+                              insurer_claim_reference: e.target.value,
+                            })
                           }
                           placeholder="e.g. HDFC-CLM-883921 or STAR-ACK-2026-99"
                           className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-mono font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
                         />
                         <span className="text-[10px] text-zinc-500 block">
-                          Enter the official acknowledgment / docket number provided by the insurer.
+                          Enter the official acknowledgment / docket number
+                          provided by the insurer.
                         </span>
                       </div>
 
@@ -1095,14 +1319,21 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         <select
                           value={submitForm.submission_method}
                           onChange={(e) =>
-                            setSubmitForm({ ...submitForm, submission_method: e.target.value })
+                            setSubmitForm({
+                              ...submitForm,
+                              submission_method: e.target.value,
+                            })
                           }
                           className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 cursor-pointer"
                         >
                           <option value="portal">Insurer Online Portal</option>
                           <option value="email">Official Claims Email</option>
-                          <option value="tpa_portal">Third Party Administrator (TPA) Portal</option>
-                          <option value="physical_dispatch">Courier / Physical Dispatch</option>
+                          <option value="tpa_portal">
+                            Third Party Administrator (TPA) Portal
+                          </option>
+                          <option value="physical_dispatch">
+                            Courier / Physical Dispatch
+                          </option>
                           <option value="other">Other Official Channel</option>
                         </select>
                       </div>
@@ -1116,7 +1347,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                           type="date"
                           value={submitForm.submission_date}
                           onChange={(e) =>
-                            setSubmitForm({ ...submitForm, submission_date: e.target.value })
+                            setSubmitForm({
+                              ...submitForm,
+                              submission_date: e.target.value,
+                            })
                           }
                           className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20"
                         />
@@ -1131,7 +1365,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                           type="text"
                           value={submitForm.acknowledgment_document}
                           onChange={(e) =>
-                            setSubmitForm({ ...submitForm, acknowledgment_document: e.target.value })
+                            setSubmitForm({
+                              ...submitForm,
+                              acknowledgment_document: e.target.value,
+                            })
                           }
                           placeholder="e.g. Portal_Submission_Slip_883921.pdf"
                           className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20"
@@ -1147,7 +1384,12 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                       <input
                         type="text"
                         value={submitForm.notes}
-                        onChange={(e) => setSubmitForm({ ...submitForm, notes: e.target.value })}
+                        onChange={(e) =>
+                          setSubmitForm({
+                            ...submitForm,
+                            notes: e.target.value,
+                          })
+                        }
                         placeholder="e.g. Submitted with digital e-sign; insurer estimated 7-10 business day turnaround."
                         className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20"
                       />
@@ -1157,7 +1399,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   {/* Regulatory Strict Notice */}
                   <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-500 leading-relaxed">
                     <strong>Actual Insurer Submission Notice: </strong>
-                    Kaizen Care connects clinic audits with external insurers. Do not submit simulated or dummy reference numbers. Recording transmission notifies the patient with the actual docket number.
+                    Kaizen Care connects clinic audits with external insurers.
+                    Do not submit simulated or dummy reference numbers.
+                    Recording transmission notifies the patient with the actual
+                    docket number.
                   </div>
                 </div>
 
@@ -1176,8 +1421,14 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     disabled={submittingToInsurer}
                     className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                   >
-                    <span className="material-symbols-outlined text-sm">send</span>
-                    <span>{submittingToInsurer ? "Recording..." : "Confirm Insurer Submission"}</span>
+                    <span className="material-symbols-outlined text-sm">
+                      send
+                    </span>
+                    <span>
+                      {submittingToInsurer
+                        ? "Recording..."
+                        : "Confirm Insurer Submission"}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -1192,19 +1443,28 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       {statusModalClaim && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-zinc-200 overflow-hidden my-6 flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
-            <form onSubmit={handleExecuteStatusUpdate} className="flex flex-col flex-1 overflow-hidden">
+            <form
+              onSubmit={handleExecuteStatusUpdate}
+              className="flex flex-col flex-1 overflow-hidden"
+            >
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0">
                 <div className="flex items-center gap-2.5">
                   <span className="w-10 h-10 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-2xl">edit_calendar</span>
+                    <span className="material-symbols-outlined text-2xl">
+                      edit_calendar
+                    </span>
                   </span>
                   <div>
                     <h3 className="text-base font-bold text-zinc-900 font-mono">
                       Update Status: {statusModalClaim.claim_reference}
                     </h3>
                     <p className="text-[11px] text-zinc-500">
-                      Insurer Reference: <strong>{statusModalClaim.insurer_claim_reference || "On File"}</strong> &bull; {statusModalClaim.provider_name}
+                      Insurer Reference:{" "}
+                      <strong>
+                        {statusModalClaim.insurer_claim_reference || "On File"}
+                      </strong>{" "}
+                      &bull; {statusModalClaim.provider_name}
                     </p>
                   </div>
                 </div>
@@ -1213,7 +1473,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   onClick={handleCloseStatusModal}
                   className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-xl">close</span>
+                  <span className="material-symbols-outlined text-xl">
+                    close
+                  </span>
                 </button>
               </div>
 
@@ -1222,41 +1484,59 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 {/* Target Status Selector */}
                 <div className="space-y-1">
                   <label className="font-bold text-xs text-zinc-900 block">
-                    Official Insurer Adjudication Status <span className="text-rose-500">*</span>
+                    Official Insurer Adjudication Status{" "}
+                    <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={statusUpdateForm.status}
                     onChange={(e) =>
-                      setStatusUpdateForm({ ...statusUpdateForm, status: e.target.value })
+                      setStatusUpdateForm({
+                        ...statusUpdateForm,
+                        status: e.target.value,
+                      })
                     }
                     className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-800 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 cursor-pointer"
                   >
-                    <option value="under_insurer_review">Under Insurer Review</option>
-                    <option value="additional_documents_required">Additional Documents Required</option>
-                    <option value="approved">Approved (Full Reimbursement)</option>
-                    <option value="partially_approved">Partially Approved</option>
+                    <option value="under_insurer_review">
+                      Under Insurer Review
+                    </option>
+                    <option value="additional_documents_required">
+                      Additional Documents Required
+                    </option>
+                    <option value="approved">
+                      Approved (Full Reimbursement)
+                    </option>
+                    <option value="partially_approved">
+                      Partially Approved
+                    </option>
                     <option value="rejected">Rejected</option>
                   </select>
                 </div>
 
                 {/* Conditional Fields: Additional Documents Required */}
-                {statusUpdateForm.status === "additional_documents_required" && (
+                {statusUpdateForm.status ===
+                  "additional_documents_required" && (
                   <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-200 space-y-2">
                     <label className="font-bold text-xs text-amber-950 block">
-                      Requested Documents / Insurer Query <span className="text-rose-500">*</span>
+                      Requested Documents / Insurer Query{" "}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <textarea
                       rows={3}
                       required
                       value={statusUpdateForm.requested_documents}
                       onChange={(e) =>
-                        setStatusUpdateForm({ ...statusUpdateForm, requested_documents: e.target.value })
+                        setStatusUpdateForm({
+                          ...statusUpdateForm,
+                          requested_documents: e.target.value,
+                        })
                       }
                       placeholder="Specify the exact documentation requested by the insurer (e.g. 'Itemized pharmacy bills with doctor's registration stamp and test lab receipts')..."
                       className="w-full p-2.5 bg-white border border-amber-300 rounded-lg text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                     />
                     <p className="text-[10px] text-amber-700">
-                      The patient will be alerted and invited to upload these specific files through their portal.
+                      The patient will be alerted and invited to upload these
+                      specific files through their portal.
                     </p>
                   </div>
                 )}
@@ -1267,14 +1547,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <label className="font-bold text-xs text-emerald-950 block">
-                          Approved Amount <span className="text-rose-500">*</span>
+                          Approved Amount{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
                           required
                           value={statusUpdateForm.approved_amount}
                           onChange={(e) =>
-                            setStatusUpdateForm({ ...statusUpdateForm, approved_amount: e.target.value })
+                            setStatusUpdateForm({
+                              ...statusUpdateForm,
+                              approved_amount: e.target.value,
+                            })
                           }
                           placeholder="e.g. ₹1,200.00"
                           className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-emerald-950"
@@ -1283,14 +1567,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                       <div className="space-y-1">
                         <label className="font-bold text-xs text-emerald-950 block">
-                          Settlement Letter / Voucher Ref <span className="text-rose-500">*</span>
+                          Settlement Letter / Voucher Ref{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
                           required
                           value={statusUpdateForm.settlement_reference}
                           onChange={(e) =>
-                            setStatusUpdateForm({ ...statusUpdateForm, settlement_reference: e.target.value })
+                            setStatusUpdateForm({
+                              ...statusUpdateForm,
+                              settlement_reference: e.target.value,
+                            })
                           }
                           placeholder="e.g. HDFC-SETTL-998822"
                           className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-mono font-bold text-zinc-900"
@@ -1306,7 +1594,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         type="text"
                         value={statusUpdateForm.evidence_document}
                         onChange={(e) =>
-                          setStatusUpdateForm({ ...statusUpdateForm, evidence_document: e.target.value })
+                          setStatusUpdateForm({
+                            ...statusUpdateForm,
+                            evidence_document: e.target.value,
+                          })
                         }
                         placeholder="e.g. Settlement_Voucher_998822.pdf"
                         className="w-full px-3 py-2 bg-white border border-emerald-200 rounded-lg text-xs text-zinc-800"
@@ -1321,14 +1612,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <label className="font-bold text-xs text-blue-950 block">
-                          Approved Amount <span className="text-rose-500">*</span>
+                          Approved Amount{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
                           required
                           value={statusUpdateForm.approved_amount}
                           onChange={(e) =>
-                            setStatusUpdateForm({ ...statusUpdateForm, approved_amount: e.target.value })
+                            setStatusUpdateForm({
+                              ...statusUpdateForm,
+                              approved_amount: e.target.value,
+                            })
                           }
                           placeholder="e.g. ₹900.00"
                           className="w-full px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs font-bold text-blue-950"
@@ -1337,14 +1632,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                       <div className="space-y-1">
                         <label className="font-bold text-xs text-blue-950 block">
-                          Settlement Voucher Reference <span className="text-rose-500">*</span>
+                          Settlement Voucher Reference{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
                           required
                           value={statusUpdateForm.settlement_reference}
                           onChange={(e) =>
-                            setStatusUpdateForm({ ...statusUpdateForm, settlement_reference: e.target.value })
+                            setStatusUpdateForm({
+                              ...statusUpdateForm,
+                              settlement_reference: e.target.value,
+                            })
                           }
                           placeholder="e.g. CARE-SETTL-1010"
                           className="w-full px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs font-mono font-bold text-zinc-900"
@@ -1354,14 +1653,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                     <div className="space-y-1">
                       <label className="font-bold text-xs text-blue-950 block">
-                        Co-Pay / Deduction Reason <span className="text-rose-500">*</span>
+                        Co-Pay / Deduction Reason{" "}
+                        <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
                         required
                         value={statusUpdateForm.co_pay_or_deduction_reason}
                         onChange={(e) =>
-                          setStatusUpdateForm({ ...statusUpdateForm, co_pay_or_deduction_reason: e.target.value })
+                          setStatusUpdateForm({
+                            ...statusUpdateForm,
+                            co_pay_or_deduction_reason: e.target.value,
+                          })
                         }
                         placeholder="e.g. 10% co-payment deducted per policy schedule clause 4.2"
                         className="w-full px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs text-zinc-900"
@@ -1375,14 +1678,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   <div className="p-4 rounded-xl bg-rose-50/50 border border-rose-200 space-y-3">
                     <div className="space-y-1">
                       <label className="font-bold text-xs text-rose-950 block">
-                        Formal Rejection Reason <span className="text-rose-500">*</span>
+                        Formal Rejection Reason{" "}
+                        <span className="text-rose-500">*</span>
                       </label>
                       <textarea
                         rows={2}
                         required
                         value={statusUpdateForm.rejection_reason}
                         onChange={(e) =>
-                          setStatusUpdateForm({ ...statusUpdateForm, rejection_reason: e.target.value })
+                          setStatusUpdateForm({
+                            ...statusUpdateForm,
+                            rejection_reason: e.target.value,
+                          })
                         }
                         placeholder="e.g. OPD consultations not covered under this specific basic indemnity policy."
                         className="w-full p-2.5 bg-white border border-rose-300 rounded-lg text-xs text-rose-950"
@@ -1391,14 +1698,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                     <div className="space-y-1">
                       <label className="font-bold text-xs text-rose-950 block">
-                        Insurer Rejection Notice Reference <span className="text-rose-500">*</span>
+                        Insurer Rejection Notice Reference{" "}
+                        <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
                         required
                         value={statusUpdateForm.settlement_reference}
                         onChange={(e) =>
-                          setStatusUpdateForm({ ...statusUpdateForm, settlement_reference: e.target.value })
+                          setStatusUpdateForm({
+                            ...statusUpdateForm,
+                            settlement_reference: e.target.value,
+                          })
                         }
                         placeholder="e.g. STAR-REJ-2026-0044"
                         className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs font-mono font-bold text-zinc-900"
@@ -1416,7 +1727,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     type="text"
                     value={statusUpdateForm.notes}
                     onChange={(e) =>
-                      setStatusUpdateForm({ ...statusUpdateForm, notes: e.target.value })
+                      setStatusUpdateForm({
+                        ...statusUpdateForm,
+                        notes: e.target.value,
+                      })
                     }
                     placeholder="e.g. Confirmed with senior claims coordinator."
                     className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-xl text-xs text-zinc-900"
@@ -1426,7 +1740,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 {/* Compliance Notice */}
                 <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-500 leading-relaxed">
                   <strong>Adjudication Evidence Notice: </strong>
-                  Clinic Admin records official insurer status updates only. Kaizen Care does not approve claims or disburse reimbursement funds automatically.
+                  Clinic Admin records official insurer status updates only.
+                  Kaizen Care does not approve claims or disburse reimbursement
+                  funds automatically.
                 </div>
               </div>
 
@@ -1445,8 +1761,12 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   disabled={updatingStatus}
                   className="px-5 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                 >
-                  <span className="material-symbols-outlined text-sm">save</span>
-                  <span>{updatingStatus ? "Recording..." : "Save Insurer Status"}</span>
+                  <span className="material-symbols-outlined text-sm">
+                    save
+                  </span>
+                  <span>
+                    {updatingStatus ? "Recording..." : "Save Insurer Status"}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1465,7 +1785,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 <span className="material-symbols-outlined text-4xl text-[#185A4D] animate-spin">
                   progress_activity
                 </span>
-                <p className="text-xs font-semibold text-zinc-600">Retrieving claim audit records...</p>
+                <p className="text-xs font-semibold text-zinc-600">
+                  Retrieving claim audit records...
+                </p>
               </div>
             ) : (
               <>
@@ -1473,7 +1795,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0">
                   <div className="flex items-center gap-3">
                     <span className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-2xl">verified_user</span>
+                      <span className="material-symbols-outlined text-2xl">
+                        verified_user
+                      </span>
                     </span>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
@@ -1490,7 +1814,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         )}
                       </div>
                       <p className="text-[11px] text-zinc-500">
-                        Patient: <strong>{claimDetail.patient_name}</strong> &bull; Provider: <strong>{claimDetail.provider_name}</strong> &bull; Encounter {claimDetail.appointment_display_id}
+                        Patient: <strong>{claimDetail.patient_name}</strong>{" "}
+                        &bull; Provider:{" "}
+                        <strong>{claimDetail.provider_name}</strong> &bull;
+                        Encounter {claimDetail.appointment_display_id}
                       </p>
                     </div>
                   </div>
@@ -1499,7 +1826,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     onClick={handleCloseVerification}
                     className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-xl">close</span>
+                    <span className="material-symbols-outlined text-xl">
+                      close
+                    </span>
                   </button>
                 </div>
 
@@ -1508,26 +1837,39 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   {/* Overview Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/60 p-4 rounded-xl border border-[#25836F]/20">
                     <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Claimed Fee</span>
-                      <span className="font-bold text-sm text-[#185A4D]">{claimDetail.consultation_fee}</span>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Claimed Fee
+                      </span>
+                      <span className="font-bold text-sm text-[#185A4D]">
+                        {claimDetail.consultation_fee}
+                      </span>
                     </div>
                     <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Payment ID</span>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Payment ID
+                      </span>
                       <span className="font-mono font-semibold text-zinc-800 truncate block">
                         {claimDetail.payment_id || "pay_verified"}
                       </span>
                     </div>
                     <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Payment Status</span>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Payment Status
+                      </span>
                       <span className="font-semibold text-emerald-800 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-xs text-emerald-600">verified</span>
+                        <span className="material-symbols-outlined text-xs text-emerald-600">
+                          verified
+                        </span>
                         Captured (Razorpay)
                       </span>
                     </div>
                     <div>
-                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Policyholder</span>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Policyholder
+                      </span>
                       <span className="font-semibold text-zinc-800 truncate block">
-                        {claimDetail.policy_holder_name} ({claimDetail.relationship})
+                        {claimDetail.policy_holder_name} (
+                        {claimDetail.relationship})
                       </span>
                     </div>
                   </div>
@@ -1535,25 +1877,41 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   {/* Section 1: Clinical Encounter Verification */}
                   <div className="space-y-2">
                     <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">stethoscope</span>
+                      <span className="material-symbols-outlined text-sm">
+                        stethoscope
+                      </span>
                       1. Clinical Encounter &amp; Payment Records
                     </h4>
                     <div className="p-4 rounded-xl border border-zinc-200 bg-white grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <span className="text-zinc-400 block text-[11px]">Attending Physician</span>
-                        <span className="font-semibold text-zinc-900">{claimDetail.doctor_name}</span>
-                        <span className="text-[11px] text-zinc-500 block">{claimDetail.specialty}</span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-400 block text-[11px]">Consultation Date</span>
+                        <span className="text-zinc-400 block text-[11px]">
+                          Attending Physician
+                        </span>
                         <span className="font-semibold text-zinc-900">
-                          {new Date(claimDetail.consultation_date).toLocaleString()}
+                          {claimDetail.doctor_name}
+                        </span>
+                        <span className="text-[11px] text-zinc-500 block">
+                          {claimDetail.specialty}
                         </span>
                       </div>
                       <div>
-                        <span className="text-zinc-400 block text-[11px]">Encounter Status</span>
+                        <span className="text-zinc-400 block text-[11px]">
+                          Consultation Date
+                        </span>
+                        <span className="font-semibold text-zinc-900">
+                          {new Date(
+                            claimDetail.consultation_date,
+                          ).toLocaleString()}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-400 block text-[11px]">
+                          Encounter Status
+                        </span>
                         <span className="font-semibold text-emerald-800 flex items-center gap-1">
-                          <span className="material-symbols-outlined text-xs">check_circle</span>
+                          <span className="material-symbols-outlined text-xs">
+                            check_circle
+                          </span>
                           Completed &amp; Released
                         </span>
                       </div>
@@ -1564,8 +1922,11 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-sm">folder_open</span>
-                        2. Supporting Documents Checklist ({claimDetail.documents?.length || 0})
+                        <span className="material-symbols-outlined text-sm">
+                          folder_open
+                        </span>
+                        2. Supporting Documents Checklist (
+                        {claimDetail.documents?.length || 0})
                       </h4>
                       <span className="text-[11px] text-zinc-500">
                         Audit individual documents before insurer submission
@@ -1574,7 +1935,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                     <div className="space-y-2.5">
                       {claimDetail.documents?.map((doc) => {
-                        const decision = documentDecisions[doc.id] || { status: "verified", remarks: "" };
+                        const decision = documentDecisions[doc.id] || {
+                          status: "verified",
+                          remarks: "",
+                        };
                         const isVerified = decision.status === "verified";
                         const isRejected = decision.status === "rejected";
 
@@ -1585,8 +1949,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                               isRejected
                                 ? "bg-rose-50/40 border-rose-200"
                                 : isVerified
-                                ? "bg-white border-zinc-200 hover:border-emerald-300"
-                                : "bg-white border-zinc-200"
+                                  ? "bg-white border-zinc-200 hover:border-emerald-300"
+                                  : "bg-white border-zinc-200"
                             }`}
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1602,10 +1966,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                     {doc.category === "prescription"
                                       ? "medication"
                                       : doc.category === "consultation_invoice"
-                                      ? "receipt"
-                                      : doc.category === "insurance_card"
-                                      ? "badge"
-                                      : "description"}
+                                        ? "receipt"
+                                        : doc.category === "insurance_card"
+                                          ? "badge"
+                                          : "description"}
                                   </span>
                                 </span>
                                 <div className="min-w-0">
@@ -1618,7 +1982,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                     </span>
                                   </div>
                                   <span className="text-[11px] text-zinc-500 block">
-                                    {doc.file_name || "Digital Database Record"} &bull; Status: {doc.status}
+                                    {doc.file_name || "Digital Database Record"}{" "}
+                                    &bull; Status: {doc.status}
                                   </span>
                                 </div>
                               </div>
@@ -1631,7 +1996,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                     rel="noopener noreferrer"
                                     className="px-2.5 py-1 text-[11px] font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg flex items-center gap-1 transition"
                                   >
-                                    <span className="material-symbols-outlined text-xs">visibility</span>
+                                    <span className="material-symbols-outlined text-xs">
+                                      visibility
+                                    </span>
                                     Preview
                                   </a>
                                 )}
@@ -1639,26 +2006,34 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                 <div className="inline-flex rounded-lg border border-zinc-200 p-0.5 bg-zinc-100">
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleDocStatus(doc.id, "verified")}
+                                    onClick={() =>
+                                      handleToggleDocStatus(doc.id, "verified")
+                                    }
                                     className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${
                                       isVerified
                                         ? "bg-emerald-600 text-white shadow-2xs"
                                         : "text-zinc-600 hover:text-zinc-900"
                                     }`}
                                   >
-                                    <span className="material-symbols-outlined text-xs">check</span>
+                                    <span className="material-symbols-outlined text-xs">
+                                      check
+                                    </span>
                                     Verified
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleDocStatus(doc.id, "rejected")}
+                                    onClick={() =>
+                                      handleToggleDocStatus(doc.id, "rejected")
+                                    }
                                     className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition cursor-pointer flex items-center gap-1 ${
                                       isRejected
                                         ? "bg-rose-600 text-white shadow-2xs"
                                         : "text-zinc-600 hover:text-zinc-900"
                                     }`}
                                   >
-                                    <span className="material-symbols-outlined text-xs">close</span>
+                                    <span className="material-symbols-outlined text-xs">
+                                      close
+                                    </span>
                                     Needs Correction
                                   </button>
                                 </div>
@@ -1670,7 +2045,12 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                 <input
                                   type="text"
                                   value={decision.remarks || ""}
-                                  onChange={(e) => handleDocRemarkChange(doc.id, e.target.value)}
+                                  onChange={(e) =>
+                                    handleDocRemarkChange(
+                                      doc.id,
+                                      e.target.value,
+                                    )
+                                  }
                                   placeholder="Specific issue with this document (e.g. illegible doctor stamp, cropped expiry date)..."
                                   className="w-full px-3 py-1.5 bg-white border border-rose-300 rounded-lg text-xs text-rose-950 placeholder:text-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-500"
                                 />
@@ -1685,7 +2065,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   {/* Section 3: Data Sharing Consent Verification */}
                   <div className="space-y-2">
                     <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">lock_clock</span>
+                      <span className="material-symbols-outlined text-sm">
+                        lock_clock
+                      </span>
                       3. Data Sharing Consent Verification
                     </h4>
                     <div className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1699,7 +2081,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                           </span>
                         </div>
                         <p className="text-[11px] text-zinc-500 mt-0.5">
-                          Signed by {claimDetail.patient_name} on {new Date(claimDetail.consent_accepted_at).toLocaleString()}
+                          Signed by {claimDetail.patient_name} on{" "}
+                          {new Date(
+                            claimDetail.consent_accepted_at,
+                          ).toLocaleString()}
                         </p>
                       </div>
                       <span className="font-mono text-[10px] text-zinc-400 bg-zinc-50 px-2.5 py-1 rounded-md border border-zinc-200">
@@ -1711,38 +2096,53 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   {/* Section 4: Audit Status Timeline */}
                   <div className="space-y-2">
                     <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">timeline</span>
+                      <span className="material-symbols-outlined text-sm">
+                        timeline
+                      </span>
                       4. Status Progression Timeline
                     </h4>
                     <div className="p-4 rounded-xl border border-zinc-200 bg-white max-h-48 overflow-y-auto space-y-2.5">
-                      {claimDetail.timeline && claimDetail.timeline.length > 0 ? (
+                      {claimDetail.timeline &&
+                      claimDetail.timeline.length > 0 ? (
                         claimDetail.timeline.map((entry, idx) => (
-                          <div key={idx} className="flex items-start gap-2.5 text-xs">
+                          <div
+                            key={idx}
+                            className="flex items-start gap-2.5 text-xs"
+                          >
                             <span className="w-5 h-5 rounded-full bg-[#185A4D] text-white flex items-center justify-center shrink-0 mt-0.5 text-[10px]">
                               {idx + 1}
                             </span>
                             <div className="min-w-0">
-                              <span className="font-bold text-zinc-900">{entry.title}</span>
+                              <span className="font-bold text-zinc-900">
+                                {entry.title}
+                              </span>
                               <span className="text-[10px] text-zinc-400 ml-2 font-mono">
                                 {new Date(entry.occurred_at).toLocaleString()}
                               </span>
-                              <p className="text-[11px] text-zinc-600">{entry.description}</p>
+                              <p className="text-[11px] text-zinc-600">
+                                {entry.description}
+                              </p>
                             </div>
                           </div>
                         ))
                       ) : (
-                        <p className="text-zinc-500 italic">No timeline entries recorded.</p>
+                        <p className="text-zinc-500 italic">
+                          No timeline entries recorded.
+                        </p>
                       )}
                     </div>
                   </div>
 
                   {/* Section 5: Verification Decision Remarks */}
-                  {(claimDetail.status === "pending_document_verification" || claimDetail.status === "correction_required") && (
+                  {(claimDetail.status === "pending_document_verification" ||
+                    claimDetail.status === "correction_required") && (
                     <div className="space-y-2 pt-2 border-t border-zinc-200">
                       <div className="flex items-center justify-between">
                         <label className="font-bold text-xs text-zinc-900 flex items-center gap-1">
                           <span>Clinic Admin Verification Remarks</span>
-                          <span className="text-rose-500 font-bold">* (Mandatory for Correction Requests)</span>
+                          <span className="text-rose-500 font-bold">
+                            * (Mandatory for Correction Requests)
+                          </span>
                         </label>
                         <span className="text-[11px] text-zinc-400">
                           {verificationRemarks.length} characters
@@ -1770,25 +2170,34 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   </button>
 
                   <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                    {(claimDetail.status === "pending_document_verification" || claimDetail.status === "correction_required") && (
+                    {(claimDetail.status === "pending_document_verification" ||
+                      claimDetail.status === "correction_required") && (
                       <>
                         <button
                           type="button"
                           disabled={verifying}
-                          onClick={() => handleExecuteVerification("request_correction")}
+                          onClick={() =>
+                            handleExecuteVerification("request_correction")
+                          }
                           className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                         >
-                          <span className="material-symbols-outlined text-sm">assignment_return</span>
+                          <span className="material-symbols-outlined text-sm">
+                            assignment_return
+                          </span>
                           <span>Request Corrections</span>
                         </button>
 
                         <button
                           type="button"
                           disabled={verifying}
-                          onClick={() => handleExecuteVerification("mark_ready")}
+                          onClick={() =>
+                            handleExecuteVerification("mark_ready")
+                          }
                           className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                         >
-                          <span className="material-symbols-outlined text-sm">verified</span>
+                          <span className="material-symbols-outlined text-sm">
+                            verified
+                          </span>
                           <span>Mark Ready for Submission</span>
                         </button>
                       </>
@@ -1804,12 +2213,15 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         }}
                         className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                       >
-                        <span className="material-symbols-outlined text-sm">send</span>
+                        <span className="material-symbols-outlined text-sm">
+                          send
+                        </span>
                         <span>Submit to Insurer</span>
                       </button>
                     )}
 
-                    {(claimDetail.status === "approved" || claimDetail.status === "partially_approved") && (
+                    {(claimDetail.status === "approved" ||
+                      claimDetail.status === "partially_approved") && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1819,7 +2231,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         }}
                         className="px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                       >
-                        <span className="material-symbols-outlined text-sm">payments</span>
+                        <span className="material-symbols-outlined text-sm">
+                          payments
+                        </span>
                         <span>Record Reimbursement</span>
                       </button>
                     )}
@@ -1841,7 +2255,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
             <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0">
               <div className="flex items-center gap-3">
                 <span className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-2xl">payments</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    payments
+                  </span>
                 </span>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1858,7 +2274,12 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     )}
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Patient: <strong>{reimbursementModalClaim.patient_name}</strong> &bull; Insurer: <strong>{reimbursementModalClaim.provider_name}</strong> &bull; Encounter {reimbursementModalClaim.appointment_display_id}
+                    Patient:{" "}
+                    <strong>{reimbursementModalClaim.patient_name}</strong>{" "}
+                    &bull; Insurer:{" "}
+                    <strong>{reimbursementModalClaim.provider_name}</strong>{" "}
+                    &bull; Encounter{" "}
+                    {reimbursementModalClaim.appointment_display_id}
                   </p>
                 </div>
               </div>
@@ -1877,32 +2298,52 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 <span className="material-symbols-outlined text-4xl text-[#185A4D] animate-spin">
                   progress_activity
                 </span>
-                <p className="text-xs font-semibold text-zinc-600">Loading reimbursement reconciliation summary...</p>
+                <p className="text-xs font-semibold text-zinc-600">
+                  Loading reimbursement reconciliation summary...
+                </p>
               </div>
             ) : (
               <div className="p-6 overflow-y-auto flex-1 space-y-6 text-xs text-zinc-800 leading-relaxed">
                 {/* Financial Overview Strip */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/80 p-4 rounded-xl border border-[#25836F]/20">
                   <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Original Paid</span>
-                    <span className="font-bold text-sm text-[#185A4D]">{reimbursementSummary?.consultation_fee || reimbursementModalClaim.consultation_fee}</span>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Insurer Approved</span>
-                    <span className="font-bold text-sm text-emerald-800">
-                      ₹{reimbursementSummary?.approved_amount || reimbursementModalClaim.approved_amount || "0.00"}
+                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                      Original Paid
+                    </span>
+                    <span className="font-bold text-sm text-[#185A4D]">
+                      {reimbursementSummary?.consultation_fee ||
+                        reimbursementModalClaim.consultation_fee}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Total Reimbursed</span>
+                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                      Insurer Approved
+                    </span>
+                    <span className="font-bold text-sm text-emerald-800">
+                      ₹
+                      {reimbursementSummary?.approved_amount ||
+                        reimbursementModalClaim.approved_amount ||
+                        "0.00"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                      Total Reimbursed
+                    </span>
                     <span className="font-bold text-sm text-teal-900">
                       ₹{reimbursementSummary?.reimbursed_amount || "0.00"}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">Pending Balance</span>
-                    <span className={`font-bold text-sm ${reimbursementSummary?.pending_balance_paise > 0 ? "text-amber-700" : "text-emerald-700"}`}>
-                      ₹{reimbursementSummary?.pending_reimbursement_amount || "0.00"}
+                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                      Pending Balance
+                    </span>
+                    <span
+                      className={`font-bold text-sm ${reimbursementSummary?.pending_balance_paise > 0 ? "text-amber-700" : "text-emerald-700"}`}
+                    >
+                      ₹
+                      {reimbursementSummary?.pending_reimbursement_amount ||
+                        "0.00"}
                     </span>
                   </div>
                 </div>
@@ -1911,18 +2352,25 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">receipt_long</span>
-                      Reimbursement Transactions ({reimbursementSummary?.transactions?.length || 0})
+                      <span className="material-symbols-outlined text-sm">
+                        receipt_long
+                      </span>
+                      Reimbursement Transactions (
+                      {reimbursementSummary?.transactions?.length || 0})
                     </h4>
                     <span className="text-[11px] text-zinc-500">
                       Verified settlement transactions credited to patient
                     </span>
                   </div>
 
-                  {reimbursementSummary?.transactions && reimbursementSummary.transactions.length > 0 ? (
+                  {reimbursementSummary?.transactions &&
+                  reimbursementSummary.transactions.length > 0 ? (
                     <div className="space-y-2">
                       {reimbursementSummary.transactions.map((tx) => (
-                        <div key={tx.id} className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                        <div
+                          key={tx.id}
+                          className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                        >
                           <div className="space-y-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-bold text-xs text-emerald-800">
@@ -1936,9 +2384,13 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                               </span>
                             </div>
                             <div className="text-[11px] text-zinc-500 flex items-center gap-2 flex-wrap">
-                              <span>Date: <strong>{tx.reimbursement_date}</strong></span>
+                              <span>
+                                Date: <strong>{tx.reimbursement_date}</strong>
+                              </span>
                               <span>&bull;</span>
-                              <span>Recorded by: {tx.recorded_by_name || "Admin"}</span>
+                              <span>
+                                Recorded by: {tx.recorded_by_name || "Admin"}
+                              </span>
                               {tx.notes && (
                                 <>
                                   <span>&bull;</span>
@@ -1956,12 +2408,16 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                 rel="noopener noreferrer"
                                 className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition"
                               >
-                                <span className="material-symbols-outlined text-xs">attach_file</span>
+                                <span className="material-symbols-outlined text-xs">
+                                  attach_file
+                                </span>
                                 <span>Evidence</span>
                               </a>
                             )}
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-0.5">
-                              <span className="material-symbols-outlined text-[11px]">verified</span>
+                              <span className="material-symbols-outlined text-[11px]">
+                                verified
+                              </span>
                               Recorded
                             </span>
                           </div>
@@ -1970,17 +2426,24 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     </div>
                   ) : (
                     <div className="p-4 rounded-xl border border-dashed border-zinc-300 text-center text-zinc-500 bg-zinc-50/50">
-                      No reimbursement payments recorded yet. Use the form below to enter the verified settlement.
+                      No reimbursement payments recorded yet. Use the form below
+                      to enter the verified settlement.
                     </div>
                   )}
                 </div>
 
                 {/* Form to Record New Reimbursement if Pending Balance > 0 */}
-                {reimbursementSummary && reimbursementSummary.pending_balance_paise > 0 ? (
-                  <form onSubmit={handleSubmitReimbursement} className="space-y-4 pt-4 border-t border-zinc-200">
+                {reimbursementSummary &&
+                reimbursementSummary.pending_balance_paise > 0 ? (
+                  <form
+                    onSubmit={handleSubmitReimbursement}
+                    className="space-y-4 pt-4 border-t border-zinc-200"
+                  >
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-sm">add_card</span>
+                        <span className="material-symbols-outlined text-sm">
+                          add_card
+                        </span>
                         Record New Reimbursement Transaction
                       </h4>
                       <button
@@ -1988,12 +2451,15 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         onClick={() =>
                           setReimbursementForm((prev) => ({
                             ...prev,
-                            reimbursement_amount: reimbursementSummary.pending_reimbursement_amount || "",
+                            reimbursement_amount:
+                              reimbursementSummary.pending_reimbursement_amount ||
+                              "",
                           }))
                         }
                         className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 underline cursor-pointer"
                       >
-                        Fill Full Pending (₹{reimbursementSummary.pending_reimbursement_amount})
+                        Fill Full Pending (₹
+                        {reimbursementSummary.pending_reimbursement_amount})
                       </button>
                     </div>
 
@@ -2001,80 +2467,110 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                       {/* Amount */}
                       <div className="space-y-1">
                         <label className="font-semibold text-xs text-zinc-700 block">
-                          Reimbursement Amount (₹) <span className="text-rose-500">*</span>
+                          Reimbursement Amount (₹){" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <div className="relative">
-                          <span className="absolute left-3 top-2 text-zinc-400 font-bold">₹</span>
+                          <span className="absolute left-3 top-2 text-zinc-400 font-bold">
+                            ₹
+                          </span>
                           <input
                             type="number"
                             step="0.01"
                             min="0.01"
-                            max={reimbursementSummary.pending_reimbursement_amount}
+                            max={
+                              reimbursementSummary.pending_reimbursement_amount
+                            }
                             required
                             value={reimbursementForm.reimbursement_amount}
                             onChange={(e) =>
-                              setReimbursementForm({ ...reimbursementForm, reimbursement_amount: e.target.value })
+                              setReimbursementForm({
+                                ...reimbursementForm,
+                                reimbursement_amount: e.target.value,
+                              })
                             }
                             placeholder="0.00"
                             className="w-full pl-7 pr-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
                           />
                         </div>
                         <span className="text-[10px] text-zinc-500 block">
-                          Max remaining: ₹{reimbursementSummary.pending_reimbursement_amount}
+                          Max remaining: ₹
+                          {reimbursementSummary.pending_reimbursement_amount}
                         </span>
                       </div>
 
                       {/* Payment Method */}
                       <div className="space-y-1">
                         <label className="font-semibold text-xs text-zinc-700 block">
-                          Payment Method <span className="text-rose-500">*</span>
+                          Payment Method{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <select
                           value={reimbursementForm.payment_method}
                           onChange={(e) =>
-                            setReimbursementForm({ ...reimbursementForm, payment_method: e.target.value })
+                            setReimbursementForm({
+                              ...reimbursementForm,
+                              payment_method: e.target.value,
+                            })
                           }
                           className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D] cursor-pointer"
                         >
-                          <option value="direct_bank_transfer">Direct Bank Transfer (NEFT / RTGS)</option>
+                          <option value="direct_bank_transfer">
+                            Direct Bank Transfer (NEFT / RTGS)
+                          </option>
                           <option value="imps">IMPS Instant Transfer</option>
-                          <option value="upi">UPI / Virtual Payment Address</option>
-                          <option value="cheque">Bank Demand Draft / Cheque</option>
-                          <option value="insurer_direct_credit">Insurer Direct TPA Credit</option>
+                          <option value="upi">
+                            UPI / Virtual Payment Address
+                          </option>
+                          <option value="cheque">
+                            Bank Demand Draft / Cheque
+                          </option>
+                          <option value="insurer_direct_credit">
+                            Insurer Direct TPA Credit
+                          </option>
                         </select>
                       </div>
 
                       {/* Payment Reference */}
                       <div className="space-y-1">
                         <label className="font-semibold text-xs text-zinc-700 block">
-                          Payment Reference / UTR Number <span className="text-rose-500">*</span>
+                          Payment Reference / UTR Number{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
                           required
                           value={reimbursementForm.payment_reference}
                           onChange={(e) =>
-                            setReimbursementForm({ ...reimbursementForm, payment_reference: e.target.value })
+                            setReimbursementForm({
+                              ...reimbursementForm,
+                              payment_reference: e.target.value,
+                            })
                           }
                           placeholder="e.g. UTR-20261126-8899 or CHQ-402910"
                           className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs font-mono font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
                         />
                         <span className="text-[10px] text-zinc-500 block">
-                          Must be unique per reimbursement transaction on this claim
+                          Must be unique per reimbursement transaction on this
+                          claim
                         </span>
                       </div>
 
                       {/* Date */}
                       <div className="space-y-1">
                         <label className="font-semibold text-xs text-zinc-700 block">
-                          Reimbursement Date <span className="text-rose-500">*</span>
+                          Reimbursement Date{" "}
+                          <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="date"
                           required
                           value={reimbursementForm.reimbursement_date}
                           onChange={(e) =>
-                            setReimbursementForm({ ...reimbursementForm, reimbursement_date: e.target.value })
+                            setReimbursementForm({
+                              ...reimbursementForm,
+                              reimbursement_date: e.target.value,
+                            })
                           }
                           className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
                         />
@@ -2084,12 +2580,19 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     {/* Supporting Evidence File Upload */}
                     <div className="space-y-1">
                       <label className="font-semibold text-xs text-zinc-700 block">
-                        Reimbursement Supporting Evidence <span className="text-rose-500">* (Mandatory)</span>
+                        Reimbursement Supporting Evidence{" "}
+                        <span className="text-rose-500">* (Mandatory)</span>
                       </label>
                       <div className="flex items-center gap-3">
                         <label className="px-3 py-2 bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-700 cursor-pointer flex items-center gap-1.5 transition">
-                          <span className="material-symbols-outlined text-sm">upload_file</span>
-                          <span>{uploadingEvidence ? "Uploading..." : "Upload Bank / Insurer Receipt"}</span>
+                          <span className="material-symbols-outlined text-sm">
+                            upload_file
+                          </span>
+                          <span>
+                            {uploadingEvidence
+                              ? "Uploading..."
+                              : "Upload Bank / Insurer Receipt"}
+                          </span>
                           <input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
@@ -2103,7 +2606,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         </label>
                         {evidenceFileName && (
                           <div className="flex items-center gap-1 text-xs text-emerald-800 font-semibold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                            <span className="material-symbols-outlined text-sm">check_circle</span>
+                            <span className="material-symbols-outlined text-sm">
+                              check_circle
+                            </span>
                             <span>{evidenceFileName}</span>
                           </div>
                         )}
@@ -2124,7 +2629,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         type="text"
                         value={reimbursementForm.notes}
                         onChange={(e) =>
-                          setReimbursementForm({ ...reimbursementForm, notes: e.target.value })
+                          setReimbursementForm({
+                            ...reimbursementForm,
+                            notes: e.target.value,
+                          })
                         }
                         placeholder="e.g. Verified against insurer remittance advice statement."
                         className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
@@ -2137,18 +2645,30 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         disabled={recordingReimbursement}
                         className="px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                       >
-                        <span className="material-symbols-outlined text-sm">save</span>
-                        <span>{recordingReimbursement ? "Recording..." : "Save Reimbursement Record"}</span>
+                        <span className="material-symbols-outlined text-sm">
+                          save
+                        </span>
+                        <span>
+                          {recordingReimbursement
+                            ? "Recording..."
+                            : "Save Reimbursement Record"}
+                        </span>
                       </button>
                     </div>
                   </form>
                 ) : (
                   <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex items-center gap-3">
-                    <span className="material-symbols-outlined text-2xl text-emerald-600">check_circle</span>
+                    <span className="material-symbols-outlined text-2xl text-emerald-600">
+                      check_circle
+                    </span>
                     <div>
-                      <span className="font-bold block">Reimbursement Fully Reconciled</span>
+                      <span className="font-bold block">
+                        Reimbursement Fully Reconciled
+                      </span>
                       <p className="text-[11px] text-emerald-900">
-                        All approved funds (₹{reimbursementSummary?.approved_amount}) have been fully reimbursed to the patient.
+                        All approved funds (₹
+                        {reimbursementSummary?.approved_amount}) have been fully
+                        reimbursed to the patient.
                       </p>
                     </div>
                   </div>
@@ -2157,7 +2677,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 {/* Compliance & Financial Guardrail Notice */}
                 <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-500 leading-relaxed">
                   <strong>Financial Ledger Notice: </strong>
-                  Insurance reimbursements are disbursed directly by the insurer/TPA to the patient. Recording here updates the clinic reconciliation ledger and notifies the patient in-app. Razorpay refunds are not initiated.
+                  Insurance reimbursements are disbursed directly by the
+                  insurer/TPA to the patient. Recording here updates the clinic
+                  reconciliation ledger and notifies the patient in-app.
+                  Razorpay refunds are not initiated.
                 </div>
               </div>
             )}

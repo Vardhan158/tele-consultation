@@ -55,7 +55,14 @@ export default function AuditLogsTab() {
 
   const handleExportCsv = () => {
     if (logs.length === 0) return;
-    const headers = ["Log ID", "Actor ID", "Action", "Resource Type", "Resource ID", "Timestamp"];
+    const headers = [
+      "Log ID",
+      "Actor ID",
+      "Action",
+      "Resource Type",
+      "Resource ID",
+      "Timestamp",
+    ];
     const rows = logs.map((l) => [
       l.id,
       l.actor_id,
@@ -66,11 +73,17 @@ export default function AuditLogsTab() {
     ]);
     const csvContent =
       "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.map((x) => `"${x}"`).join(","))].join("\n");
+      [
+        headers.join(","),
+        ...rows.map((e) => e.map((x) => `"${x}"`).join(",")),
+      ].join("\n");
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `clinic_audit_log_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute(
+      "download",
+      `clinic_audit_log_${new Date().toISOString().slice(0, 10)}.csv`,
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -88,7 +101,8 @@ export default function AuditLogsTab() {
             Clinic Audit Trail Explorer
           </h1>
           <p className="text-xs sm:text-sm text-[#577877] mt-1">
-            Immutable, cryptographically verifiable log of all administrative actions, clinical reassignments, and billing adjustments.
+            Immutable, cryptographically verifiable log of all administrative
+            actions, clinical reassignments, and billing adjustments.
           </p>
         </div>
 
@@ -98,7 +112,9 @@ export default function AuditLogsTab() {
           disabled={logs.length === 0}
           className="bg-white border border-[#577877]/30 hover:bg-[#F0F5F7] text-[#162623] px-4 py-2.5 rounded-xl font-semibold text-xs flex items-center gap-2 shadow-2xs transition cursor-pointer self-start sm:self-auto"
         >
-          <span className="material-symbols-outlined !text-[#25836F] text-base">download</span>
+          <span className="material-symbols-outlined !text-[#25836F] text-base">
+            download
+          </span>
           <span>Export Audit CSV</span>
         </button>
       </div>
@@ -106,14 +122,18 @@ export default function AuditLogsTab() {
       {/* Filter and Search Bar */}
       <div className="care-card p-4 rounded-2xl bg-white border border-[#577877]/15 flex flex-col sm:flex-row gap-3 items-center justify-between">
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <label className="text-xs font-bold text-[#162623] shrink-0">Action Filter:</label>
+          <label className="text-xs font-bold text-[#162623] shrink-0">
+            Action Filter:
+          </label>
           <select
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
             className="px-3 py-1.5 rounded-xl border border-[#577877]/25 text-xs text-[#162623] bg-white focus:outline-none focus:border-[#25836F]"
           >
             <option value="all">All Administrative Actions</option>
-            <option value="appointment.reassign">Emergency Doctor Reassignments</option>
+            <option value="appointment.reassign">
+              Emergency Doctor Reassignments
+            </option>
             <option value="doctor.approve">Doctor Approvals</option>
             <option value="service.save_fee">Service Fee Configurations</option>
             <option value="settings.update">Clinic Settings Updates</option>
@@ -159,8 +179,12 @@ export default function AuditLogsTab() {
           </div>
         ) : filteredLogs.length === 0 ? (
           <div className="p-12 text-center text-[#577877] space-y-2">
-            <span className="material-symbols-outlined text-3xl text-[#577877]/60">history_edu</span>
-            <p className="text-sm font-semibold text-[#162623]">No audit log events match this criteria.</p>
+            <span className="material-symbols-outlined text-3xl text-[#577877]/60">
+              history_edu
+            </span>
+            <p className="text-sm font-semibold text-[#162623]">
+              No audit log events match this criteria.
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -189,7 +213,7 @@ export default function AuditLogsTab() {
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
                         className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${getActionBadgeColor(
-                          log.action
+                          log.action,
                         )}`}
                       >
                         {log.action}
@@ -199,7 +223,9 @@ export default function AuditLogsTab() {
                       {log.actor_id}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap text-[#577877]">
-                      <span className="font-semibold text-[#162623]">{log.resource_type}</span>
+                      <span className="font-semibold text-[#162623]">
+                        {log.resource_type}
+                      </span>
                       {log.resource_id && (
                         <span className="font-mono text-[10px] ml-1.5 text-[#577877]">
                           ({log.resource_id.slice(-8)})

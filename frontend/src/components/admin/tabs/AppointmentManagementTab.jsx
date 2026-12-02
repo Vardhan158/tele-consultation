@@ -13,14 +13,18 @@ export default function AppointmentManagementTab() {
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedApt, setSelectedApt] = useState(null);
   const [cancelModal, setCancelModal] = useState(null);
-  const [cancelReason, setCancelReason] = useState("Administrative scheduling adjustment");
+  const [cancelReason, setCancelReason] = useState(
+    "Administrative scheduling adjustment",
+  );
   const [cancelling, setCancelling] = useState(false);
 
   // Doctor Reassignment State
   const [reassignModal, setReassignModal] = useState(null);
   const [doctorsList, setDoctorsList] = useState([]);
   const [newDoctorId, setNewDoctorId] = useState("");
-  const [reassignReason, setReassignReason] = useState("Clinician emergency reassignment");
+  const [reassignReason, setReassignReason] = useState(
+    "Clinician emergency reassignment",
+  );
   const [reassigning, setReassigning] = useState(false);
 
   const openReassignModal = async (apt) => {
@@ -29,7 +33,10 @@ export default function AppointmentManagementTab() {
     try {
       const docs = await adminApi.doctors();
       const approved = (Array.isArray(docs) ? docs : []).filter(
-        (d) => d.approved_for_consultation !== false && d.active !== false && d.id !== apt.doctor_id,
+        (d) =>
+          d.approved_for_consultation !== false &&
+          d.active !== false &&
+          d.id !== apt.doctor_id,
       );
       setDoctorsList(approved);
       if (approved.length > 0) setNewDoctorId(approved[0].id);
@@ -46,7 +53,10 @@ export default function AppointmentManagementTab() {
         new_doctor_id: newDoctorId,
         reason: reassignReason,
       });
-      showToast("Appointment successfully reassigned and patient notified.", "success");
+      showToast(
+        "Appointment successfully reassigned and patient notified.",
+        "success",
+      );
       setReassignModal(null);
       loadAppointments();
     } catch (err) {
@@ -111,18 +121,28 @@ export default function AppointmentManagementTab() {
             Master Bookings, Search & Status Tracking
           </h1>
           <p className="text-xs text-[#577877]">
-            Track patient-doctor consultation status, view full booking details, and perform admin cancellations.
+            Track patient-doctor consultation status, view full booking details,
+            and perform admin cancellations.
           </p>
         </div>
 
         {/* Status Filters */}
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-[#F0F5F7] p-1 border border-[#577877]/15">
-          {["all", "confirmed", "checked_in", "in_progress", "completed", "cancelled"].map((f) => (
+          {[
+            "all",
+            "confirmed",
+            "checked_in",
+            "in_progress",
+            "completed",
+            "cancelled",
+          ].map((f) => (
             <button
               key={f}
               onClick={() => setFilter(f)}
               className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
-                filter === f ? "bg-white text-[#25836F] shadow-sm" : "text-[#577877]"
+                filter === f
+                  ? "bg-white text-[#25836F] shadow-sm"
+                  : "text-[#577877]"
               }`}
             >
               {f.replace("_", " ")}
@@ -164,14 +184,35 @@ export default function AppointmentManagementTab() {
             </div>
 
             <div className="rounded-xl bg-[#F0F5F7] p-4 text-xs space-y-2">
-              <div><strong>Patient Name:</strong> {selectedApt.patient_name}</div>
-              <div><strong>Attending Doctor:</strong> {selectedApt.doctor_name}</div>
-              <div><strong>Scheduled Date/Time:</strong> {new Date(selectedApt.starts_at).toLocaleString()}</div>
-              <div><strong>Duration:</strong> {selectedApt.duration_minutes || 30} minutes</div>
-              <div><strong>Consultation Type:</strong> {selectedApt.type || "Video Consultation"}</div>
-              <div><strong>Status:</strong> <span className="font-bold uppercase text-[#25836F]">{selectedApt.status}</span></div>
+              <div>
+                <strong>Patient Name:</strong> {selectedApt.patient_name}
+              </div>
+              <div>
+                <strong>Attending Doctor:</strong> {selectedApt.doctor_name}
+              </div>
+              <div>
+                <strong>Scheduled Date/Time:</strong>{" "}
+                {new Date(selectedApt.starts_at).toLocaleString()}
+              </div>
+              <div>
+                <strong>Duration:</strong> {selectedApt.duration_minutes || 30}{" "}
+                minutes
+              </div>
+              <div>
+                <strong>Consultation Type:</strong>{" "}
+                {selectedApt.type || "Video Consultation"}
+              </div>
+              <div>
+                <strong>Status:</strong>{" "}
+                <span className="font-bold uppercase text-[#25836F]">
+                  {selectedApt.status}
+                </span>
+              </div>
               {selectedApt.cancel_reason && (
-                <div className="text-red-700"><strong>Cancellation Reason:</strong> {selectedApt.cancel_reason}</div>
+                <div className="text-red-700">
+                  <strong>Cancellation Reason:</strong>{" "}
+                  {selectedApt.cancel_reason}
+                </div>
               )}
             </div>
 
@@ -191,7 +232,9 @@ export default function AppointmentManagementTab() {
       {cancelModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#162623]/50 backdrop-blur-xs p-4">
           <div className="care-card max-w-md w-full p-6 space-y-4">
-            <h3 className="text-sm font-bold text-[#162623]">Cancel Appointment</h3>
+            <h3 className="text-sm font-bold text-[#162623]">
+              Cancel Appointment
+            </h3>
             <p className="text-xs text-[#577877]">
               Provide an administrative reason for cancelling this booking.
             </p>
@@ -225,8 +268,12 @@ export default function AppointmentManagementTab() {
           <div className="care-card max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#25836F] text-xl">switch_account</span>
-                <h3 className="text-sm font-bold text-[#162623]">Reassign Consultation Doctor</h3>
+                <span className="material-symbols-outlined text-[#25836F] text-xl">
+                  switch_account
+                </span>
+                <h3 className="text-sm font-bold text-[#162623]">
+                  Reassign Consultation Doctor
+                </h3>
               </div>
               <button
                 type="button"
@@ -238,14 +285,31 @@ export default function AppointmentManagementTab() {
             </div>
 
             <div className="p-3 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 text-xs space-y-1">
-              <div><strong className="text-[#577877]">Patient:</strong> <span className="font-semibold text-[#162623]">{reassignModal.patient_name}</span></div>
-              <div><strong className="text-[#577877]">Current Doctor:</strong> <span className="font-semibold text-rose-700">{reassignModal.doctor_name}</span></div>
-              <div><strong className="text-[#577877]">Scheduled Slot:</strong> <span className="font-semibold text-[#162623]">{new Date(reassignModal.starts_at).toLocaleString()}</span></div>
+              <div>
+                <strong className="text-[#577877]">Patient:</strong>{" "}
+                <span className="font-semibold text-[#162623]">
+                  {reassignModal.patient_name}
+                </span>
+              </div>
+              <div>
+                <strong className="text-[#577877]">Current Doctor:</strong>{" "}
+                <span className="font-semibold text-rose-700">
+                  {reassignModal.doctor_name}
+                </span>
+              </div>
+              <div>
+                <strong className="text-[#577877]">Scheduled Slot:</strong>{" "}
+                <span className="font-semibold text-[#162623]">
+                  {new Date(reassignModal.starts_at).toLocaleString()}
+                </span>
+              </div>
             </div>
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="font-bold text-[#162623] block mb-1">Select Replacement Clinician</label>
+                <label className="font-bold text-[#162623] block mb-1">
+                  Select Replacement Clinician
+                </label>
                 {doctorsList.length > 0 ? (
                   <select
                     value={newDoctorId}
@@ -260,13 +324,16 @@ export default function AppointmentManagementTab() {
                   </select>
                 ) : (
                   <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
-                    No other approved clinicians available in this clinic for reassignment.
+                    No other approved clinicians available in this clinic for
+                    reassignment.
                   </div>
                 )}
               </div>
 
               <div>
-                <label className="font-bold text-[#162623] block mb-1">Reassignment Reason (Shared with Patient)</label>
+                <label className="font-bold text-[#162623] block mb-1">
+                  Reassignment Reason (Shared with Patient)
+                </label>
                 <textarea
                   rows={2}
                   value={reassignReason}
@@ -288,12 +355,18 @@ export default function AppointmentManagementTab() {
               </button>
               <button
                 type="button"
-                disabled={reassigning || !newDoctorId || doctorsList.length === 0}
+                disabled={
+                  reassigning || !newDoctorId || doctorsList.length === 0
+                }
                 onClick={handleConfirmReassign}
                 className="btn-primary !py-2 !px-4 text-xs font-semibold cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
               >
-                <span className="material-symbols-outlined text-sm">published_with_changes</span>
-                <span>{reassigning ? "Reassigning…" : "Confirm Reassignment"}</span>
+                <span className="material-symbols-outlined text-sm">
+                  published_with_changes
+                </span>
+                <span>
+                  {reassigning ? "Reassigning…" : "Confirm Reassignment"}
+                </span>
               </button>
             </div>
           </div>
@@ -303,14 +376,21 @@ export default function AppointmentManagementTab() {
       {/* Appointment Table & Empty State */}
       {loading ? (
         <div className="flex h-48 items-center justify-center text-[#577877]">
-          <span className="material-symbols-outlined animate-spin text-3xl">sync</span>
+          <span className="material-symbols-outlined animate-spin text-3xl">
+            sync
+          </span>
         </div>
       ) : paginatedAppointments.length === 0 ? (
         <div className="care-card p-12 text-center text-[#577877] space-y-2">
-          <span className="material-symbols-outlined text-4xl text-[#577877]/60">event_busy</span>
-          <h3 className="text-base font-bold text-[#162623]">No Appointments Found</h3>
+          <span className="material-symbols-outlined text-4xl text-[#577877]/60">
+            event_busy
+          </span>
+          <h3 className="text-base font-bold text-[#162623]">
+            No Appointments Found
+          </h3>
           <p className="text-xs max-w-sm mx-auto">
-            No bookings match your status filter <strong>"{filter}"</strong> or search query <strong>"{searchQuery}"</strong>.
+            No bookings match your status filter <strong>"{filter}"</strong> or
+            search query <strong>"{searchQuery}"</strong>.
           </p>
         </div>
       ) : (
@@ -329,16 +409,30 @@ export default function AppointmentManagementTab() {
               </thead>
               <tbody className="divide-y divide-[#577877]/15">
                 {paginatedAppointments.map((apt, idx) => (
-                  <tr key={`${apt.id || 'apt'}-${idx}`} className="hover:bg-[#F0F5F7]/50">
+                  <tr
+                    key={`${apt.id || "apt"}-${idx}`}
+                    className="hover:bg-[#F0F5F7]/50"
+                  >
                     <td className="p-3">
-                      <div className="font-bold text-[#162623]">{new Date(apt.starts_at).toLocaleDateString()}</div>
+                      <div className="font-bold text-[#162623]">
+                        {new Date(apt.starts_at).toLocaleDateString()}
+                      </div>
                       <div className="text-[11px] text-[#577877]">
-                        {new Date(apt.starts_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(apt.starts_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
                       </div>
                     </td>
-                    <td className="p-3 font-semibold text-[#162623]">{apt.patient_name}</td>
-                    <td className="p-3 font-semibold text-[#25836F]">{apt.doctor_name}</td>
-                    <td className="p-3 text-[#577877]">{apt.type || "Video Call"}</td>
+                    <td className="p-3 font-semibold text-[#162623]">
+                      {apt.patient_name}
+                    </td>
+                    <td className="p-3 font-semibold text-[#25836F]">
+                      {apt.doctor_name}
+                    </td>
+                    <td className="p-3 text-[#577877]">
+                      {apt.type || "Video Call"}
+                    </td>
                     <td className="p-3">
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
@@ -360,7 +454,9 @@ export default function AppointmentManagementTab() {
                         Details
                       </button>
 
-                      {["confirmed", "requested", "rescheduled"].includes(apt.status) && (
+                      {["confirmed", "requested", "rescheduled"].includes(
+                        apt.status,
+                      ) && (
                         <button
                           onClick={() => openReassignModal(apt)}
                           className="rounded-lg border border-[#25836F]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] hover:bg-[#EEF6F3]"
@@ -369,7 +465,9 @@ export default function AppointmentManagementTab() {
                         </button>
                       )}
 
-                      {["confirmed", "requested", "rescheduled"].includes(apt.status) && (
+                      {["confirmed", "requested", "rescheduled"].includes(
+                        apt.status,
+                      ) && (
                         <button
                           onClick={() => setCancelModal(apt.id)}
                           className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50"
@@ -388,7 +486,8 @@ export default function AppointmentManagementTab() {
           {totalPages > 1 && (
             <div className="flex items-center justify-between border-t border-[#577877]/15 pt-4 text-xs">
               <span className="text-[#577877]">
-                Showing Page {currentPage} of {totalPages} ({appointments.length} appointments total)
+                Showing Page {currentPage} of {totalPages} (
+                {appointments.length} appointments total)
               </span>
               <div className="flex gap-2">
                 <button
@@ -400,7 +499,9 @@ export default function AppointmentManagementTab() {
                 </button>
                 <button
                   disabled={currentPage === totalPages}
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
                   className="rounded-lg border border-[#577877]/25 px-3 py-1.5 font-semibold text-[#25836F] hover:bg-[#F0F5F7] disabled:opacity-40"
                 >
                   Next

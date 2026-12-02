@@ -3,7 +3,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans:
+    "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-poppins: "Poppins", sans-serif;
 }
 
@@ -26,14 +27,36 @@
     min-height: 100vh;
   }
 
-  button, input, textarea, select, h1, h2, h3, h4, h5, h6, p, span, a, div, table, th, td {
+  button,
+  input,
+  textarea,
+  select,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  p,
+  span,
+  a,
+  div,
+  table,
+  th,
+  td {
     font-family: "Poppins", sans-serif;
   }
 }
 
 /* Force Poppins globally for all elements except Material Symbols */
 *:not(.material-symbols-outlined) {
-  font-family: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-family:
+    "Poppins",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif !important;
 }
 
 .material-symbols-outlined {
@@ -83,7 +106,7 @@
 }
 
 .care-card-interactive:hover {
-  border-color: #25836F;
+  border-color: #25836f;
   box-shadow: 0 12px 28px -4px rgba(37, 131, 111, 0.12);
   transform: translateY(-2px);
 }
@@ -94,7 +117,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  background-color: #25836F;
+  background-color: #25836f;
   color: #ffffff;
   font-family: "Poppins", sans-serif;
   font-weight: 500;
@@ -132,7 +155,7 @@
   justify-content: center;
   gap: 0.5rem;
   background-color: #ffffff;
-  color: #25836F;
+  color: #25836f;
   font-family: "Poppins", sans-serif;
   font-weight: 500;
   font-size: 0.875rem;
@@ -147,7 +170,7 @@
 
 .btn-secondary:hover {
   background-color: #f0f5f7;
-  border-color: #25836F;
+  border-color: #25836f;
   color: #162623;
   transform: translateY(-1px);
 }
@@ -165,7 +188,7 @@
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #25836F;
+  background: #25836f;
 }
 
 /* Typography Helpers for Poppins */
@@ -260,41 +283,98 @@
 
 /* Cinematic banner motion: transform/opacity only for smooth compositing. */
 @keyframes particleDrift1 {
-  0% { transform: translate(0px, 0px) scale(1) rotate(0deg); opacity: 0.35; }
-  25% { transform: translate(30px, -25px) scale(1.3) rotate(45deg); opacity: 0.85; }
-  50% { transform: translate(-20px, -45px) scale(0.9) rotate(90deg); opacity: 0.5; }
-  75% { transform: translate(-35px, -15px) scale(1.2) rotate(135deg); opacity: 0.9; }
-  100% { transform: translate(0px, 0px) scale(1) rotate(180deg); opacity: 0.35; }
+  0% {
+    transform: translate(0px, 0px) scale(1) rotate(0deg);
+    opacity: 0.35;
+  }
+  25% {
+    transform: translate(30px, -25px) scale(1.3) rotate(45deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate(-20px, -45px) scale(0.9) rotate(90deg);
+    opacity: 0.5;
+  }
+  75% {
+    transform: translate(-35px, -15px) scale(1.2) rotate(135deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1) rotate(180deg);
+    opacity: 0.35;
+  }
 }
 
 @keyframes particleDrift2 {
-  0% { transform: translate(0px, 0px) scale(0.9); opacity: 0.4; }
-  33% { transform: translate(-45px, -30px) scale(1.4); opacity: 0.9; }
-  66% { transform: translate(35px, -40px) scale(1.1); opacity: 0.6; }
-  100% { transform: translate(0px, 0px) scale(0.9); opacity: 0.4; }
+  0% {
+    transform: translate(0px, 0px) scale(0.9);
+    opacity: 0.4;
+  }
+  33% {
+    transform: translate(-45px, -30px) scale(1.4);
+    opacity: 0.9;
+  }
+  66% {
+    transform: translate(35px, -40px) scale(1.1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate(0px, 0px) scale(0.9);
+    opacity: 0.4;
+  }
 }
 
 @keyframes particleDrift3 {
-  0% { transform: translate(0px, 0px) scale(1); opacity: 0.25; }
-  50% { transform: translate(50px, -35px) scale(1.5); opacity: 0.8; }
-  100% { transform: translate(0px, 0px) scale(1); opacity: 0.25; }
+  0% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate(50px, -35px) scale(1.5);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.25;
+  }
 }
 
 @keyframes waveShimmer {
-  0% { transform: translateX(-100%) rotate(15deg); }
-  100% { transform: translateX(200%) rotate(15deg); }
+  0% {
+    transform: translateX(-100%) rotate(15deg);
+  }
+  100% {
+    transform: translateX(200%) rotate(15deg);
+  }
 }
 
 @keyframes pulseGlow {
-  0%, 100% { opacity: 0.35; transform: scale(1); }
-  50% { opacity: 0.7; transform: scale(1.12); }
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.12);
+  }
 }
 
-.animate-particle-1 { animation: particleDrift1 10s ease-in-out infinite; }
-.animate-particle-2 { animation: particleDrift2 14s ease-in-out infinite; }
-.animate-particle-3 { animation: particleDrift3 12s ease-in-out infinite; }
-.animate-wave { animation: waveShimmer 10s infinite linear; }
-.animate-glow { animation: pulseGlow 6s ease-in-out infinite; }
+.animate-particle-1 {
+  animation: particleDrift1 10s ease-in-out infinite;
+}
+.animate-particle-2 {
+  animation: particleDrift2 14s ease-in-out infinite;
+}
+.animate-particle-3 {
+  animation: particleDrift3 12s ease-in-out infinite;
+}
+.animate-wave {
+  animation: waveShimmer 10s infinite linear;
+}
+.animate-glow {
+  animation: pulseGlow 6s ease-in-out infinite;
+}
 
 .cinematic-wave {
   position: absolute;
@@ -303,7 +383,14 @@
   width: 90%;
   height: 190%;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, rgba(143, 224, 216, 0.04) 35%, rgba(255, 255, 255, 0.2) 50%, rgba(143, 224, 216, 0.04) 65%, transparent 100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(143, 224, 216, 0.04) 35%,
+    rgba(255, 255, 255, 0.2) 50%,
+    rgba(143, 224, 216, 0.04) 65%,
+    transparent 100%
+  );
   transform: rotate(18deg) translate3d(0, 0, 0);
   will-change: transform;
 }
@@ -319,13 +406,21 @@
 }
 
 @keyframes cinematicWaveOne {
-  from { transform: translate3d(-10%, 0, 0) rotate(18deg); }
-  to { transform: translate3d(260%, 0, 0) rotate(18deg); }
+  from {
+    transform: translate3d(-10%, 0, 0) rotate(18deg);
+  }
+  to {
+    transform: translate3d(260%, 0, 0) rotate(18deg);
+  }
 }
 
 @keyframes cinematicWaveTwo {
-  from { transform: translate3d(80%, 0, 0) rotate(18deg); }
-  to { transform: translate3d(-220%, 0, 0) rotate(18deg); }
+  from {
+    transform: translate3d(80%, 0, 0) rotate(18deg);
+  }
+  to {
+    transform: translate3d(-220%, 0, 0) rotate(18deg);
+  }
 }
 
 .cinematic-particle {
@@ -335,12 +430,54 @@
   will-change: transform, opacity;
 }
 
-.cinematic-particle-one { top: 12%; right: 26%; width: 0.875rem; height: 0.875rem; background: rgba(94, 234, 212, 0.55); animation: particleDrift1 10s ease-in-out -2s infinite; }
-.cinematic-particle-two { bottom: 12%; right: 7%; width: 1.25rem; height: 1.25rem; background: rgba(110, 231, 183, 0.4); animation: particleDrift2 14s ease-in-out -5s infinite; }
-.cinematic-particle-three { top: 48%; left: 34%; width: 0.75rem; height: 0.75rem; background: rgba(255, 255, 255, 0.5); animation: particleDrift3 12s ease-in-out -7s infinite; }
-.cinematic-particle-four { bottom: 9%; left: 25%; width: 0.625rem; height: 0.625rem; background: rgba(252, 211, 77, 0.42); animation: particleDrift1 17s ease-in-out -11s infinite; }
-.cinematic-particle-five { top: 13%; left: 7%; width: 1rem; height: 1rem; background: rgba(153, 246, 228, 0.42); animation: particleDrift2 19s ease-in-out -3s infinite; }
-.cinematic-particle-six { top: 70%; right: 42%; width: 0.5rem; height: 0.5rem; background: rgba(186, 230, 253, 0.52); animation: particleDrift3 8s ease-in-out -1s infinite; }
+.cinematic-particle-one {
+  top: 12%;
+  right: 26%;
+  width: 0.875rem;
+  height: 0.875rem;
+  background: rgba(94, 234, 212, 0.55);
+  animation: particleDrift1 10s ease-in-out -2s infinite;
+}
+.cinematic-particle-two {
+  bottom: 12%;
+  right: 7%;
+  width: 1.25rem;
+  height: 1.25rem;
+  background: rgba(110, 231, 183, 0.4);
+  animation: particleDrift2 14s ease-in-out -5s infinite;
+}
+.cinematic-particle-three {
+  top: 48%;
+  left: 34%;
+  width: 0.75rem;
+  height: 0.75rem;
+  background: rgba(255, 255, 255, 0.5);
+  animation: particleDrift3 12s ease-in-out -7s infinite;
+}
+.cinematic-particle-four {
+  bottom: 9%;
+  left: 25%;
+  width: 0.625rem;
+  height: 0.625rem;
+  background: rgba(252, 211, 77, 0.42);
+  animation: particleDrift1 17s ease-in-out -11s infinite;
+}
+.cinematic-particle-five {
+  top: 13%;
+  left: 7%;
+  width: 1rem;
+  height: 1rem;
+  background: rgba(153, 246, 228, 0.42);
+  animation: particleDrift2 19s ease-in-out -3s infinite;
+}
+.cinematic-particle-six {
+  top: 70%;
+  right: 42%;
+  width: 0.5rem;
+  height: 0.5rem;
+  background: rgba(186, 230, 253, 0.52);
+  animation: particleDrift3 8s ease-in-out -1s infinite;
+}
 
 .pending-kpi-glow {
   position: absolute;
@@ -354,8 +491,15 @@
 }
 
 @keyframes pendingKpiGlow {
-  0%, 100% { opacity: 0.35; transform: scale(0.94); }
-  50% { opacity: 0.8; transform: scale(1.08); }
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.08);
+  }
 }
 
 /* Hide scrollbar utility */
@@ -393,8 +537,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-particle-1, .animate-particle-2, .animate-particle-3, .animate-wave, .animate-glow,
-  .cinematic-wave-one, .cinematic-wave-two, .cinematic-particle, .pending-kpi-glow {
+  .animate-particle-1,
+  .animate-particle-2,
+  .animate-particle-3,
+  .animate-wave,
+  .animate-glow,
+  .cinematic-wave-one,
+  .cinematic-wave-two,
+  .cinematic-particle,
+  .pending-kpi-glow {
     animation: none !important;
   }
 }
@@ -463,18 +614,26 @@
   background: currentColor;
   transform: scaleX(0);
   transform-origin: left center;
-  transition: transform 360ms cubic-bezier(.22, 1, .36, 1);
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .nav-draw:is(:hover, :focus-visible) > span::after {
   transform: scaleX(1);
 }
 @media (prefers-reduced-motion: reduce) {
-  .nav-draw > span::after { transition: none; }
+  .nav-draw > span::after {
+    transition: none;
+  }
 }
 
 /* Landing Theme Utilities */
 .footer-bg-wordmark {
-  font-family: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    "Poppins",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: -0.04em;
@@ -482,7 +641,11 @@
   font-size: clamp(2.8rem, 14.2vw, 16.5rem);
   width: 100%;
   max-width: 100%;
-  background-image: linear-gradient(180deg, rgba(41, 226, 185, 0.16) 0%, rgba(41, 226, 185, 0.03) 100%);
+  background-image: linear-gradient(
+    180deg,
+    rgba(41, 226, 185, 0.16) 0%,
+    rgba(41, 226, 185, 0.03) 100%
+  );
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -502,8 +665,12 @@
 }
 
 @keyframes marquee {
-  0% { transform: translate3d(0, 0, 0); }
-  100% { transform: translate3d(-50%, 0, 0); }
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
 }
 
 .animate-marquee {

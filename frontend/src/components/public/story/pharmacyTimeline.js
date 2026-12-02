@@ -1,18 +1,45 @@
-import { CatmullRomCurve3, MathUtils, Vector3 } from 'three';
+import { CatmullRomCurve3, MathUtils, Vector3 } from "three";
 
-export const pharmacyStart = .76;
-export const previousJourney = (progress) => MathUtils.clamp(progress / pharmacyStart, 0, 1);
-export const pharmacyProgress = (progress) => MathUtils.clamp((progress - pharmacyStart) / (1 - pharmacyStart), 0, 1);
+export const pharmacyStart = 0.76;
+export const previousJourney = (progress) =>
+  MathUtils.clamp(progress / pharmacyStart, 0, 1);
+export const pharmacyProgress = (progress) =>
+  MathUtils.clamp((progress - pharmacyStart) / (1 - pharmacyStart), 0, 1);
 const ease = (t, start, end) => MathUtils.smoothstep(t, start, end);
 const turnToward = (from, to, weight) => {
   const delta = to - from;
   return from + Math.atan2(Math.sin(delta), Math.cos(delta)) * weight;
 };
-const curve = (points) => new CatmullRomCurve3(points.map((p) => new Vector3(...p)));
-const intoShop = curve([[31.52,.04,10.35],[31.9,.065,9.2],[32,.065,8.44],[32,.065,7.65],[32,.065,5.28],[31.83,.065,4.78]]);
-const toCar = curve([[31.83,.065,4.78],[32,.065,6.04],[32,.065,7.86],[32,.065,8.62],[31.6,.065,9.7],[31.52,.04,10.35]]);
-const home = curve([[-4.45,.02,13.87],[-3.02,.03,13.76],[-2.63,.03,12],[-2.05,.035,10.4],
-  [.78,.07,9.6],[1.4,.14,7.56],[1.4,.18,5.05],[1.4,.19,3.58],[1.4,.19,2.3],[2.35,.19,1.05]]);
+const curve = (points) =>
+  new CatmullRomCurve3(points.map((p) => new Vector3(...p)));
+const intoShop = curve([
+  [31.52, 0.04, 10.35],
+  [31.9, 0.065, 9.2],
+  [32, 0.065, 8.44],
+  [32, 0.065, 7.65],
+  [32, 0.065, 5.28],
+  [31.83, 0.065, 4.78],
+]);
+const toCar = curve([
+  [31.83, 0.065, 4.78],
+  [32, 0.065, 6.04],
+  [32, 0.065, 7.86],
+  [32, 0.065, 8.62],
+  [31.6, 0.065, 9.7],
+  [31.52, 0.04, 10.35],
+]);
+const home = curve([
+  [-4.45, 0.02, 13.87],
+  [-3.02, 0.03, 13.76],
+  [-2.63, 0.03, 12],
+  [-2.05, 0.035, 10.4],
+  [0.78, 0.07, 9.6],
+  [1.4, 0.14, 7.56],
+  [1.4, 0.18, 5.05],
+  [1.4, 0.19, 3.58],
+  [1.4, 0.19, 2.3],
+  [2.35, 0.19, 1.05],
+]);
 // Arc-length position where the returning walker can reach the exterior pull.
 const porch = new Vector3();
 let porchStop = 0;
@@ -22,56 +49,64 @@ for (let i = 0; i <= 500; i++) {
 }
 export function homeEntry(t) {
   return {
-    walk: porchStop * ease(t,.905,.965) + (1 - porchStop) * ease(t,.975,.998),
-    grip: ease(t,.960,.967) * (1 - ease(t,.974,.983)),
-    open: ease(t,.967,.979) * (1 - ease(t,.991,1)),
+    walk:
+      porchStop * ease(t, 0.905, 0.965) +
+      (1 - porchStop) * ease(t, 0.975, 0.998),
+    grip: ease(t, 0.96, 0.967) * (1 - ease(t, 0.974, 0.983)),
+    open: ease(t, 0.967, 0.979) * (1 - ease(t, 0.991, 1)),
   };
 }
 const entranceZ = 8.17;
 const sensorPosition = new Vector3();
 
 function entranceOpening(t) {
-  const entering = t >= .055 && t <= .221;
-  const leaving = t >= .466 && t <= .596;
+  const entering = t >= 0.055 && t <= 0.221;
+  const leaving = t >= 0.466 && t <= 0.596;
   if (!entering && !leaving) return 0;
   const track = entering ? intoShop : toCar;
-  const progress = entering ? ease(t, .055, .221) : ease(t, .466, .596);
+  const progress = entering ? ease(t, 0.055, 0.221) : ease(t, 0.466, 0.596);
   track.getPointAt(progress, sensorPosition);
   const distance = Math.abs(sensorPosition.z - entranceZ);
-  return 1 - ease(distance, .85, 1.95);
+  return 1 - ease(distance, 0.85, 1.95);
 }
 
 export const counterPaper = [31.85, 1.143, 4.27];
 export const bagCounter = [31.99, 1.144, 4.08];
 
 export function pharmacyFrame(t) {
-  const drive = ease(t, .685, .858);
-  const turn = ease(t, .657, .694);
-  const homeExit = ease(t, .876, .891);
+  const drive = ease(t, 0.685, 0.858);
+  const turn = ease(t, 0.657, 0.694);
+  const homeExit = ease(t, 0.876, 0.891);
   const forwardDrive = 37 * drive;
   return {
     carX: 32 - forwardDrive,
-    carZ: 12.02 + 2.20 * Math.sin(Math.PI * .5 * turn) - .70 * ease(t, .824, .858),
+    carZ:
+      12.02 +
+      2.2 * Math.sin(Math.PI * 0.5 * turn) -
+      0.7 * ease(t, 0.824, 0.858),
     heading: Math.PI * turn,
-    wheelOffset: -(forwardDrive + 2.2 * turn) / .34,
-    carDoor: 1.04 * (
-      ease(t, .006, .025) - ease(t, .051, .065) +
-      ease(t, .591, .614) - ease(t, .641, .655) +
-      ease(t, .859, .876) - ease(t, .891, .907)
-    ),
+    wheelOffset: -(forwardDrive + 2.2 * turn) / 0.34,
+    carDoor:
+      1.04 *
+      (ease(t, 0.006, 0.025) -
+        ease(t, 0.051, 0.065) +
+        ease(t, 0.591, 0.614) -
+        ease(t, 0.641, 0.655) +
+        ease(t, 0.859, 0.876) -
+        ease(t, 0.891, 0.907)),
     shopDoor: entranceOpening(t),
-    exit: ease(t, .024, .051),
-    board: ease(t, .613, .641),
+    exit: ease(t, 0.024, 0.051),
+    board: ease(t, 0.613, 0.641),
     homeExit,
-    offer: ease(t, .234, .268),
-    paperGrip: ease(t,.265,.279),
-    paperRelease: ease(t,.279,.300),
-    paperSetDown: ease(t,.345,.375),
-    bagGrip: ease(t,.416,.428),
-    bagWithdraw: ease(t,.430,.454),
-    verify: ease(t,.286,.318) * (1 - ease(t,.377,.405)),
-    handoff: ease(t,.389,.426),
-    carryBag: t >= .427,
+    offer: ease(t, 0.234, 0.268),
+    paperGrip: ease(t, 0.265, 0.279),
+    paperRelease: ease(t, 0.279, 0.3),
+    paperSetDown: ease(t, 0.345, 0.375),
+    bagGrip: ease(t, 0.416, 0.428),
+    bagWithdraw: ease(t, 0.43, 0.454),
+    verify: ease(t, 0.286, 0.318) * (1 - ease(t, 0.377, 0.405)),
+    handoff: ease(t, 0.389, 0.426),
+    carryBag: t >= 0.427,
   };
 }
 
@@ -79,43 +114,63 @@ export function samplePharmacyPatient(t, state, position, tangent) {
   let gait = 0;
   let track, cycles;
   let heading = Math.PI;
-  if (t < .055) {
-    position.set(MathUtils.lerp(31.49,31.52,state.exit), MathUtils.lerp(-.36,.04,state.exit), MathUtils.lerp(12.02,10.35,state.exit));
-  } else if (t < .455) {
-    const move = ease(t,.055,.221);
+  if (t < 0.055) {
+    position.set(
+      MathUtils.lerp(31.49, 31.52, state.exit),
+      MathUtils.lerp(-0.36, 0.04, state.exit),
+      MathUtils.lerp(12.02, 10.35, state.exit),
+    );
+  } else if (t < 0.455) {
+    const move = ease(t, 0.055, 0.221);
     track = intoShop;
     track.getPointAt(move, position);
     intoShop.getTangentAt(move, tangent);
-    heading = turnToward(Math.PI, Math.atan2(tangent.x,tangent.z), ease(t,.055,.079));
+    heading = turnToward(
+      Math.PI,
+      Math.atan2(tangent.x, tangent.z),
+      ease(t, 0.055, 0.079),
+    );
     cycles = 5.9;
     gait = move * cycles;
-  } else if (t < .611) {
-    const move = ease(t,.466,.596);
+  } else if (t < 0.611) {
+    const move = ease(t, 0.466, 0.596);
     track = toCar;
     track.getPointAt(move, position);
-    const turn = ease(t,.455,.473);
+    const turn = ease(t, 0.455, 0.473);
     intoShop.getTangentAt(1, tangent);
     const incoming = Math.atan2(tangent.x, tangent.z);
     toCar.getTangentAt(move, tangent);
-    const walkingHeading = turnToward(incoming, Math.atan2(tangent.x, tangent.z), turn);
-    heading = turnToward(walkingHeading, 0, ease(t,.586,.611));
+    const walkingHeading = turnToward(
+      incoming,
+      Math.atan2(tangent.x, tangent.z),
+      turn,
+    );
+    heading = turnToward(walkingHeading, 0, ease(t, 0.586, 0.611));
     cycles = 5.9;
     gait = move * cycles;
-  } else if (t < .855) {
-    position.set(31.52,MathUtils.lerp(.04,-.36,state.board),MathUtils.lerp(10.35,12.02,state.board));
+  } else if (t < 0.855) {
+    position.set(
+      31.52,
+      MathUtils.lerp(0.04, -0.36, state.board),
+      MathUtils.lerp(10.35, 12.02, state.board),
+    );
     heading = 0;
-  } else if (t < .898) {
-    position.set(-4.45,MathUtils.lerp(-.36,.02,state.homeExit),MathUtils.lerp(13.52,14.76,state.homeExit));
+  } else if (t < 0.898) {
+    position.set(
+      -4.45,
+      MathUtils.lerp(-0.36, 0.02, state.homeExit),
+      MathUtils.lerp(13.52, 14.76, state.homeExit),
+    );
     heading = 0;
   } else {
     const move = homeEntry(t).walk;
     track = home;
     track.getPointAt(move, position);
-    position.z += .89 * (1 - ease(move, 0, .12));
+    position.z += 0.89 * (1 - ease(move, 0, 0.12));
     home.getTangentAt(move, tangent);
-    heading = Math.atan2(tangent.x,tangent.z) * ease(t,.898,.925);
+    heading = Math.atan2(tangent.x, tangent.z) * ease(t, 0.898, 0.925);
     cycles = 14;
     gait = move * cycles;
   }
-  return { gait, heading, track, cycles, visible: t < .639 || t >= .866 };
+  return { gait, heading, track, cycles, visible: t < 0.639 || t >= 0.866 };
 }

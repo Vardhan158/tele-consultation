@@ -14,7 +14,11 @@ import AuditLogsTab from "./tabs/AuditLogsTab";
 import SupportScreen from "../screens/SupportScreen";
 import SecOpsDashboardScreen from "../secops/SecOpsDashboardScreen";
 
-export default function ClinicAdminDashboard({ activeTab = "overview", onSelectTab, navParams }) {
+export default function ClinicAdminDashboard({
+  activeTab = "overview",
+  onSelectTab,
+  navParams,
+}) {
   const normalizeTab = (tab) => {
     switch (tab) {
       case "overview":
@@ -72,7 +76,11 @@ export default function ClinicAdminDashboard({ activeTab = "overview", onSelectT
   const renderCurrentTab = () => {
     switch (current) {
       case "overview":
-        return <ClinicOverviewTab onSelectTab={(target) => onSelectTab(`clinic-${target}`)} />;
+        return (
+          <ClinicOverviewTab
+            onSelectTab={(target) => onSelectTab(`clinic-${target}`)}
+          />
+        );
       case "doctors":
         return <DoctorManagementTab />;
       case "services":
@@ -87,7 +95,8 @@ export default function ClinicAdminDashboard({ activeTab = "overview", onSelectT
         return (
           <InsuranceManagementTab
             defaultSubTab={
-              activeTab === "insurance-providers" || activeTab === "clinic-insurance-providers"
+              activeTab === "insurance-providers" ||
+              activeTab === "clinic-insurance-providers"
                 ? "providers"
                 : "claims"
             }
@@ -109,7 +118,11 @@ export default function ClinicAdminDashboard({ activeTab = "overview", onSelectT
       case "settings":
         return <ClinicSettingsTab />;
       default:
-        return <ClinicOverviewTab onSelectTab={(target) => onSelectTab(`clinic-${target}`)} />;
+        return (
+          <ClinicOverviewTab
+            onSelectTab={(target) => onSelectTab(`clinic-${target}`)}
+          />
+        );
     }
   };
 

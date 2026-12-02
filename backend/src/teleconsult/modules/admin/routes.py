@@ -792,18 +792,17 @@ async def create_doctor_shift(
     end_h, end_m = map(int, payload.end_time.split(":"))
     start_minutes = start_h * 60 + start_m
     end_minutes = end_h * 60 + end_m
-    if end_minutes <= start_minutes:
+    if start_minutes == end_minutes:
         raise HTTPException(status_code=422, detail="Shift end time must be after shift start time.")
-    b_start_h, b_start_m = (
-        map(int, payload.break_start_time.split(":"))
-        if payload.break_start_time
-        else (13, 0)
-    )
+    is_overnight = end_minutes < start_minutes
+
     b_dur = payload.break_duration_minutes
-    break_start_minutes = b_start_h * 60 + b_start_m
-    break_end_minutes = break_start_minutes + b_dur
-    if b_dur and (break_start_minutes < start_minutes or break_end_minutes > end_minutes):
-        raise HTTPException(status_code=422, detail="Break window must be fully within the shift.")
+    break_start_minutes = 0
+    break_end_minutes = 0
+    if payload.break_start_time and b_dur > 0:
+        b_start_h, b_start_m = map(int, payload.break_start_time.split(":"))
+        break_start_minutes = b_start_h * 60 + b_start_m
+        break_end_minutes = break_start_minutes + b_dur
 
     created_slots = []
     total_slots = 0
@@ -818,19 +817,33 @@ async def create_doctor_shift(
             clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(clinic_timezone_name).lower() else timezone.utc
 
         for dt in target_dates:
-            shift_start = datetime.combine(dt, time(start_h, start_m), tzinfo=clinic_timezone).astimezone(UTC)
-            shift_end = datetime.combine(dt, time(end_h, end_m), tzinfo=clinic_timezone).astimezone(UTC)
-            break_start = datetime.combine(dt, time(b_start_h, b_start_m), tzinfo=clinic_timezone).astimezone(UTC)
-            break_end = break_start + timedelta(minutes=b_dur)
+            shift_start = datetime.combine(dt, time(start_h, start_m), tzinfo=clinic_timezone)
+            shift_end = datetime.combine(dt + timedelta(days=1), time(end_h, end_m), tzinfo=clinic_timezone) if is_overnight else datetime.combine(dt, time(end_h, end_m), tzinfo=clinic_timezone)
+
+            break_start = None
+            break_end = None
+            if payload.break_start_time and b_dur > 0:
+                break_start = datetime.combine(dt, time(b_start_h, b_start_m), tzinfo=clinic_timezone)
+                if break_start < shift_start:
+                    break_start = datetime.combine(dt + timedelta(days=1), time(b_start_h, b_start_m), tzinfo=clinic_timezone)
+                break_end = break_start + timedelta(minutes=b_dur)
+
+            if b_dur > 0 and break_start and (break_start < shift_start or break_end > shift_end):
+                raise HTTPException(status_code=422, detail="Break window must be fully within the shift.")
+
+            shift_start_utc = shift_start.astimezone(UTC)
+            shift_end_utc = shift_end.astimezone(UTC)
+            break_start_utc = break_start.astimezone(UTC) if break_start else None
+            break_end_utc = break_end.astimezone(UTC) if break_start else None
 
             local_day_start = datetime.combine(dt, time.min, tzinfo=clinic_timezone).astimezone(UTC)
-            local_day_end = local_day_start + timedelta(days=1)
+            local_day_end = local_day_start + timedelta(days=2)
             day_slots = await db["doctor_availability"].find({
                 "tenant_id": settings.default_tenant_id,
                 "doctor_id": payload.doctor_id,
                 "starts_at": {"$lt": local_day_end.isoformat()},
                 "ends_at": {"$gt": local_day_start.isoformat()},
-            }).to_list(500)
+            }).to_list(1000)
 
             # Repair only unbooked malformed test slots. Booked appointments and
             # records outside this clinic-local date are never touched.
@@ -841,9 +854,9 @@ async def create_doctor_shift(
                 item_start = datetime.fromisoformat(item["starts_at"].replace("Z", "+00:00"))
                 item_end = datetime.fromisoformat(item["ends_at"].replace("Z", "+00:00"))
                 malformed = (
-                    item_start < shift_start
-                    or item_end > shift_end
-                    or (b_dur > 0 and item_start < break_end and item_end > break_start)
+                    item_start < shift_start_utc
+                    or item_end > shift_end_utc
+                    or (b_dur > 0 and break_start_utc and break_end_utc and item_start < break_end_utc and item_end > break_start_utc)
                 )
                 is_booked = item.get("booked") is True or item.get("status") == "booked"
                 if malformed and not is_booked and item.get("id"):
@@ -852,20 +865,23 @@ async def create_doctor_shift(
                         "id": item.get("id"),
                     })
                     continue
-                if item_start < shift_end and item_end > shift_start:
+                if item_start < shift_end_utc and item_end > shift_start_utc:
                     existing.append(item)
 
             curr = shift_start
             slot_delta = timedelta(minutes=payload.slot_duration_minutes)
             while curr + slot_delta <= shift_end:
                 curr_end = curr + slot_delta
+                curr_utc = curr.astimezone(UTC)
+                curr_end_utc = curr_end.astimezone(UTC)
+
                 # Reject any slot that intersects the break, including partial overlaps.
-                overlaps_break = b_dur > 0 and curr < break_end and curr_end > break_start
+                overlaps_break = b_dur > 0 and break_start_utc and break_end_utc and curr_utc < break_end_utc and curr_end_utc > break_start_utc
                 if not overlaps_break:
                     total_slots += 1
                 overlaps_existing = any(
-                    curr < datetime.fromisoformat(item["ends_at"].replace("Z", "+00:00"))
-                    and curr_end > datetime.fromisoformat(item["starts_at"].replace("Z", "+00:00"))
+                    curr_utc < datetime.fromisoformat(item["ends_at"].replace("Z", "+00:00"))
+                    and curr_end_utc > datetime.fromisoformat(item["starts_at"].replace("Z", "+00:00"))
                     for item in existing
                     if item.get("starts_at") and item.get("ends_at")
                 )

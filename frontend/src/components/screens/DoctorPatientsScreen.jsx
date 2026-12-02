@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { doctorApi } from "../../lib/api";
-import { CLINICAL_NOTE_FIELDS, parseAmendment, parseClinicalNote } from "../../lib/clinicalNotes";
+import {
+  CLINICAL_NOTE_FIELDS,
+  parseAmendment,
+  parseClinicalNote,
+} from "../../lib/clinicalNotes";
 
 export default function DoctorPatientsScreen() {
   const [items, setItems] = useState(null);
@@ -76,7 +80,11 @@ export default function DoctorPatientsScreen() {
                   <div key={note.id} className="border-t py-3 text-sm">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-semibold">{note.status}</p>
-                      {note.appointment_date && <p className="text-xs text-[#577877]">{new Date(note.appointment_date).toLocaleString()}</p>}
+                      {note.appointment_date && (
+                        <p className="text-xs text-[#577877]">
+                          {new Date(note.appointment_date).toLocaleString()}
+                        </p>
+                      )}
                     </div>
                     <div className="mt-2 grid gap-2 sm:grid-cols-2">
                       {CLINICAL_NOTE_FIELDS.map(([key, label]) => {
@@ -86,7 +94,9 @@ export default function DoctorPatientsScreen() {
                     </div>
                     {note.amendments?.length > 0 && (
                       <div className="mt-3 border-t pt-2 space-y-2">
-                        <p className="text-xs font-semibold">Amendment history</p>
+                        <p className="text-xs font-semibold">
+                          Amendment history
+                        </p>
                         {note.amendments.map((amendment) => {
                           const parsed = parseAmendment(amendment.content_reference);
                           return <div key={amendment.id} className="text-xs text-[#577877] min-w-0"><p>Version {amendment.version} · {new Date(amendment.created_at).toLocaleString()}</p>{parsed.reason && <p className="break-words"><strong>Reason:</strong> {parsed.reason}</p>}{Object.entries(parsed.fields).map(([label, value]) => <p key={label} className="break-words"><strong>{label}:</strong> {value}</p>)}</div>;

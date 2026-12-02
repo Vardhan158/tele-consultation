@@ -1,6 +1,15 @@
 import { useState, useEffect, useRef } from "react";
-import { patientApi, consultationApi, clinicalApi, insuranceApi, API_BASE_URL } from "../../lib/api";
-import { appointmentCategory, canJoinAppointment } from "../../lib/appointmentRules";
+import {
+  patientApi,
+  consultationApi,
+  clinicalApi,
+  insuranceApi,
+  API_BASE_URL,
+} from "../../lib/api";
+import {
+  appointmentCategory,
+  canJoinAppointment,
+} from "../../lib/appointmentRules";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 
 const loadRazorpayScript = () => {
@@ -24,7 +33,8 @@ function formatDbAppointment(apt) {
     ? new Date(apt.ends_at)
     : new Date(startDate.getTime() + 30 * 60000);
 
-  const tz = apt.doctor?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz =
+    apt.doctor?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const dateShort = startDate.toLocaleDateString("en-US", {
     timeZone: tz,
@@ -51,7 +61,8 @@ function formatDbAppointment(apt) {
     minute: "2-digit",
   });
 
-  let docName = apt.doctor?.full_name || apt.doctor?.name || apt.doctor_name || "";
+  let docName =
+    apt.doctor?.full_name || apt.doctor?.name || apt.doctor_name || "";
   if (
     !docName ||
     docName.trim().toLowerCase().includes("patient") ||
@@ -61,31 +72,37 @@ function formatDbAppointment(apt) {
     docName = "";
   }
 
-  const docInitials =
-    docName
-      .split(" ")
-      .map((n) => n[0])
-      .filter(Boolean)
-      .slice(-2)
-      .join("")
-      .toUpperCase();
+  const docInitials = docName
+    .split(" ")
+    .map((n) => n[0])
+    .filter(Boolean)
+    .slice(-2)
+    .join("")
+    .toUpperCase();
 
-  const totalPaise = apt.total_payable_paise || apt.fee_paise || (apt.doctor?.fee_paise ?? null);
+  const totalPaise =
+    apt.total_payable_paise || apt.fee_paise || (apt.doctor?.fee_paise ?? null);
   const currency = apt.currency || "";
 
-  const feeFull = totalPaise != null
-    ? `${currency} ${(totalPaise / 100).toFixed(2)}`
-    : "";
+  const feeFull =
+    totalPaise != null ? `${currency} ${(totalPaise / 100).toFixed(2)}` : "";
 
-  const isPaid = apt.payment_status === "captured" || apt.payment_status === "success";
-  const isExplicitlyFree = apt.payment_status === "not_required" || apt.payment_status === "no_payment_required";
-  const isPendingPayment = totalPaise != null && (apt.status === "pending_payment" || apt.payment_status === "pending" || apt.payment_status === "pending_payment");
-  const isExpiredPendingPayment = isPendingPayment && endDate.getTime() < Date.now();
+  const isPaid =
+    apt.payment_status === "captured" || apt.payment_status === "success";
+  const isExplicitlyFree =
+    apt.payment_status === "not_required" ||
+    apt.payment_status === "no_payment_required";
+  const isPendingPayment =
+    totalPaise != null &&
+    (apt.status === "pending_payment" ||
+      apt.payment_status === "pending" ||
+      apt.payment_status === "pending_payment");
+  const isExpiredPendingPayment =
+    isPendingPayment && endDate.getTime() < Date.now();
 
-  const statusLabel =
-    isExpiredPendingPayment
-      ? "Booking Expired"
-      : apt.status === "confirmed"
+  const statusLabel = isExpiredPendingPayment
+    ? "Booking Expired"
+    : apt.status === "confirmed"
       ? "Confirmed"
       : apt.status === "completed"
         ? "Completed"
@@ -93,21 +110,23 @@ function formatDbAppointment(apt) {
           ? "Cancelled"
           : apt.status === "pending_payment"
             ? "Pending Payment"
-            : apt.status ? apt.status.charAt(0).toUpperCase() + apt.status.slice(1) : "Confirmed";
+            : apt.status
+              ? apt.status.charAt(0).toUpperCase() + apt.status.slice(1)
+              : "Confirmed";
 
   const paymentStatusLabel = isExpiredPendingPayment
     ? "Payment Expired"
     : isPaid
-    ? "Paid"
-    : isExplicitlyFree
-      ? "No Payment Required"
-      : totalPaise == null
-        ? ""
-        : apt.payment_status === "failed"
-          ? "Payment Failed"
-          : apt.payment_status === "refunded"
-            ? "Refunded"
-            : "Payment Pending";
+      ? "Paid"
+      : isExplicitlyFree
+        ? "No Payment Required"
+        : totalPaise == null
+          ? ""
+          : apt.payment_status === "failed"
+            ? "Payment Failed"
+            : apt.payment_status === "refunded"
+              ? "Refunded"
+              : "Payment Pending";
 
   const rawId = strVal(apt.id);
   const displayId = rawId
@@ -174,7 +193,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
   const [consultationRoom, setConsultationRoom] = useState(null);
   const [consultationError, setConsultationError] = useState("");
-  const [connectionStatus, setConnectionStatus] = useState("Waiting for doctor");
+  const [connectionStatus, setConnectionStatus] =
+    useState("Waiting for doctor");
   const localVideoRef = useRef(null);
   const mediaStreamRef = useRef(null);
 
@@ -187,7 +207,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         setDbAppointments(items.map(formatDbAppointment).filter(Boolean));
       }
     } catch (error) {
-      setLoadError(error.message || "Unable to load appointments. Please retry.");
+      setLoadError(
+        error.message || "Unable to load appointments. Please retry.",
+      );
     } finally {
       setLoading(false);
     }
@@ -197,13 +219,27 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     fetchAppointments();
   }, []);
 
-  const activeUpcomingList = dbAppointments.filter((a) => appointmentCategory(a, now) === "upcoming");
-  const activePastList = dbAppointments.filter((a) => appointmentCategory(a, now) === "past");
-  const activeCancelledList = dbAppointments.filter((a) => appointmentCategory(a, now) === "cancelled");
+  const activeUpcomingList = dbAppointments.filter(
+    (a) => appointmentCategory(a, now) === "upcoming",
+  );
+  const activePastList = dbAppointments.filter(
+    (a) => appointmentCategory(a, now) === "past",
+  );
+  const activeCancelledList = dbAppointments.filter(
+    (a) => appointmentCategory(a, now) === "cancelled",
+  );
 
   // Selected appointment
-  const rawTarget = navParams?.appointment || activeUpcomingList[0] || dbAppointments[0] || null;
-  const targetApt = rawTarget ? (rawTarget.displayId ? rawTarget : formatDbAppointment(rawTarget)) : null;
+  const rawTarget =
+    navParams?.appointment ||
+    activeUpcomingList[0] ||
+    dbAppointments[0] ||
+    null;
+  const targetApt = rawTarget
+    ? rawTarget.displayId
+      ? rawTarget
+      : formatDbAppointment(rawTarget)
+    : null;
 
   const [detailAppointment, setDetailAppointment] = useState(targetApt);
 
@@ -314,7 +350,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       });
       setPreflightData(res);
     } catch (err) {
-      setPreflightError(err.message || "Failed to run pre-flight claim health check");
+      setPreflightError(
+        err.message || "Failed to run pre-flight claim health check",
+      );
     } finally {
       setPreflightLoading(false);
     }
@@ -347,7 +385,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       // Only set to true if an active valid consent was already explicitly recorded and does not require renewal
       setConsentChecked(Boolean(res?.is_granted && !res?.requires_renewal));
     } catch (err) {
-      setConsentError(err.message || "Failed to load claim data sharing consent status.");
+      setConsentError(
+        err.message || "Failed to load claim data sharing consent status.",
+      );
     } finally {
       setConsentLoading(false);
     }
@@ -356,7 +396,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const handleGrantConsent = async () => {
     if (!selectedCompletedApt) return;
     if (!consentChecked) {
-      setConsentActionError("Please tick the authorization checkbox below before granting consent.");
+      setConsentActionError(
+        "Please tick the authorization checkbox below before granting consent.",
+      );
       return;
     }
     setConsentActionError("");
@@ -369,7 +411,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       setToastMessage("Insurance data sharing consent granted successfully!");
       await loadClaimConsent(selectedCompletedApt.id, selectedPolicyId);
     } catch (err) {
-      setConsentActionError(err.message || "Failed to record data sharing consent.");
+      setConsentActionError(
+        err.message || "Failed to record data sharing consent.",
+      );
     } finally {
       setConsentSubmitting(false);
     }
@@ -399,7 +443,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         const doc = await insuranceApi.getClaimConsentDocument();
         setConsentLegalDoc(doc);
       } catch (err) {
-        setToastMessage(err.message || "Failed to load complete consent document.", "error");
+        setToastMessage(
+          err.message || "Failed to load complete consent document.",
+          "error",
+        );
       } finally {
         setConsentLegalDocLoading(false);
       }
@@ -428,7 +475,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     try {
       const [eligibilityRes, policiesRes, providersRes] = await Promise.all([
         insuranceApi.checkClaimEligibility(apt.id).catch((err) => {
-          setEligibilityError(err.message || "Failed to check claim eligibility");
+          setEligibilityError(
+            err.message || "Failed to check claim eligibility",
+          );
           return null;
         }),
         insuranceApi.getPatientPolicies().catch(() => []),
@@ -472,7 +521,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const handleSupportingUpload = async (e) => {
     e.preventDefault();
     if (!supportingFile) {
-      setSupportingUploadError("Please select a file to upload (PDF, JPG, or PNG up to 10 MB).");
+      setSupportingUploadError(
+        "Please select a file to upload (PDF, JPG, or PNG up to 10 MB).",
+      );
       return;
     }
     setSupportingUploadError("");
@@ -482,14 +533,21 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       formData.append("file", supportingFile);
       formData.append("title", supportingTitle.trim() || supportingFile.name);
 
-      await insuranceApi.uploadSupportingDocument(selectedCompletedApt.id, formData);
-      setToastMessage("Supporting document uploaded and attached to claim dossier!");
+      await insuranceApi.uploadSupportingDocument(
+        selectedCompletedApt.id,
+        formData,
+      );
+      setToastMessage(
+        "Supporting document uploaded and attached to claim dossier!",
+      );
       setSupportingFile(null);
       setSupportingTitle("");
       await loadDossier(selectedCompletedApt.id, selectedPolicyId);
       await loadClaimConsent(selectedCompletedApt.id, selectedPolicyId);
     } catch (err) {
-      setSupportingUploadError(err.message || "Failed to upload supporting document.");
+      setSupportingUploadError(
+        err.message || "Failed to upload supporting document.",
+      );
     } finally {
       setSupportingUploading(false);
     }
@@ -513,13 +571,22 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     try {
       let previewResult = null;
       if (docItem.category === "consultation_invoice") {
-        previewResult = await insuranceApi.fetchInvoicePreviewBlob(selectedCompletedApt.id);
+        previewResult = await insuranceApi.fetchInvoicePreviewBlob(
+          selectedCompletedApt.id,
+        );
       } else if (docItem.category === "payment_receipt") {
-        previewResult = await insuranceApi.fetchReceiptPreviewBlob(selectedCompletedApt.id);
-      } else if (docItem.category === "insurance_card" || docItem.category === "supporting_document") {
+        previewResult = await insuranceApi.fetchReceiptPreviewBlob(
+          selectedCompletedApt.id,
+        );
+      } else if (
+        docItem.category === "insurance_card" ||
+        docItem.category === "supporting_document"
+      ) {
         previewResult = await insuranceApi.fetchDocumentPreviewBlob(docItem.id);
       } else if (docItem.preview_url) {
-        previewResult = await insuranceApi.fetchClinicalDocBlob(docItem.preview_url);
+        previewResult = await insuranceApi.fetchClinicalDocBlob(
+          docItem.preview_url,
+        );
       }
 
       if (previewResult) {
@@ -534,7 +601,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         setToastMessage("Preview not available for this record.", "info");
       }
     } catch (err) {
-      setToastMessage(err.message || "Failed to load document preview.", "error");
+      setToastMessage(
+        err.message || "Failed to load document preview.",
+        "error",
+      );
     } finally {
       setPreviewLoading(false);
     }
@@ -543,12 +613,24 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const handleDownloadDossierDoc = async (docItem) => {
     if (!docItem) return;
     try {
-      setToastMessage(`Downloading "${docItem.file_name || docItem.title}"...`, "info");
+      setToastMessage(
+        `Downloading "${docItem.file_name || docItem.title}"...`,
+        "info",
+      );
       if (docItem.category === "consultation_invoice") {
-        await insuranceApi.downloadClaimInvoice(selectedCompletedApt.id, docItem.file_name);
+        await insuranceApi.downloadClaimInvoice(
+          selectedCompletedApt.id,
+          docItem.file_name,
+        );
       } else if (docItem.category === "payment_receipt") {
-        await insuranceApi.downloadClaimReceipt(selectedCompletedApt.id, docItem.file_name);
-      } else if (docItem.category === "insurance_card" || docItem.category === "supporting_document") {
+        await insuranceApi.downloadClaimReceipt(
+          selectedCompletedApt.id,
+          docItem.file_name,
+        );
+      } else if (
+        docItem.category === "insurance_card" ||
+        docItem.category === "supporting_document"
+      ) {
         await insuranceApi.downloadDocument(docItem.id, docItem.file_name);
       } else if (docItem.download_url) {
         const fullUrl = docItem.download_url.startsWith("http")
@@ -584,16 +666,22 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
   const handleClaimSubmitOrDraft = async (isDraft = false) => {
     if (!selectedPolicyId) {
-      setClaimInitiateError("Please select an insurance policy to link to this claim.");
+      setClaimInitiateError(
+        "Please select an insurance policy to link to this claim.",
+      );
       return;
     }
     if (!isDraft) {
       if (!claimDossier?.mandatory_complete) {
-        setClaimInitiateError("All mandatory supporting documents must be collected before submitting.");
+        setClaimInitiateError(
+          "All mandatory supporting documents must be collected before submitting.",
+        );
         return;
       }
       if (!claimConsent?.is_granted || claimConsent?.requires_renewal) {
-        setClaimInitiateError("Explicit Insurance Data Sharing Consent must be granted in the section above.");
+        setClaimInitiateError(
+          "Explicit Insurance Data Sharing Consent must be granted in the section above.",
+        );
         return;
       }
     }
@@ -627,7 +715,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         setShowClaimForm(false);
       }
     } catch (err) {
-      setClaimInitiateError(err.message || "Failed to process claim submission.");
+      setClaimInitiateError(
+        err.message || "Failed to process claim submission.",
+      );
     } finally {
       setClaimSubmittingMode(null);
     }
@@ -636,12 +726,20 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const handleQuickAddPolicySubmit = async (e) => {
     e.preventDefault();
     setQuickAddError("");
-    if (!quickAddForm.provider_id || !quickAddForm.policy_number.trim() || !quickAddForm.policy_holder_name.trim() || !quickAddForm.start_date || !quickAddForm.expiry_date) {
+    if (
+      !quickAddForm.provider_id ||
+      !quickAddForm.policy_number.trim() ||
+      !quickAddForm.policy_holder_name.trim() ||
+      !quickAddForm.start_date ||
+      !quickAddForm.expiry_date
+    ) {
       setQuickAddError("Please fill out all required fields.");
       return;
     }
     if (quickAddForm.expiry_date < quickAddForm.start_date) {
-      setQuickAddError("Policy Expiry Date cannot be earlier than Policy Start Date.");
+      setQuickAddError(
+        "Policy Expiry Date cannot be earlier than Policy Start Date.",
+      );
       return;
     }
     if (!quickAddCard) {
@@ -654,8 +752,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       const formData = new FormData();
       formData.append("provider_id", quickAddForm.provider_id);
       formData.append("policy_number", quickAddForm.policy_number.trim());
-      if (quickAddForm.member_id.trim()) formData.append("member_id", quickAddForm.member_id.trim());
-      formData.append("policy_holder_name", quickAddForm.policy_holder_name.trim());
+      if (quickAddForm.member_id.trim())
+        formData.append("member_id", quickAddForm.member_id.trim());
+      formData.append(
+        "policy_holder_name",
+        quickAddForm.policy_holder_name.trim(),
+      );
       formData.append("relationship", quickAddForm.relationship);
       formData.append("insurance_type", quickAddForm.insurance_type);
       formData.append("start_date", quickAddForm.start_date);
@@ -664,8 +766,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
       const newPolicy = await insuranceApi.registerPolicy(formData);
       setToastMessage("Insurance policy registered successfully!");
-      const updatedPols = await insuranceApi.getPatientPolicies().catch(() => []);
-      const activePols = Array.isArray(updatedPols) ? updatedPols.filter((p) => p.status === "Active") : [];
+      const updatedPols = await insuranceApi
+        .getPatientPolicies()
+        .catch(() => []);
+      const activePols = Array.isArray(updatedPols)
+        ? updatedPols.filter((p) => p.status === "Active")
+        : [];
       setPatientPolicies(activePols);
       setSelectedPolicyId(newPolicy.id);
       if (selectedCompletedApt) {
@@ -691,7 +797,11 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       const slots = await patientApi.doctorAvailability(docId);
       if (Array.isArray(slots)) {
         const available = slots.filter((s) => {
-          const isBooked = s.booked === true || s.is_booked === true || s.status === "booked" || s.status === "occupied";
+          const isBooked =
+            s.booked === true ||
+            s.is_booked === true ||
+            s.status === "booked" ||
+            s.status === "occupied";
           return !isBooked;
         });
         setRescheduleSlots(available);
@@ -707,7 +817,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   };
 
   const handleConfirmReschedule = async () => {
-    if (!rescheduleApt || !selectedRescheduleSlot || rescheduleSubmitting) return;
+    if (!rescheduleApt || !selectedRescheduleSlot || rescheduleSubmitting)
+      return;
     setRescheduleSubmitting(true);
     setRescheduleError("");
     try {
@@ -739,7 +850,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       await patientApi.cancelAppointment(cancelApt.id, {
         reason: cancelReason || "Schedule conflict",
       });
-      setToastMessage("Appointment cancelled. Refund processed where applicable.");
+      setToastMessage(
+        "Appointment cancelled. Refund processed where applicable.",
+      );
       setCancelApt(null);
       await fetchAppointments();
     } catch (err) {
@@ -748,7 +861,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       setCancelSubmitting(false);
     }
   };
-
 
   // Setup webcam stream for waiting room
   useEffect(() => {
@@ -789,7 +901,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       osc.type = "sine";
       osc.frequency.setValueAtTime(440, audioCtx.currentTime);
       gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.8);
+      gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        audioCtx.currentTime + 0.8,
+      );
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start();
@@ -864,13 +979,17 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       aptToJoin.rawStatus === "pending_payment" ||
       aptToJoin.rawPaymentStatus === "pending"
     ) {
-      setToastMessage("Payment is required before joining the consultation room.");
+      setToastMessage(
+        "Payment is required before joining the consultation room.",
+      );
       setTimeout(() => setToastMessage(""), 4000);
       return;
     }
 
     if (!canJoinAppointment(aptToJoin)) {
-      setToastMessage("Consultation joining window is closed or the appointment is not eligible.");
+      setToastMessage(
+        "Consultation joining window is closed or the appointment is not eligible.",
+      );
       return;
     }
     setConsultationRoom(null);
@@ -910,22 +1029,35 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         const items = await clinicalApi.prescriptions();
         if (Array.isArray(items)) {
           const matching = items.filter(
-            (rx) => String(rx.appointment_id || rx.appointmentId || "").toLowerCase() === String(aptId).toLowerCase()
+            (rx) =>
+              String(
+                rx.appointment_id || rx.appointmentId || "",
+              ).toLowerCase() === String(aptId).toLowerCase(),
           );
           setConsultationChatMessages((prev) => {
             const existingRxIds = new Set(
-              prev.filter((m) => m.type === "prescription").map((m) => m.result?.id || m.result?._id)
+              prev
+                .filter((m) => m.type === "prescription")
+                .map((m) => m.result?.id || m.result?._id),
             );
             const newRxMessages = [];
             for (const rx of matching) {
               const rxId = rx.id || rx._id;
               if (rxId && !existingRxIds.has(rxId)) {
-                const content = typeof rx.content === "string" ? JSON.parse(rx.content || "{}") : (rx.content || {});
+                const content =
+                  typeof rx.content === "string"
+                    ? JSON.parse(rx.content || "{}")
+                    : rx.content || {};
                 newRxMessages.push({
                   type: "prescription",
                   result: rx,
                   payloadContent: content,
-                  time: new Date(rx.released_at || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                  time: new Date(
+                    rx.released_at || Date.now(),
+                  ).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }),
                 });
               }
             }
@@ -951,7 +1083,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     const newMsg = {
       sender: "You (Patient)",
       text: consultationInput.trim(),
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      time: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
       type: "text",
     };
     setConsultationChatMessages((prev) => [...prev, newMsg]);
@@ -973,7 +1108,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 Live Teleconsultation
               </h1>
               <p className="text-xs sm:text-sm text-[#577877] mt-1">
-                {apt?.doctor?.name || "Dr. Harshavardhan m v"} · {apt?.doctor?.specialty || "ENT"} · {apt?.displayId || apt?.id}
+                {apt?.doctor?.name || "Dr. Harshavardhan m v"} ·{" "}
+                {apt?.doctor?.specialty || "ENT"} · {apt?.displayId || apt?.id}
               </p>
             </div>
 
@@ -993,7 +1129,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="lg:col-span-6 lg:sticky lg:top-4 space-y-4">
               <div className="care-card p-4 rounded-2xl bg-white border border-[#577877]/15 shadow-lg">
                 <h3 className="text-sm font-bold text-[#162623] mb-3 flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#25836F]">videocam</span>
+                  <span className="material-symbols-outlined text-[#25836F]">
+                    videocam
+                  </span>
                   Video Streaming
                 </h3>
                 {consultationRoom?.session_id ? (
@@ -1022,19 +1160,38 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="lg:col-span-6 space-y-4 overflow-y-auto max-h-[calc(100vh-120px)]">
               <div className="care-card p-6 space-y-4">
                 <h3 className="text-sm font-bold text-[#162623] flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#25836F]">prescriptions</span>
+                  <span className="material-symbols-outlined text-[#25836F]">
+                    prescriptions
+                  </span>
                   Consultation Information &amp; Prescriptions
                 </h3>
                 <div className="text-xs space-y-2 text-[#577877]">
-                  <p><strong className="text-[#162623]">Doctor:</strong> {apt?.doctor?.name}</p>
-                  <p><strong className="text-[#162623]">Specialty:</strong> {apt?.doctor?.specialty}</p>
-                  <p><strong className="text-[#162623]">Clinic:</strong> {apt?.doctor?.clinic}</p>
-                  <p><strong className="text-[#162623]">Reason:</strong> {apt?.reason}</p>
-                  <p><strong className="text-[#162623]">Status:</strong> {apt?.status}</p>
+                  <p>
+                    <strong className="text-[#162623]">Doctor:</strong>{" "}
+                    {apt?.doctor?.name}
+                  </p>
+                  <p>
+                    <strong className="text-[#162623]">Specialty:</strong>{" "}
+                    {apt?.doctor?.specialty}
+                  </p>
+                  <p>
+                    <strong className="text-[#162623]">Clinic:</strong>{" "}
+                    {apt?.doctor?.clinic}
+                  </p>
+                  <p>
+                    <strong className="text-[#162623]">Reason:</strong>{" "}
+                    {apt?.reason}
+                  </p>
+                  <p>
+                    <strong className="text-[#162623]">Status:</strong>{" "}
+                    {apt?.status}
+                  </p>
                 </div>
                 <div className="pt-4 border-t border-[#577877]/15 space-y-3">
                   <p className="text-xs font-bold text-[#162623] flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[#25836F] text-sm">chat</span>
+                    <span className="material-symbols-outlined text-[#25836F] text-sm">
+                      chat
+                    </span>
                     Live Clinical Chat &amp; Notes
                   </p>
 
@@ -1042,8 +1199,14 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     <div className="space-y-3 overflow-y-auto pr-1 flex-1 p-3 rounded-xl bg-[#F0F5F7] border border-[#577877]/15">
                       {consultationChatMessages.length === 0 ? (
                         <div className="p-6 text-center text-xs text-[#577877] space-y-1">
-                          <p className="font-semibold text-[#162623]">No messages or prescriptions yet.</p>
-                          <p>Your clinician can share prescriptions, notes, and summaries directly during this consultation. Send a note to your doctor below.</p>
+                          <p className="font-semibold text-[#162623]">
+                            No messages or prescriptions yet.
+                          </p>
+                          <p>
+                            Your clinician can share prescriptions, notes, and
+                            summaries directly during this consultation. Send a
+                            note to your doctor below.
+                          </p>
                         </div>
                       ) : (
                         consultationChatMessages.map((msg, i) => {
@@ -1069,7 +1232,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                 </div>
                                 {content.diagnosis && (
                                   <p className="text-[11px] text-slate-700">
-                                    <strong>Diagnosis:</strong> {content.diagnosis}
+                                    <strong>Diagnosis:</strong>{" "}
+                                    {content.diagnosis}
                                   </p>
                                 )}
                                 {meds.length > 0 && (
@@ -1082,7 +1246,11 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                         key={idx}
                                         className="text-[11px] text-slate-700 border-b border-slate-100 pb-1.5 last:border-b-0"
                                       >
-                                        <span className="font-semibold">{m.name}</span> ({m.dosage}) · {m.frequency} for {m.duration}
+                                        <span className="font-semibold">
+                                          {m.name}
+                                        </span>{" "}
+                                        ({m.dosage}) · {m.frequency} for{" "}
+                                        {m.duration}
                                         {m.instructions && (
                                           <div className="text-[10px] text-slate-500 mt-0.5">
                                             Instructions: {m.instructions}
@@ -1094,7 +1262,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                 )}
                                 {content.instructions && (
                                   <p className="text-[10px] text-slate-600">
-                                    <strong>General Instructions:</strong> {content.instructions}
+                                    <strong>General Instructions:</strong>{" "}
+                                    {content.instructions}
                                   </p>
                                 )}
                                 <div className="pt-1.5 flex justify-end">
@@ -1104,8 +1273,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                       const rxId = rx.id || rx._id;
                                       if (!rxId) return;
                                       try {
-                                        const blob = await patientApi.downloadPrescription(rxId);
-                                        const url = window.URL.createObjectURL(blob);
+                                        const blob =
+                                          await patientApi.downloadPrescription(
+                                            rxId,
+                                          );
+                                        const url =
+                                          window.URL.createObjectURL(blob);
                                         const a = document.createElement("a");
                                         a.href = url;
                                         a.download = `Prescription-${rxId}.pdf`;
@@ -1114,7 +1287,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                         window.URL.revokeObjectURL(url);
                                         document.body.removeChild(a);
                                       } catch (err) {
-                                        console.error("PDF download failed", err);
+                                        console.error(
+                                          "PDF download failed",
+                                          err,
+                                        );
                                       }
                                     }}
                                     className="inline-flex items-center gap-1.5 rounded-xl bg-[#25836F] px-3.5 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] transition cursor-pointer"
@@ -1138,7 +1314,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               }`}
                             >
                               <div className="flex justify-between text-[10px] opacity-75">
-                                <span className="font-semibold">{msg.sender}</span>
+                                <span className="font-semibold">
+                                  {msg.sender}
+                                </span>
                                 <span>{msg.time}</span>
                               </div>
                               <p className="leading-relaxed">{msg.text}</p>
@@ -1163,7 +1341,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         type="submit"
                         className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] cursor-pointer flex items-center gap-1"
                       >
-                        <span className="material-symbols-outlined text-base">send</span>
+                        <span className="material-symbols-outlined text-base">
+                          send
+                        </span>
                         <span>Send</span>
                       </button>
                     </form>
@@ -1197,7 +1377,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 Video Consultation Waiting Room
               </h1>
               <p className="mt-1 text-xs sm:text-sm text-[#577877]">
-                Check your camera, microphone, and appointment details before entering the consultation.
+                Check your camera, microphone, and appointment details before
+                entering the consultation.
               </p>
             </div>
 
@@ -1233,7 +1414,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   Appointment Not Found
                 </h3>
                 <p className="text-xs text-[#577877] mt-1">
-                  The selected appointment details could not be loaded or does not exist.
+                  The selected appointment details could not be loaded or does
+                  not exist.
                 </p>
               </div>
               <button
@@ -1257,7 +1439,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   Payment Required Before Consultation
                 </h3>
                 <p className="text-xs text-[#577877]">
-                  Your consultation fee ({apt.fee}) is pending. Please complete payment to enter the waiting room.
+                  Your consultation fee ({apt.fee}) is pending. Please complete
+                  payment to enter the waiting room.
                 </p>
               </div>
               <div className="flex justify-center gap-3 pt-2">
@@ -1290,7 +1473,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   Appointment Time Has Passed
                 </h3>
                 <p className="text-xs text-[#577877]">
-                  This appointment slot expired on {apt.dateShort}. Please reschedule your visit to pick a new time.
+                  This appointment slot expired on {apt.dateShort}. Please
+                  reschedule your visit to pick a new time.
                 </p>
               </div>
               <button
@@ -1328,7 +1512,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         <span className="material-symbols-outlined text-5xl mb-2">
                           videocam_off
                         </span>
-                        <p className="text-xs font-medium">Camera is turned off</p>
+                        <p className="text-xs font-medium">
+                          Camera is turned off
+                        </p>
                       </div>
                     )}
 
@@ -1413,8 +1599,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         onChange={(e) => setSelectedMic(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl border border-[#577877]/25 bg-white text-xs text-[#162623]"
                       >
-                        <option value="Built-in microphone">Built-in microphone</option>
-                        <option value="Headset microphone">Headset microphone</option>
+                        <option value="Built-in microphone">
+                          Built-in microphone
+                        </option>
+                        <option value="Headset microphone">
+                          Headset microphone
+                        </option>
                       </select>
                     </div>
 
@@ -1427,7 +1617,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         onChange={(e) => setSelectedSpeaker(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl border border-[#577877]/25 bg-white text-xs text-[#162623]"
                       >
-                        <option value="Built-in speakers">Built-in speakers</option>
+                        <option value="Built-in speakers">
+                          Built-in speakers
+                        </option>
                         <option value="Headphones">Headphones</option>
                       </select>
                     </div>
@@ -1481,27 +1673,35 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   <div className="rounded-xl bg-[#F0F5F7] p-3 text-xs space-y-1.5 border border-[#577877]/15">
                     <div className="flex justify-between">
                       <span className="text-[#577877]">Date &amp; Time:</span>
-                      <span className="font-bold text-[#162623]">{apt.dateShort} at {apt.timeRange}</span>
+                      <span className="font-bold text-[#162623]">
+                        {apt.dateShort} at {apt.timeRange}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-[#577877]">Visit Reason:</span>
-                      <span className="font-semibold text-[#162623]">{apt.reason}</span>
+                      <span className="font-semibold text-[#162623]">
+                        {apt.reason}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-[#577877]">Fee Status:</span>
-                      <span className="font-bold text-emerald-800">{apt.paymentStatus} ({apt.fee})</span>
+                      <span className="font-bold text-emerald-800">
+                        {apt.paymentStatus} ({apt.fee})
+                      </span>
                     </div>
                   </div>
 
                   <div className="pt-2 space-y-2">
-                    {canJoinAppointment(apt, now) && <button
-                      type="button"
-                      onClick={handleEnterConsultation}
-                      disabled={!consultationRoom?.session_id}
-                      className="w-full rounded-xl bg-[#25836F] py-3 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] cursor-pointer transition"
-                    >
-                      Join Consultation Room
-                    </button>}
+                    {canJoinAppointment(apt, now) && (
+                      <button
+                        type="button"
+                        onClick={handleEnterConsultation}
+                        disabled={!consultationRoom?.session_id}
+                        className="w-full rounded-xl bg-[#25836F] py-3 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] cursor-pointer transition"
+                      >
+                        Join Consultation Room
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1536,132 +1736,161 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
           ℹ️ {toastMessage}
         </div>
       )}
-        {/* Compact Heading Banner matching Portal Brand System */}
-        <div className="rounded-2xl bg-gradient-to-r from-[#25836F] via-[#1F6E5E] to-[#185A4D] text-white px-6 py-5 sm:px-8 sm:py-6 shadow-sm border border-[#185A4D]/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider uppercase text-[#F0F5F7]/85">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#A3E2D4]" />
-              Telehealth Consultations &amp; Schedule
-            </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-              My Appointments
-            </h1>
-            <p className="text-xs sm:text-sm text-[#F0F5F7]/90 max-w-2xl leading-relaxed">
-              Manage your telehealth appointments, join consultation rooms, and complete payments.
-            </p>
+      {/* Compact Heading Banner matching Portal Brand System */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#25836F] via-[#1F6E5E] to-[#185A4D] text-white px-6 py-5 sm:px-8 sm:py-6 shadow-sm border border-[#185A4D]/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider uppercase text-[#F0F5F7]/85">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#A3E2D4]" />
+            Telehealth Consultations &amp; Schedule
           </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+            My Appointments
+          </h1>
+          <p className="text-xs sm:text-sm text-[#F0F5F7]/90 max-w-2xl leading-relaxed">
+            Manage your telehealth appointments, join consultation rooms, and
+            complete payments.
+          </p>
+        </div>
 
+        <button
+          type="button"
+          onClick={() => onNavigate("find-doctors")}
+          className="px-5 py-2.5 rounded-xl font-semibold text-xs bg-white text-[#185A4D] hover:bg-[#F0F5F7] flex items-center gap-2 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
+        >
+          <span className="material-symbols-outlined text-base !text-[#185A4D]">
+            add_circle
+          </span>
+          <span>Book New Appointment</span>
+        </button>
+      </div>
+
+      {loadError && (
+        <div role="alert">
+          {loadError} <button onClick={fetchAppointments}>Retry</button>
+        </div>
+      )}
+      {loading && <p role="status">Loading appointments...</p>}
+      {/* Status Tabs */}
+      <div className="flex items-center gap-6 border-b border-[#577877]/20 pb-2 text-xs font-semibold">
+        {[
+          { id: "upcoming", label: `Upcoming (${activeUpcomingList.length})` },
+          { id: "past", label: `Past (${activePastList.length})` },
+          {
+            id: "cancelled",
+            label: `Cancelled (${activeCancelledList.length})`,
+          },
+        ].map((tab) => (
           <button
-            type="button"
-            onClick={() => onNavigate("find-doctors")}
-            className="px-5 py-2.5 rounded-xl font-semibold text-xs bg-white text-[#185A4D] hover:bg-[#F0F5F7] flex items-center gap-2 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`pb-2 relative transition cursor-pointer ${
+              activeTab === tab.id
+                ? "text-[#25836F] font-bold"
+                : "text-[#577877]"
+            }`}
           >
-            <span className="material-symbols-outlined text-base !text-[#185A4D]">add_circle</span>
-            <span>Book New Appointment</span>
+            <span>{tab.label}</span>
+            {activeTab === tab.id && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#25836F] rounded-full" />
+            )}
           </button>
-        </div>
+        ))}
+      </div>
 
-        {loadError && <div role="alert">{loadError} <button onClick={fetchAppointments}>Retry</button></div>}
-        {loading && <p role="status">Loading appointments...</p>}
-        {/* Status Tabs */}
-        <div className="flex items-center gap-6 border-b border-[#577877]/20 pb-2 text-xs font-semibold">
-          {[
-            { id: "upcoming", label: `Upcoming (${activeUpcomingList.length})` },
-            { id: "past", label: `Past (${activePastList.length})` },
-            { id: "cancelled", label: `Cancelled (${activeCancelledList.length})` },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`pb-2 relative transition cursor-pointer ${
-                activeTab === tab.id ? "text-[#25836F] font-bold" : "text-[#577877]"
-              }`}
-            >
-              <span>{tab.label}</span>
-              {activeTab === tab.id && (
-                <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#25836F] rounded-full" />
-              )}
-            </button>
-          ))}
-        </div>
+      {/* List of Appointments */}
+      {!loading && !loadError && activeTab === "upcoming" && (
+        <div className="space-y-4">
+          {activeUpcomingList.length === 0 ? (
+            <div className="care-card p-12 text-center text-[#577877] space-y-2">
+              <span className="material-symbols-outlined text-4xl">
+                calendar_today
+              </span>
+              <h3 className="text-base font-bold text-[#162623]">
+                No Upcoming Appointments
+              </h3>
+              <p className="text-xs max-w-sm mx-auto">
+                You have no upcoming teleconsultations scheduled. Book an
+                appointment to get started.
+              </p>
+            </div>
+          ) : (
+            activeUpcomingList.map((apt, idx) => (
+              <div
+                key={`${apt.id || "apt"}-${idx}`}
+                className="care-card p-6 space-y-4 shadow-sm hover:border-[#25836F]/30"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono text-[#577877]">
+                    {apt.displayId}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                        apt.isPendingPayment
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      {apt.status}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                        apt.isPaid
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {apt.paymentStatus}
+                    </span>
+                  </div>
+                </div>
 
-        {/* List of Appointments */}
-        {!loading && !loadError && activeTab === "upcoming" && (
-          <div className="space-y-4">
-            {activeUpcomingList.length === 0 ? (
-              <div className="care-card p-12 text-center text-[#577877] space-y-2">
-                <span className="material-symbols-outlined text-4xl">calendar_today</span>
-                <h3 className="text-base font-bold text-[#162623]">No Upcoming Appointments</h3>
-                <p className="text-xs max-w-sm mx-auto">
-                  You have no upcoming teleconsultations scheduled. Book an appointment to get started.
-                </p>
-              </div>
-            ) : (
-              activeUpcomingList.map((apt, idx) => (
-                <div key={`${apt.id || 'apt'}-${idx}`} className="care-card p-6 space-y-4 shadow-sm hover:border-[#25836F]/30">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono text-[#577877]">{apt.displayId}</span>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                          apt.isPendingPayment
-                            ? "bg-amber-100 text-amber-900"
-                            : "bg-emerald-100 text-emerald-800"
-                        }`}
-                      >
-                        {apt.status}
-                      </span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                          apt.isPaid
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-900"
-                        }`}
-                      >
-                        {apt.paymentStatus}
-                      </span>
-                    </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-base font-bold text-[#162623]">
+                      {apt.doctor.name}
+                    </h3>
+                    <p className="text-xs font-semibold text-[#25836F]">
+                      {apt.doctor.specialty}
+                    </p>
+                    <p className="text-xs text-[#577877]">{apt.reason}</p>
+                    <p className="text-xs text-[#162623] font-medium pt-1">
+                      🗓️ {apt.dateShort} at {apt.timeRange}
+                    </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <h3 className="text-base font-bold text-[#162623]">{apt.doctor.name}</h3>
-                      <p className="text-xs font-semibold text-[#25836F]">{apt.doctor.specialty}</p>
-                      <p className="text-xs text-[#577877]">{apt.reason}</p>
-                      <p className="text-xs text-[#162623] font-medium pt-1">
-                        🗓️ {apt.dateShort} at {apt.timeRange}
-                      </p>
+                  <div className="text-right space-y-2">
+                    <div className="text-lg font-bold text-[#25836F]">
+                      {apt.fee}
                     </div>
 
-                    <div className="text-right space-y-2">
-                      <div className="text-lg font-bold text-[#25836F]">{apt.fee}</div>
+                    <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
+                      {apt.isPendingPayment ? (
+                        <button
+                          type="button"
+                          onClick={() => handleCompletePayment(apt)}
+                          className="rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow hover:bg-amber-800 cursor-pointer"
+                        >
+                          Complete Payment ({apt.fee})
+                        </button>
+                      ) : canJoinAppointment(apt, now) ? (
+                        <button
+                          type="button"
+                          onClick={() => handleJoinWaitingRoom(apt)}
+                          className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] cursor-pointer"
+                        >
+                          Join Video Room
+                        </button>
+                      ) : (
+                        <span className="text-xs text-[#577877]">
+                          {["completed", "ended"].includes(apt.rawStatus)
+                            ? "Consultation completed."
+                            : "Joining is available during the consultation window after payment verification."}
+                        </span>
+                      )}
 
-                      <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
-                        {apt.isPendingPayment ? (
-                          <button
-                            type="button"
-                            onClick={() => handleCompletePayment(apt)}
-                            className="rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow hover:bg-amber-800 cursor-pointer"
-                          >
-                            Complete Payment ({apt.fee})
-                          </button>
-                        ) : canJoinAppointment(apt, now) ? (
-                          <button
-                            type="button"
-                            onClick={() => handleJoinWaitingRoom(apt)}
-                            className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] cursor-pointer"
-                          >
-                            Join Video Room
-                          </button>
-                        ) : (
-                          <span className="text-xs text-[#577877]">
-                            {["completed", "ended"].includes(apt.rawStatus)
-                              ? "Consultation completed."
-                              : "Joining is available during the consultation window after payment verification."}
-                          </span>
-                        )}
-
-                        {!apt.isPendingPayment && !["completed", "ended"].includes(apt.rawStatus) && (
+                      {!apt.isPendingPayment &&
+                        !["completed", "ended"].includes(apt.rawStatus) && (
                           <>
                             <button
                               type="button"
@@ -1680,103 +1909,129 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                             </button>
                           </>
                         )}
-                      </div>
                     </div>
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {!loading && !loadError && activeTab === "past" && (
-          <div className="space-y-4">
-            {activePastList.length === 0 ? (
-              <div className="care-card p-12 text-center text-[#577877]">
-                No past consultation records found.
               </div>
-            ) : (
-              activePastList.map((apt, idx) => (
-                <div
-                  key={`${apt.id || 'apt'}-${idx}`}
-                  className="care-card p-5 sm:p-6 transition hover:border-[#185A4D]/40 space-y-4 shadow-2xs"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] font-bold text-sm flex items-center justify-center shrink-0">
-                        {apt.doctor?.initials || "DR"}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="font-bold text-sm text-[#162623]">{apt.doctor?.name}</h4>
-                          <span className="font-mono text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
-                            {apt.displayId}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#577877]">{apt.doctor?.specialty || "General Medicine"}</p>
-                      </div>
-                    </div>
+            ))
+          )}
+        </div>
+      )}
 
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        Completed
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-800 border border-sky-200">
-                        <span className="material-symbols-outlined text-xs">verified</span>
-                        {apt.isPaid ? "Paid (Razorpay)" : apt.paymentStatus || "Paid"}
-                      </span>
+      {!loading && !loadError && activeTab === "past" && (
+        <div className="space-y-4">
+          {activePastList.length === 0 ? (
+            <div className="care-card p-12 text-center text-[#577877]">
+              No past consultation records found.
+            </div>
+          ) : (
+            activePastList.map((apt, idx) => (
+              <div
+                key={`${apt.id || "apt"}-${idx}`}
+                className="care-card p-5 sm:p-6 transition hover:border-[#185A4D]/40 space-y-4 shadow-2xs"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] font-bold text-sm flex items-center justify-center shrink-0">
+                      {apt.doctor?.initials || "DR"}
                     </div>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <p className="text-zinc-700 font-medium flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-xs text-zinc-400">calendar_month</span>
-                        <span>{apt.dateShort} &bull; {apt.timeRange}</span>
-                      </p>
-                      <p className="text-zinc-500 text-[11px]">
-                        Consultation Fee: <span className="font-bold text-zinc-800">{apt.fee}</span>
-                        {apt.reason && <span className="ml-2 text-zinc-400">&bull; {apt.reason}</span>}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-bold text-sm text-[#162623]">
+                          {apt.doctor?.name}
+                        </h4>
+                        <span className="font-mono text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
+                          {apt.displayId}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#577877]">
+                        {apt.doctor?.specialty || "General Medicine"}
                       </p>
                     </div>
+                  </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenCompletedDetails(apt)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] shadow-xs transition active:scale-[0.98] cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-base">shield</span>
-                        <span>View Details &amp; Insurance Claim</span>
-                      </button>
-                    </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      Completed
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-800 border border-sky-200">
+                      <span className="material-symbols-outlined text-xs">
+                        verified
+                      </span>
+                      {apt.isPaid
+                        ? "Paid (Razorpay)"
+                        : apt.paymentStatus || "Paid"}
+                    </span>
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-        )}
 
-        {!loading && !loadError && activeTab === "cancelled" && (
-          <div className="space-y-4">
-            {activeCancelledList.length === 0 ? (
-              <div className="care-card p-12 text-center text-[#577877]">
-                No cancelled appointments.
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-1">
+                    <p className="text-zinc-700 font-medium flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-xs text-zinc-400">
+                        calendar_month
+                      </span>
+                      <span>
+                        {apt.dateShort} &bull; {apt.timeRange}
+                      </span>
+                    </p>
+                    <p className="text-zinc-500 text-[11px]">
+                      Consultation Fee:{" "}
+                      <span className="font-bold text-zinc-800">{apt.fee}</span>
+                      {apt.reason && (
+                        <span className="ml-2 text-zinc-400">
+                          &bull; {apt.reason}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCompletedDetails(apt)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] shadow-xs transition active:scale-[0.98] cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-base">
+                        shield
+                      </span>
+                      <span>View Details &amp; Insurance Claim</span>
+                    </button>
+                  </div>
+                </div>
               </div>
-            ) : (
-              activeCancelledList.map((apt, idx) => (
-                <div key={`${apt.id || 'apt'}-${idx}`} className="care-card p-6 space-y-2">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-bold text-[#162623]">{apt.doctor.name}</span>
-                    <span className="text-red-700 font-bold">Cancelled</span>
-                  </div>
-                  <p className="text-xs text-[#577877]">{apt.dateShort} • {apt.fee}</p>
+            ))
+          )}
+        </div>
+      )}
+
+      {!loading && !loadError && activeTab === "cancelled" && (
+        <div className="space-y-4">
+          {activeCancelledList.length === 0 ? (
+            <div className="care-card p-12 text-center text-[#577877]">
+              No cancelled appointments.
+            </div>
+          ) : (
+            activeCancelledList.map((apt, idx) => (
+              <div
+                key={`${apt.id || "apt"}-${idx}`}
+                className="care-card p-6 space-y-2"
+              >
+                <div className="flex justify-between text-xs">
+                  <span className="font-bold text-[#162623]">
+                    {apt.doctor.name}
+                  </span>
+                  <span className="text-red-700 font-bold">Cancelled</span>
                 </div>
-              ))
-            )}
-          </div>
-        )}
+                <p className="text-xs text-[#577877]">
+                  {apt.dateShort} • {apt.fee}
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {/* Reschedule Modal */}
       {rescheduleApt && (
@@ -1785,11 +2040,17 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="flex items-center justify-between pb-3 border-b border-[#577877]/20">
               <div className="flex items-center gap-3">
                 <span className="w-10 h-10 rounded-xl bg-[#F0F5F7] flex items-center justify-center">
-                  <span className="material-symbols-outlined !text-[#25836F] text-2xl">update</span>
+                  <span className="material-symbols-outlined !text-[#25836F] text-2xl">
+                    update
+                  </span>
                 </span>
                 <div>
-                  <h3 className="text-base font-bold text-[#162623]">Reschedule Appointment</h3>
-                  <p className="text-xs text-[#577877]">Select a replacement time with {rescheduleApt.doctor.name}</p>
+                  <h3 className="text-base font-bold text-[#162623]">
+                    Reschedule Appointment
+                  </h3>
+                  <p className="text-xs text-[#577877]">
+                    Select a replacement time with {rescheduleApt.doctor.name}
+                  </p>
                 </div>
               </div>
               <button
@@ -1803,26 +2064,38 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
             <div className="rounded-xl bg-[#F0F5F7] p-3 text-xs space-y-1 border border-[#577877]/15">
               <p className="text-[#577877]">Current Scheduled Time:</p>
-              <p className="font-bold text-[#162623]">🗓️ {rescheduleApt.dateShort} at {rescheduleApt.timeRange}</p>
+              <p className="font-bold text-[#162623]">
+                🗓️ {rescheduleApt.dateShort} at {rescheduleApt.timeRange}
+              </p>
             </div>
 
             {rescheduleLoading ? (
               <div className="p-8 text-center text-[#577877] space-y-2">
                 <div className="w-8 h-8 border-4 border-[#25836F]/20 border-t-[#25836F] rounded-full animate-spin mx-auto" />
-                <p className="text-xs font-semibold">Loading available replacement slots…</p>
+                <p className="text-xs font-semibold">
+                  Loading available replacement slots…
+                </p>
               </div>
             ) : rescheduleSlots.length === 0 ? (
               <div className="p-6 text-center text-[#577877] rounded-xl border border-dashed border-[#577877]/30 space-y-1">
-                <p className="text-xs font-semibold text-[#162623]">No alternative slots available</p>
-                <p className="text-[11px]">There are currently no future open slots for this doctor.</p>
+                <p className="text-xs font-semibold text-[#162623]">
+                  No alternative slots available
+                </p>
+                <p className="text-[11px]">
+                  There are currently no future open slots for this doctor.
+                </p>
               </div>
             ) : (
               <div className="space-y-3">
-                <p className="text-xs font-semibold text-[#162623]">Choose Available Replacement Slot:</p>
+                <p className="text-xs font-semibold text-[#162623]">
+                  Choose Available Replacement Slot:
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
                   {rescheduleSlots.map((slot) => {
                     const startDt = new Date(slot.starts_at);
-                    const isSelected = selectedRescheduleSlot?.id === slot.id || selectedRescheduleSlot?.starts_at === slot.starts_at;
+                    const isSelected =
+                      selectedRescheduleSlot?.id === slot.id ||
+                      selectedRescheduleSlot?.starts_at === slot.starts_at;
                     return (
                       <button
                         key={slot.id || slot.starts_at}
@@ -1835,10 +2108,18 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         }`}
                       >
                         <p className="font-semibold text-[#162623]">
-                          {startDt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+                          {startDt.toLocaleDateString("en-US", {
+                            weekday: "short",
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          })}
                         </p>
                         <p className="text-[11px] text-[#577877] mt-0.5">
-                          {startDt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                          {startDt.toLocaleTimeString("en-US", {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
                         </p>
                       </button>
                     );
@@ -1850,13 +2131,31 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             {selectedRescheduleSlot && (
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1">
                 <p className="font-bold flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-base text-emerald-700">check_circle</span>
+                  <span className="material-symbols-outlined text-base text-emerald-700">
+                    check_circle
+                  </span>
                   Rescheduling Confirmation
                 </p>
                 <p className="text-[11px] text-emerald-800 leading-relaxed">
                   Your appointment will be rescheduled to{" "}
-                  <strong>{new Date(selectedRescheduleSlot.starts_at).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric" })} at {new Date(selectedRescheduleSlot.starts_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</strong>.
-                  Your current slot will be released back to the clinic.
+                  <strong>
+                    {new Date(
+                      selectedRescheduleSlot.starts_at,
+                    ).toLocaleDateString("en-US", {
+                      weekday: "long",
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}{" "}
+                    at{" "}
+                    {new Date(
+                      selectedRescheduleSlot.starts_at,
+                    ).toLocaleTimeString("en-US", {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </strong>
+                  . Your current slot will be released back to the clinic.
                 </p>
               </div>
             )}
@@ -1896,11 +2195,17 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="flex items-center justify-between pb-3 border-b border-[#577877]/20">
               <div className="flex items-center gap-3">
                 <span className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-2xl font-bold">cancel</span>
+                  <span className="material-symbols-outlined text-2xl font-bold">
+                    cancel
+                  </span>
                 </span>
                 <div>
-                  <h3 className="text-base font-bold text-[#162623]">Cancel Appointment</h3>
-                  <p className="text-xs text-[#577877]">Review cancellation policy &amp; refund terms</p>
+                  <h3 className="text-base font-bold text-[#162623]">
+                    Cancel Appointment
+                  </h3>
+                  <p className="text-xs text-[#577877]">
+                    Review cancellation policy &amp; refund terms
+                  </p>
                 </div>
               </div>
               <button
@@ -1915,27 +2220,37 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="rounded-xl bg-[#F0F5F7] p-3 text-xs space-y-1.5 border border-[#577877]/15">
               <div className="flex justify-between">
                 <span className="text-[#577877]">Doctor:</span>
-                <span className="font-bold text-[#162623]">{cancelApt.doctor.name}</span>
+                <span className="font-bold text-[#162623]">
+                  {cancelApt.doctor.name}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#577877]">Scheduled For:</span>
-                <span className="font-semibold text-[#162623]">{cancelApt.dateShort} at {cancelApt.timeRange}</span>
+                <span className="font-semibold text-[#162623]">
+                  {cancelApt.dateShort} at {cancelApt.timeRange}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#577877]">Consultation Fee:</span>
-                <span className="font-semibold text-[#162623]">{cancelApt.fee}</span>
+                <span className="font-semibold text-[#162623]">
+                  {cancelApt.fee}
+                </span>
               </div>
             </div>
 
             {/* Cancellation Policy Disclosure & Refund Eligibility */}
             <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 text-amber-900 text-xs space-y-2">
               <div className="flex items-center gap-1.5 font-bold text-amber-950">
-                <span className="material-symbols-outlined text-base text-amber-700">policy</span>
+                <span className="material-symbols-outlined text-base text-amber-700">
+                  policy
+                </span>
                 Cancellation &amp; Refund Policy
               </div>
               <p className="text-[11px] leading-relaxed text-amber-900">
-                Appointments cancelled at least 2 hours prior to consultation time are eligible for a 100% refund.
-                Refunds are processed automatically via Razorpay to the original payment source within 5–7 business days.
+                Appointments cancelled at least 2 hours prior to consultation
+                time are eligible for a 100% refund. Refunds are processed
+                automatically via Razorpay to the original payment source within
+                5–7 business days.
               </p>
               <div className="pt-1 flex items-center gap-2 font-bold text-[11px]">
                 <span className="text-[#577877]">Refund Status:</span>
@@ -2002,14 +2317,17 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/70 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-2xl">shield</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    shield
+                  </span>
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-[#162623] truncate">
                     Completed Appointment Details
                   </h3>
                   <p className="text-xs text-[#577877] truncate">
-                    {selectedCompletedApt.doctor?.name} &bull; {selectedCompletedApt.displayId}
+                    {selectedCompletedApt.doctor?.name} &bull;{" "}
+                    {selectedCompletedApt.displayId}
                   </p>
                 </div>
               </div>
@@ -2037,26 +2355,42 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <span className="text-zinc-400 block text-[11px]">Doctor</span>
-                    <span className="font-semibold text-zinc-900">{selectedCompletedApt.doctor?.name}</span>
-                    <span className="text-zinc-500 block text-[11px]">{selectedCompletedApt.doctor?.specialty}</span>
+                    <span className="text-zinc-400 block text-[11px]">
+                      Doctor
+                    </span>
+                    <span className="font-semibold text-zinc-900">
+                      {selectedCompletedApt.doctor?.name}
+                    </span>
+                    <span className="text-zinc-500 block text-[11px]">
+                      {selectedCompletedApt.doctor?.specialty}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block text-[11px]">Date &amp; Time</span>
+                    <span className="text-zinc-400 block text-[11px]">
+                      Date &amp; Time
+                    </span>
                     <span className="font-medium text-zinc-800">
-                      {selectedCompletedApt.dateShort} at {selectedCompletedApt.timeRange}
+                      {selectedCompletedApt.dateShort} at{" "}
+                      {selectedCompletedApt.timeRange}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block text-[11px]">Actual Consultation Fee</span>
+                    <span className="text-zinc-400 block text-[11px]">
+                      Actual Consultation Fee
+                    </span>
                     <span className="text-base font-bold text-[#185A4D]">
-                      {claimEligibility?.consultation_fee || selectedCompletedApt.fee}
+                      {claimEligibility?.consultation_fee ||
+                        selectedCompletedApt.fee}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block text-[11px]">Payment Status</span>
+                    <span className="text-zinc-400 block text-[11px]">
+                      Payment Status
+                    </span>
                     <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      <span className="material-symbols-outlined text-xs">verified</span>
+                      <span className="material-symbols-outlined text-xs">
+                        verified
+                      </span>
                       <span>Paid via Razorpay</span>
                       {claimEligibility?.razorpay_payment_id && (
                         <span className="font-mono text-[10px] text-zinc-500 ml-1">
@@ -2073,7 +2407,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     <span className="text-zinc-500">Summary:</span>
                     {claimEligibility?.summary_finalized ? (
                       <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 text-[11px]">
-                        <span className="material-symbols-outlined text-xs">check_circle</span>
+                        <span className="material-symbols-outlined text-xs">
+                          check_circle
+                        </span>
                         Finalized by Doctor
                       </span>
                     ) : (
@@ -2088,7 +2424,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     {claimEligibility?.prescription_required ? (
                       claimEligibility.prescription_verified ? (
                         <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 text-[11px]">
-                          <span className="material-symbols-outlined text-xs">check_circle</span>
+                          <span className="material-symbols-outlined text-xs">
+                            check_circle
+                          </span>
                           Released
                         </span>
                       ) : (
@@ -2112,21 +2450,27 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                   <div className="flex items-center gap-2">
                     <span className="w-8 h-8 rounded-lg bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-lg">folder_shared</span>
+                      <span className="material-symbols-outlined text-lg">
+                        folder_shared
+                      </span>
                     </span>
                     <div>
                       <h4 className="font-bold text-sm text-[#185A4D]">
                         Claim Supporting Documents
                       </h4>
                       <p className="text-[11px] text-[#577877]">
-                        Auto-collected clinical records, financial receipts, and verified policy credentials
+                        Auto-collected clinical records, financial receipts, and
+                        verified policy credentials
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] font-bold text-[#185A4D] bg-[#F0F5F7] px-2.5 py-1 rounded-lg">
-                      Paid: {claimDossier?.paid_amount || claimEligibility?.consultation_fee || selectedCompletedApt.fee}
+                      Paid:{" "}
+                      {claimDossier?.paid_amount ||
+                        claimEligibility?.consultation_fee ||
+                        selectedCompletedApt.fee}
                     </span>
                   </div>
                 </div>
@@ -2135,14 +2479,19 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 {dossierLoading ? (
                   <div className="p-6 text-center text-[#577877] space-y-2 bg-[#F0F5F7]/40 rounded-xl">
                     <div className="w-5 h-5 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-semibold">Collecting verified documents from medical & financial records...</p>
+                    <p className="text-xs font-semibold">
+                      Collecting verified documents from medical & financial
+                      records...
+                    </p>
                   </div>
                 ) : dossierError ? (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex justify-between items-center">
                     <span>{dossierError}</span>
                     <button
                       type="button"
-                      onClick={() => loadDossier(selectedCompletedApt.id, selectedPolicyId)}
+                      onClick={() =>
+                        loadDossier(selectedCompletedApt.id, selectedPolicyId)
+                      }
                       className="underline font-bold hover:text-red-900 cursor-pointer"
                     >
                       Retry
@@ -2153,28 +2502,49 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     {/* Mandatory Documents Completeness Banner */}
                     {claimDossier.mandatory_complete ? (
                       <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
-                        <span className="material-symbols-outlined text-emerald-600 text-lg shrink-0">check_circle</span>
+                        <span className="material-symbols-outlined text-emerald-600 text-lg shrink-0">
+                          check_circle
+                        </span>
                         <div className="min-w-0">
-                          <span className="font-bold block">All Mandatory Documents Collected ({claimDossier.total_documents_collected} items)</span>
-                          <span className="text-[11px] text-emerald-700">Clinical summaries, verified invoices, and policy records are ready.</span>
+                          <span className="font-bold block">
+                            All Mandatory Documents Collected (
+                            {claimDossier.total_documents_collected} items)
+                          </span>
+                          <span className="text-[11px] text-emerald-700">
+                            Clinical summaries, verified invoices, and policy
+                            records are ready.
+                          </span>
                         </div>
                       </div>
                     ) : (
                       <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="material-symbols-outlined text-amber-600 text-lg shrink-0">warning</span>
-                          <span className="font-bold">Missing Mandatory Documents ({claimDossier.missing_mandatory_count})</span>
+                          <span className="material-symbols-outlined text-amber-600 text-lg shrink-0">
+                            warning
+                          </span>
+                          <span className="font-bold">
+                            Missing Mandatory Documents (
+                            {claimDossier.missing_mandatory_count})
+                          </span>
                         </div>
                         <p className="text-[11px] text-amber-800">
-                          The following required records must be resolved before filing for reimbursement:
+                          The following required records must be resolved before
+                          filing for reimbursement:
                         </p>
                         <div className="flex flex-wrap gap-1.5 pt-1">
-                          {claimDossier.missing_mandatory_titles?.map((t, idx) => (
-                            <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-semibold text-[10px]">
-                              <span className="material-symbols-outlined text-xs">error</span>
-                              {t}
-                            </span>
-                          ))}
+                          {claimDossier.missing_mandatory_titles?.map(
+                            (t, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-semibold text-[10px]"
+                              >
+                                <span className="material-symbols-outlined text-xs">
+                                  error
+                                </span>
+                                {t}
+                              </span>
+                            ),
+                          )}
                         </div>
                       </div>
                     )}
@@ -2185,7 +2555,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         const isAvailable = docItem.status === "Available";
                         const isMissing = docItem.status === "Missing";
                         const isNA = docItem.status === "Not Applicable";
-                        const isSupporting = docItem.category === "supporting_document";
+                        const isSupporting =
+                          docItem.category === "supporting_document";
 
                         return (
                           <div
@@ -2194,36 +2565,41 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               isAvailable
                                 ? "bg-white border-zinc-200 hover:border-[#25836F]/40"
                                 : isMissing
-                                ? "bg-amber-50/40 border-amber-200/80"
-                                : "bg-zinc-50 border-zinc-200 text-zinc-500"
+                                  ? "bg-amber-50/40 border-amber-200/80"
+                                  : "bg-zinc-50 border-zinc-200 text-zinc-500"
                             }`}
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                               {/* Left icon and details */}
                               <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                                  isAvailable
-                                    ? "bg-[#F0F5F7] text-[#185A4D]"
-                                    : isMissing
-                                    ? "bg-amber-100 text-amber-700"
-                                    : "bg-zinc-100 text-zinc-400"
-                                }`}>
+                                <span
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                    isAvailable
+                                      ? "bg-[#F0F5F7] text-[#185A4D]"
+                                      : isMissing
+                                        ? "bg-amber-100 text-amber-700"
+                                        : "bg-zinc-100 text-zinc-400"
+                                  }`}
+                                >
                                   <span className="material-symbols-outlined text-lg">
                                     {docItem.category === "patient_profile"
                                       ? "person"
                                       : docItem.category === "insurance_policy"
-                                      ? "verified_user"
-                                      : docItem.category === "insurance_card"
-                                      ? "badge"
-                                      : docItem.category === "prescription"
-                                      ? "prescriptions"
-                                      : docItem.category === "consultation_summary"
-                                      ? "clinical_notes"
-                                      : docItem.category === "consultation_invoice"
-                                      ? "receipt_long"
-                                      : docItem.category === "payment_receipt"
-                                      ? "payments"
-                                      : "attach_file"}
+                                        ? "verified_user"
+                                        : docItem.category === "insurance_card"
+                                          ? "badge"
+                                          : docItem.category === "prescription"
+                                            ? "prescriptions"
+                                            : docItem.category ===
+                                                "consultation_summary"
+                                              ? "clinical_notes"
+                                              : docItem.category ===
+                                                  "consultation_invoice"
+                                                ? "receipt_long"
+                                                : docItem.category ===
+                                                    "payment_receipt"
+                                                  ? "payments"
+                                                  : "attach_file"}
                                   </span>
                                 </span>
 
@@ -2256,54 +2632,84 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               {/* Right status badge & actions */}
                               <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                                 {/* Status Badge */}
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                                  isAvailable
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : isMissing
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-zinc-200 text-zinc-600"
-                                }`}>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
+                                    isAvailable
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : isMissing
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-zinc-200 text-zinc-600"
+                                  }`}
+                                >
                                   <span className="material-symbols-outlined text-xs">
-                                    {isAvailable ? "check_circle" : isMissing ? "cancel" : "remove_circle_outline"}
+                                    {isAvailable
+                                      ? "check_circle"
+                                      : isMissing
+                                        ? "cancel"
+                                        : "remove_circle_outline"}
                                   </span>
                                   <span>{docItem.status}</span>
                                 </span>
 
                                 {/* Preview Button */}
-                                {isAvailable && (docItem.preview_url || docItem.category === "consultation_invoice" || docItem.category === "payment_receipt" || docItem.category === "insurance_card" || isSupporting) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePreviewDossierDoc(docItem)}
-                                    className="px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] bg-[#F0F5F7] hover:bg-[#e0ecef] rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
-                                    title="Inline Preview"
-                                  >
-                                    <span className="material-symbols-outlined text-xs">visibility</span>
-                                    <span>Preview</span>
-                                  </button>
-                                )}
+                                {isAvailable &&
+                                  (docItem.preview_url ||
+                                    docItem.category ===
+                                      "consultation_invoice" ||
+                                    docItem.category === "payment_receipt" ||
+                                    docItem.category === "insurance_card" ||
+                                    isSupporting) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handlePreviewDossierDoc(docItem)
+                                      }
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] bg-[#F0F5F7] hover:bg-[#e0ecef] rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                      title="Inline Preview"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">
+                                        visibility
+                                      </span>
+                                      <span>Preview</span>
+                                    </button>
+                                  )}
 
                                 {/* Download Button */}
-                                {isAvailable && (docItem.download_url || docItem.category === "consultation_invoice" || docItem.category === "payment_receipt" || docItem.category === "insurance_card" || isSupporting) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDownloadDossierDoc(docItem)}
-                                    className="px-2.5 py-1 text-[11px] font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
-                                    title="Download Document"
-                                  >
-                                    <span className="material-symbols-outlined text-xs">download</span>
-                                    <span>Download</span>
-                                  </button>
-                                )}
+                                {isAvailable &&
+                                  (docItem.download_url ||
+                                    docItem.category ===
+                                      "consultation_invoice" ||
+                                    docItem.category === "payment_receipt" ||
+                                    docItem.category === "insurance_card" ||
+                                    isSupporting) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDownloadDossierDoc(docItem)
+                                      }
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                      title="Download Document"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">
+                                        download
+                                      </span>
+                                      <span>Download</span>
+                                    </button>
+                                  )}
 
                                 {/* Delete Supporting Doc Button */}
                                 {isSupporting && (
                                   <button
                                     type="button"
-                                    onClick={() => handleDeleteSupportingDoc(docItem.id)}
+                                    onClick={() =>
+                                      handleDeleteSupportingDoc(docItem.id)
+                                    }
                                     className="p-1 text-zinc-400 hover:text-red-600 rounded hover:bg-red-50 transition cursor-pointer"
                                     title="Remove supporting document"
                                   >
-                                    <span className="material-symbols-outlined text-sm">delete</span>
+                                    <span className="material-symbols-outlined text-sm">
+                                      delete
+                                    </span>
                                   </button>
                                 )}
                               </div>
@@ -2317,7 +2723,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     <div className="p-3.5 rounded-xl bg-zinc-50/80 border border-dashed border-zinc-300 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
-                          <span className="material-symbols-outlined text-[#185A4D] text-base">upload_file</span>
+                          <span className="material-symbols-outlined text-[#185A4D] text-base">
+                            upload_file
+                          </span>
                           Attach Additional Supporting Document
                         </span>
                         <span className="text-[10px] text-zinc-500 font-medium">
@@ -2331,7 +2739,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         </div>
                       )}
 
-                      <form onSubmit={handleSupportingUpload} className="space-y-2">
+                      <form
+                        onSubmit={handleSupportingUpload}
+                        className="space-y-2"
+                      >
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <input
                             type="text"
@@ -2343,7 +2754,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                           <input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
-                            onChange={(e) => setSupportingFile(e.target.files?.[0] || null)}
+                            onChange={(e) =>
+                              setSupportingFile(e.target.files?.[0] || null)
+                            }
                             className="text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-[#185A4D] file:text-white file:cursor-pointer text-zinc-600 cursor-pointer"
                           />
                         </div>
@@ -2365,10 +2778,18 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                     {/* Privacy & Regulatory Isolation Disclosure */}
                     <div className="p-2.5 rounded-lg bg-[#F0F5F7] border border-[#25836F]/20 text-[11px] text-[#185A4D] leading-relaxed flex items-start gap-2">
-                      <span className="material-symbols-outlined text-sm mt-0.5 shrink-0 text-[#25836F]">lock</span>
+                      <span className="material-symbols-outlined text-sm mt-0.5 shrink-0 text-[#25836F]">
+                        lock
+                      </span>
                       <div>
-                        <span className="font-semibold">Privacy &amp; Appointment Isolation: </span>
-                        All documents in this claim dossier are strictly bound to encounter {selectedCompletedApt.displayId}. Records are neither duplicated nor transmitted to insurance third parties without your final submission confirmation.
+                        <span className="font-semibold">
+                          Privacy &amp; Appointment Isolation:{" "}
+                        </span>
+                        All documents in this claim dossier are strictly bound
+                        to encounter {selectedCompletedApt.displayId}. Records
+                        are neither duplicated nor transmitted to insurance
+                        third parties without your final submission
+                        confirmation.
                       </div>
                     </div>
                   </div>
@@ -2382,14 +2803,17 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                   <div className="flex items-center gap-2">
                     <span className="w-8 h-8 rounded-lg bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-lg">policy</span>
+                      <span className="material-symbols-outlined text-lg">
+                        policy
+                      </span>
                     </span>
                     <div>
                       <h4 className="font-bold text-sm text-[#185A4D]">
                         Insurance Data Sharing Consent
                       </h4>
                       <p className="text-[11px] text-[#577877]">
-                        Explicit patient authorization required before transmitting health &amp; financial records
+                        Explicit patient authorization required before
+                        transmitting health &amp; financial records
                       </p>
                     </div>
                   </div>
@@ -2397,32 +2821,37 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   {/* Status Badge */}
                   {claimConsent && (
                     <div className="flex items-center gap-1.5 self-start sm:self-auto">
-                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                        claimConsent.is_granted && !claimConsent.requires_renewal
-                          ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                          : claimConsent.requires_renewal
-                          ? "bg-amber-100 text-amber-800 border border-amber-200"
-                          : claimConsent.status === "withdrawn"
-                          ? "bg-rose-100 text-rose-800 border border-rose-200"
-                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
-                      }`}>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
+                          claimConsent.is_granted &&
+                          !claimConsent.requires_renewal
+                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                            : claimConsent.requires_renewal
+                              ? "bg-amber-100 text-amber-800 border border-amber-200"
+                              : claimConsent.status === "withdrawn"
+                                ? "bg-rose-100 text-rose-800 border border-rose-200"
+                                : "bg-zinc-100 text-zinc-700 border border-zinc-200"
+                        }`}
+                      >
                         <span className="material-symbols-outlined text-xs">
-                          {claimConsent.is_granted && !claimConsent.requires_renewal
+                          {claimConsent.is_granted &&
+                          !claimConsent.requires_renewal
                             ? "check_circle"
                             : claimConsent.requires_renewal
-                            ? "sync_problem"
-                            : claimConsent.status === "withdrawn"
-                            ? "cancel"
-                            : "radio_button_unchecked"}
+                              ? "sync_problem"
+                              : claimConsent.status === "withdrawn"
+                                ? "cancel"
+                                : "radio_button_unchecked"}
                         </span>
                         <span>
-                          {claimConsent.is_granted && !claimConsent.requires_renewal
+                          {claimConsent.is_granted &&
+                          !claimConsent.requires_renewal
                             ? "Consent Granted"
                             : claimConsent.requires_renewal
-                            ? "Renewal Required"
-                            : claimConsent.status === "withdrawn"
-                            ? "Consent Withdrawn"
-                            : "Consent Pending"}
+                              ? "Renewal Required"
+                              : claimConsent.status === "withdrawn"
+                                ? "Consent Withdrawn"
+                                : "Consent Pending"}
                         </span>
                       </span>
                     </div>
@@ -2432,14 +2861,21 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 {consentLoading ? (
                   <div className="p-5 text-center text-[#577877] space-y-2 bg-[#F0F5F7]/40 rounded-xl">
                     <div className="w-5 h-5 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-semibold">Verifying claim-specific consent authorization record...</p>
+                    <p className="text-xs font-semibold">
+                      Verifying claim-specific consent authorization record...
+                    </p>
                   </div>
                 ) : consentError ? (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex justify-between items-center">
                     <span>{consentError}</span>
                     <button
                       type="button"
-                      onClick={() => loadClaimConsent(selectedCompletedApt.id, selectedPolicyId)}
+                      onClick={() =>
+                        loadClaimConsent(
+                          selectedCompletedApt.id,
+                          selectedPolicyId,
+                        )
+                      }
                       className="underline font-bold hover:text-red-900 cursor-pointer"
                     >
                       Retry
@@ -2450,11 +2886,14 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     {/* Renewal Alert if applicable */}
                     {claimConsent?.requires_renewal && (
                       <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
-                        <span className="material-symbols-outlined text-amber-600 text-base mt-0.5 shrink-0">warning</span>
+                        <span className="material-symbols-outlined text-amber-600 text-base mt-0.5 shrink-0">
+                          warning
+                        </span>
                         <div className="space-y-0.5">
                           <p className="font-bold">Consent Renewal Required</p>
                           <p className="text-[11px] text-amber-800">
-                            {claimConsent.renewal_reason || "The recipient insurance provider or authorized document dossier has changed since your last consent. Please review the updated scope and re-authorize below."}
+                            {claimConsent.renewal_reason ||
+                              "The recipient insurance provider or authorized document dossier has changed since your last consent. Please review the updated scope and re-authorize below."}
                           </p>
                         </div>
                       </div>
@@ -2463,34 +2902,47 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     {/* Selected Provider & Authorized Scope Card */}
                     <div className="p-3.5 rounded-xl bg-[#F0F5F7]/60 border border-[#25836F]/20 space-y-2.5">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
-                        <span className="font-semibold text-zinc-700">Designated Insurance Recipient:</span>
+                        <span className="font-semibold text-zinc-700">
+                          Designated Insurance Recipient:
+                        </span>
                         <span className="font-bold text-[#185A4D] bg-white px-2.5 py-0.5 rounded-md border border-[#25836F]/20 shadow-2xs">
-                          {claimConsent?.provider_name || (() => {
-                            const p = patientPolicies.find((pol) => pol.id === selectedPolicyId);
-                            return p?.provider_name || "Select an active policy below";
-                          })()}
+                          {claimConsent?.provider_name ||
+                            (() => {
+                              const p = patientPolicies.find(
+                                (pol) => pol.id === selectedPolicyId,
+                              );
+                              return (
+                                p?.provider_name ||
+                                "Select an active policy below"
+                              );
+                            })()}
                         </span>
                       </div>
 
                       {/* Documents Intended for Sharing */}
                       <div className="space-y-1.5 pt-1">
                         <span className="text-[11px] font-semibold text-zinc-600 block">
-                          Documents Included in Data Sharing Scope ({claimConsent?.authorized_documents?.length || 0}):
+                          Documents Included in Data Sharing Scope (
+                          {claimConsent?.authorized_documents?.length || 0}):
                         </span>
                         <div className="flex flex-wrap gap-1.5">
-                          {claimConsent?.authorized_documents && claimConsent.authorized_documents.length > 0 ? (
+                          {claimConsent?.authorized_documents &&
+                          claimConsent.authorized_documents.length > 0 ? (
                             claimConsent.authorized_documents.map((doc) => (
                               <span
                                 key={doc.id}
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-[10px] text-zinc-700 font-medium"
                               >
-                                <span className="material-symbols-outlined text-xs text-[#25836F]">description</span>
+                                <span className="material-symbols-outlined text-xs text-[#25836F]">
+                                  description
+                                </span>
                                 {doc.title}
                               </span>
                             ))
                           ) : (
                             <span className="text-[11px] text-zinc-500 italic">
-                              Documents from verified dossier will be attached upon policy selection.
+                              Documents from verified dossier will be attached
+                              upon policy selection.
                             </span>
                           )}
                         </div>
@@ -2498,8 +2950,14 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                       {/* Purpose explanation */}
                       <p className="text-[11px] text-[#577877] leading-relaxed pt-1 border-t border-[#25836F]/10">
-                        <strong className="text-zinc-700">Purpose of Disclosure: </strong>
-                        To facilitate verification, adjudication, and reimbursement claim settlement by your designated insurer or Third Party Administrator (TPA). Records are strictly isolated to this encounter and are never shared without explicit consent.
+                        <strong className="text-zinc-700">
+                          Purpose of Disclosure:{" "}
+                        </strong>
+                        To facilitate verification, adjudication, and
+                        reimbursement claim settlement by your designated
+                        insurer or Third Party Administrator (TPA). Records are
+                        strictly isolated to this encounter and are never shared
+                        without explicit consent.
                       </p>
                     </div>
 
@@ -2507,7 +2965,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     <div className="p-3.5 rounded-xl border border-zinc-200 bg-white space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
-                          <span className="material-symbols-outlined text-[#185A4D] text-base">verified</span>
+                          <span className="material-symbols-outlined text-[#185A4D] text-base">
+                            verified
+                          </span>
                           Patient Authorization Declaration
                         </span>
                         <button
@@ -2515,7 +2975,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                           onClick={handleOpenReviewConsent}
                           className="text-[11px] font-semibold text-[#185A4D] hover:underline flex items-center gap-1 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-xs">open_in_new</span>
+                          <span className="material-symbols-outlined text-xs">
+                            open_in_new
+                          </span>
                           Review Full Consent Document
                         </button>
                       </div>
@@ -2531,7 +2993,11 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         <input
                           type="checkbox"
                           checked={consentChecked}
-                          disabled={consentSubmitting || (claimConsent?.is_granted && !claimConsent?.requires_renewal)}
+                          disabled={
+                            consentSubmitting ||
+                            (claimConsent?.is_granted &&
+                              !claimConsent?.requires_renewal)
+                          }
                           onChange={(e) => {
                             setConsentChecked(e.target.checked);
                             if (consentActionError) setConsentActionError("");
@@ -2539,17 +3005,29 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                           className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-[#185A4D] focus:ring-[#185A4D] cursor-pointer"
                         />
                         <span className="text-xs text-zinc-800 leading-relaxed font-normal">
-                          &ldquo;I authorize Kaizen Care to share the selected clinical records, insurance details and payment documents with my selected insurance provider or authorized TPA for processing this reimbursement claim. I understand that claim approval and reimbursement are subject to my insurance policy terms.&rdquo;
+                          &ldquo;I authorize Kaizen Care to share the selected
+                          clinical records, insurance details and payment
+                          documents with my selected insurance provider or
+                          authorized TPA for processing this reimbursement
+                          claim. I understand that claim approval and
+                          reimbursement are subject to my insurance policy
+                          terms.&rdquo;
                         </span>
                       </label>
 
                       {/* Acceptance status and action buttons */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-xs">
-                        {claimConsent?.is_granted && !claimConsent?.requires_renewal ? (
+                        {claimConsent?.is_granted &&
+                        !claimConsent?.requires_renewal ? (
                           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                             <span className="text-[11px] text-emerald-800 font-medium flex items-center gap-1">
-                              <span className="material-symbols-outlined text-xs text-emerald-600">event_available</span>
-                              Accepted on: <strong className="font-mono">{claimConsent.accepted_at}</strong>
+                              <span className="material-symbols-outlined text-xs text-emerald-600">
+                                event_available
+                              </span>
+                              Accepted on:{" "}
+                              <strong className="font-mono">
+                                {claimConsent.accepted_at}
+                              </strong>
                             </span>
                             <span className="text-[10px] text-zinc-400 font-mono">
                               v{claimConsent.consent_version}
@@ -2557,13 +3035,16 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                           </div>
                         ) : (
                           <span className="text-[11px] text-amber-800 font-medium flex items-center gap-1">
-                            <span className="material-symbols-outlined text-xs text-amber-600">lock</span>
+                            <span className="material-symbols-outlined text-xs text-amber-600">
+                              lock
+                            </span>
                             Consent must be granted prior to claim submission.
                           </span>
                         )}
 
                         <div className="flex items-center gap-2 self-end sm:self-auto">
-                          {claimConsent?.is_granted && !claimConsent?.requires_renewal ? (
+                          {claimConsent?.is_granted &&
+                          !claimConsent?.requires_renewal ? (
                             <button
                               type="button"
                               onClick={handleWithdrawConsent}
@@ -2573,7 +3054,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               {consentSubmitting && (
                                 <span className="w-3 h-3 border-2 border-rose-700/30 border-t-rose-700 rounded-full animate-spin" />
                               )}
-                              <span className="material-symbols-outlined text-xs">cancel</span>
+                              <span className="material-symbols-outlined text-xs">
+                                cancel
+                              </span>
                               <span>Withdraw Consent</span>
                             </button>
                           ) : (
@@ -2586,8 +3069,14 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               {consentSubmitting && (
                                 <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                               )}
-                              <span className="material-symbols-outlined text-xs">check_circle</span>
-                              <span>{claimConsent?.requires_renewal ? "Renew & Authorize Consent" : "Grant & Authorize Consent"}</span>
+                              <span className="material-symbols-outlined text-xs">
+                                check_circle
+                              </span>
+                              <span>
+                                {claimConsent?.requires_renewal
+                                  ? "Renew & Authorize Consent"
+                                  : "Grant & Authorize Consent"}
+                              </span>
                             </button>
                           )}
                         </div>
@@ -2601,7 +3090,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
               <div className="p-4 rounded-xl border border-[#25836F]/25 bg-white space-y-4 shadow-2xs">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[#185A4D] text-lg">receipt_long</span>
+                    <span className="material-symbols-outlined text-[#185A4D] text-lg">
+                      receipt_long
+                    </span>
                     <h4 className="font-bold text-sm text-[#185A4D]">
                       Post-Consultation Insurance Claim
                     </h4>
@@ -2612,434 +3103,603 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 </div>
 
                 <p className="text-xs text-[#577877] leading-relaxed">
-                  Appointments are self-paid and confirmed immediately without pre-authorization delays.
-                  You can now submit an optional claim for reimbursement using your verified clinical records.
+                  Appointments are self-paid and confirmed immediately without
+                  pre-authorization delays. You can now submit an optional claim
+                  for reimbursement using your verified clinical records.
                 </p>
 
                 {/* Loading state for prerequisite checks */}
                 {eligibilityLoading ? (
                   <div className="p-6 text-center text-[#577877] space-y-2 bg-[#F0F5F7]/50 rounded-xl">
                     <div className="w-6 h-6 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-semibold">Evaluating claim prerequisites with backend...</p>
+                    <p className="text-xs font-semibold">
+                      Evaluating claim prerequisites with backend...
+                    </p>
                   </div>
                 ) : eligibilityError ? (
                   <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
                     <span>{eligibilityError}</span>
                     <button
                       type="button"
-                      onClick={() => handleOpenCompletedDetails(selectedCompletedApt)}
+                      onClick={() =>
+                        handleOpenCompletedDetails(selectedCompletedApt)
+                      }
                       className="underline font-bold hover:text-red-900 cursor-pointer"
                     >
                       Retry
                     </button>
                   </div>
-                ) : claimEligibility && (
-                  <div className="space-y-3">
-                    {/* Prerequisite Checklist Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      {claimEligibility.prerequisites?.map((prereq) => (
-                        <div
-                          key={prereq.key}
-                          className={`p-2.5 rounded-xl border flex items-start gap-2 ${
-                            prereq.passed
-                              ? "bg-emerald-50/50 border-emerald-200 text-emerald-900"
-                              : "bg-amber-50/60 border-amber-200 text-amber-900"
-                          }`}
-                        >
-                          <span className={`material-symbols-outlined text-base shrink-0 mt-0.5 ${
-                            prereq.passed ? "text-emerald-600" : "text-amber-600"
-                          }`}>
-                            {prereq.passed ? "check_circle" : "cancel"}
+                ) : (
+                  claimEligibility && (
+                    <div className="space-y-3">
+                      {/* Prerequisite Checklist Cards */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {claimEligibility.prerequisites?.map((prereq) => (
+                          <div
+                            key={prereq.key}
+                            className={`p-2.5 rounded-xl border flex items-start gap-2 ${
+                              prereq.passed
+                                ? "bg-emerald-50/50 border-emerald-200 text-emerald-900"
+                                : "bg-amber-50/60 border-amber-200 text-amber-900"
+                            }`}
+                          >
+                            <span
+                              className={`material-symbols-outlined text-base shrink-0 mt-0.5 ${
+                                prereq.passed
+                                  ? "text-emerald-600"
+                                  : "text-amber-600"
+                              }`}
+                            >
+                              {prereq.passed ? "check_circle" : "cancel"}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="font-bold block text-[11px]">
+                                {prereq.title}
+                              </span>
+                              <span className="text-[11px] text-zinc-600">
+                                {prereq.message}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Duplicate Active Claim Alert */}
+                      {claimEligibility.has_active_claim && (
+                        <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2.5">
+                          <span className="material-symbols-outlined text-sky-700 text-base mt-0.5">
+                            verified
                           </span>
-                          <div className="min-w-0">
-                            <span className="font-bold block text-[11px]">{prereq.title}</span>
-                            <span className="text-[11px] text-zinc-600">{prereq.message}</span>
+                          <div className="space-y-0.5">
+                            <p className="font-bold">
+                              Active Claim Already Initiated
+                            </p>
+                            <p className="text-[11px] text-sky-800">
+                              Claim reference{" "}
+                              <span className="font-mono font-bold">
+                                {claimEligibility.existing_claim_id}
+                              </span>{" "}
+                              has already been initiated for this appointment.
+                              Duplicate active claims are prohibited.
+                            </p>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      )}
 
-                    {/* Duplicate Active Claim Alert */}
-                    {claimEligibility.has_active_claim && (
-                      <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2.5">
-                        <span className="material-symbols-outlined text-sky-700 text-base mt-0.5">verified</span>
-                        <div className="space-y-0.5">
-                          <p className="font-bold">Active Claim Already Initiated</p>
-                          <p className="text-[11px] text-sky-800">
-                            Claim reference <span className="font-mono font-bold">{claimEligibility.existing_claim_id}</span> has already been initiated for this appointment. Duplicate active claims are prohibited.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Unmet Prerequisites Alert */}
-                    {!claimEligibility.is_eligible && !claimEligibility.has_active_claim && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
-                        <p className="font-bold flex items-center gap-1.5 text-amber-950">
-                          <span className="material-symbols-outlined text-sm text-amber-600">info</span>
-                          Prerequisites Incomplete for Insurance Claim
-                        </p>
-                        <ul className="list-disc list-inside text-[11px] text-amber-800 space-y-0.5">
-                          {claimEligibility.unmet_prerequisites?.map((msg, i) => (
-                            <li key={i}>{msg}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {/* Eligible Callout & Request Button */}
-                    {claimEligibility.is_eligible && !showClaimForm && (
-                      <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-emerald-950 flex items-center gap-1">
-                            <span className="material-symbols-outlined text-sm text-emerald-600">verified</span>
-                            Consultation is Claim-Eligible
-                          </p>
-                          <p className="text-[11px] text-emerald-800">
-                            Payment verified, consultation completed, and clinical records signed.
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setShowClaimForm(true)}
-                          className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto flex items-center gap-1.5"
-                        >
-                          <span className="material-symbols-outlined text-base">receipt_long</span>
-                          <span>Request Insurance Claim</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Claim Preparation & Policy Selection Form */}
-                    {showClaimForm && (
-                      <div className="p-4 rounded-xl bg-zinc-50 border border-[#25836F]/30 space-y-4 animate-in fade-in duration-200">
-                        <div className="flex items-center justify-between pb-2 border-b border-zinc-200">
-                          <h5 className="font-bold text-xs text-zinc-900 uppercase tracking-wider">
-                            Select Health Insurance Policy
-                          </h5>
-                          <span className="font-bold text-xs text-[#185A4D]">
-                            Claim Amount: {claimEligibility.consultation_fee}
-                          </span>
-                        </div>
-
-                        {claimInitiateError && (
-                          <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                            {claimInitiateError}
+                      {/* Unmet Prerequisites Alert */}
+                      {!claimEligibility.is_eligible &&
+                        !claimEligibility.has_active_claim && (
+                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                            <p className="font-bold flex items-center gap-1.5 text-amber-950">
+                              <span className="material-symbols-outlined text-sm text-amber-600">
+                                info
+                              </span>
+                              Prerequisites Incomplete for Insurance Claim
+                            </p>
+                            <ul className="list-disc list-inside text-[11px] text-amber-800 space-y-0.5">
+                              {claimEligibility.unmet_prerequisites?.map(
+                                (msg, i) => (
+                                  <li key={i}>{msg}</li>
+                                ),
+                              )}
+                            </ul>
                           </div>
                         )}
 
-                        {patientPolicies.length === 0 ? (
-                          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-center text-xs">
-                            <p className="font-semibold text-amber-900">
-                              No active health insurance policy found on your account.
+                      {/* Eligible Callout & Request Button */}
+                      {claimEligibility.is_eligible && !showClaimForm && (
+                        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                          <div className="space-y-0.5">
+                            <p className="font-bold text-emerald-950 flex items-center gap-1">
+                              <span className="material-symbols-outlined text-sm text-emerald-600">
+                                verified
+                              </span>
+                              Consultation is Claim-Eligible
                             </p>
-                            <p className="text-[11px] text-amber-700">
-                              Please register your insurance policy and upload your card before submitting a reimbursement claim.
+                            <p className="text-[11px] text-emerald-800">
+                              Payment verified, consultation completed, and
+                              clinical records signed.
                             </p>
-                            <button
-                              type="button"
-                              onClick={() => setShowQuickAddPolicy(true)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#185A4D] rounded-xl hover:bg-[#13493E] shadow-xs cursor-pointer"
-                            >
-                              <span className="material-symbols-outlined text-sm">add_circle</span>
-                              <span>+ Add Insurance Policy</span>
-                            </button>
                           </div>
-                        ) : (
-                          <div className="space-y-3">
-                            <div className="space-y-1">
-                              <label className="block text-xs font-semibold text-zinc-700">
-                                Choose Policy <span className="text-red-500">*</span>
-                              </label>
-                              <select
-                                value={selectedPolicyId}
-                                onChange={(e) => handlePolicyChange(e.target.value)}
-                                className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-300 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D] bg-white cursor-pointer"
+
+                          <button
+                            type="button"
+                            onClick={() => setShowClaimForm(true)}
+                            className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto flex items-center gap-1.5"
+                          >
+                            <span className="material-symbols-outlined text-base">
+                              receipt_long
+                            </span>
+                            <span>Request Insurance Claim</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Claim Preparation & Policy Selection Form */}
+                      {showClaimForm && (
+                        <div className="p-4 rounded-xl bg-zinc-50 border border-[#25836F]/30 space-y-4 animate-in fade-in duration-200">
+                          <div className="flex items-center justify-between pb-2 border-b border-zinc-200">
+                            <h5 className="font-bold text-xs text-zinc-900 uppercase tracking-wider">
+                              Select Health Insurance Policy
+                            </h5>
+                            <span className="font-bold text-xs text-[#185A4D]">
+                              Claim Amount: {claimEligibility.consultation_fee}
+                            </span>
+                          </div>
+
+                          {claimInitiateError && (
+                            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                              {claimInitiateError}
+                            </div>
+                          )}
+
+                          {patientPolicies.length === 0 ? (
+                            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-center text-xs">
+                              <p className="font-semibold text-amber-900">
+                                No active health insurance policy found on your
+                                account.
+                              </p>
+                              <p className="text-[11px] text-amber-700">
+                                Please register your insurance policy and upload
+                                your card before submitting a reimbursement
+                                claim.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setShowQuickAddPolicy(true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#185A4D] rounded-xl hover:bg-[#13493E] shadow-xs cursor-pointer"
                               >
-                                {patientPolicies.map((pol) => (
-                                  <option key={pol.id} value={pol.id}>
-                                    {pol.provider_name} ({pol.policy_number_masked}) &bull; Exp: {pol.expiry_date || "N/A"}
-                                  </option>
-                                ))}
-                              </select>
+                                <span className="material-symbols-outlined text-sm">
+                                  add_circle
+                                </span>
+                                <span>+ Add Insurance Policy</span>
+                              </button>
                             </div>
-
-                            {/* Selected Policy Card Preview */}
-                            {selectedPolicyId && (() => {
-                              const sel = patientPolicies.find((p) => p.id === selectedPolicyId);
-                              if (!sel) return null;
-                              return (
-                                <div className="p-3 rounded-lg bg-white border border-zinc-200 text-xs space-y-1">
-                                  <div className="flex justify-between font-bold text-zinc-800">
-                                    <span>{sel.provider_name}</span>
-                                    <span className="font-mono text-zinc-600">{sel.policy_number_masked}</span>
-                                  </div>
-                                  <p className="text-[11px] text-zinc-500">
-                                    Policyholder: {sel.policy_holder_name} ({sel.relationship || "Self"}) &bull; Valid to {sel.expiry_date}
-                                  </p>
-                                </div>
-                              );
-                            })()}
-
-                            <div className="space-y-1">
-                              <label className="block text-xs font-semibold text-zinc-700">
-                                Claim Remarks / Additional Notes <span className="text-zinc-400 font-normal">(Optional)</span>
-                              </label>
-                              <input
-                                type="text"
-                                value={claimNotes}
-                                onChange={(e) => setClaimNotes(e.target.value)}
-                                placeholder="e.g. Follow-up consultation fee reimbursement request"
-                                className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-300 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
-                              />
-                            </div>
-
-                            {/* ======================================================= */}
-                            {/* PHASE 1 (F-01): PRE-FLIGHT CLAIM HEALTH CHECKER         */}
-                            {/* ======================================================= */}
-                            <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                  <span className="material-symbols-outlined text-teal-700 text-lg">health_and_safety</span>
-                                  <div>
-                                    <h6 className="font-bold text-xs text-teal-900 uppercase tracking-wider">
-                                      Pre-Flight Claim Health &amp; Audit Readiness
-                                    </h6>
-                                    <p className="text-[11px] text-teal-700">
-                                      Pre-submission compliance check validating documentation, fee, and coverage window.
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {preflightLoading ? (
-                                    <span className="text-[11px] text-teal-700 animate-pulse font-medium">Checking health...</span>
-                                  ) : preflightData ? (
-                                    <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                                      preflightData.readiness_score === 100
-                                        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                        : preflightData.readiness_score >= 70
-                                        ? "bg-amber-100 text-amber-800 border-amber-300"
-                                        : "bg-rose-100 text-rose-800 border-rose-300"
-                                    }`}>
-                                      {preflightData.readiness_score}% Readiness
-                                    </span>
-                                  ) : null}
-                                  <button
-                                    type="button"
-                                    onClick={() => selectedCompletedApt && loadPreflightCheck(selectedCompletedApt.id, selectedPolicyId)}
-                                    className="p-1 rounded hover:bg-teal-100 text-teal-800 cursor-pointer"
-                                    title="Re-run health check"
-                                  >
-                                    <span className="material-symbols-outlined text-base">refresh</span>
-                                  </button>
-                                </div>
+                          ) : (
+                            <div className="space-y-3">
+                              <div className="space-y-1">
+                                <label className="block text-xs font-semibold text-zinc-700">
+                                  Choose Policy{" "}
+                                  <span className="text-red-500">*</span>
+                                </label>
+                                <select
+                                  value={selectedPolicyId}
+                                  onChange={(e) =>
+                                    handlePolicyChange(e.target.value)
+                                  }
+                                  className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-300 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D] bg-white cursor-pointer"
+                                >
+                                  {patientPolicies.map((pol) => (
+                                    <option key={pol.id} value={pol.id}>
+                                      {pol.provider_name} (
+                                      {pol.policy_number_masked}) &bull; Exp:{" "}
+                                      {pol.expiry_date || "N/A"}
+                                    </option>
+                                  ))}
+                                </select>
                               </div>
 
-                              {/* Progress bar */}
-                              {preflightData && (
-                                <div className="space-y-1.5">
-                                  <div className="w-full bg-zinc-200 rounded-full h-2 overflow-hidden">
-                                    <div
-                                      className={`h-2 rounded-full transition-all duration-500 ${
-                                        preflightData.readiness_score === 100
-                                          ? "bg-emerald-600"
-                                          : preflightData.readiness_score >= 70
-                                          ? "bg-amber-500"
-                                          : "bg-rose-500"
-                                      }`}
-                                      style={{ width: `${preflightData.readiness_score}%` }}
-                                    />
-                                  </div>
-                                  <p className="text-[11px] text-zinc-700 font-medium">
-                                    {preflightData.summary_message}
-                                  </p>
-                                </div>
-                              )}
+                              {/* Selected Policy Card Preview */}
+                              {selectedPolicyId &&
+                                (() => {
+                                  const sel = patientPolicies.find(
+                                    (p) => p.id === selectedPolicyId,
+                                  );
+                                  if (!sel) return null;
+                                  return (
+                                    <div className="p-3 rounded-lg bg-white border border-zinc-200 text-xs space-y-1">
+                                      <div className="flex justify-between font-bold text-zinc-800">
+                                        <span>{sel.provider_name}</span>
+                                        <span className="font-mono text-zinc-600">
+                                          {sel.policy_number_masked}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-zinc-500">
+                                        Policyholder: {sel.policy_holder_name} (
+                                        {sel.relationship || "Self"}) &bull;
+                                        Valid to {sel.expiry_date}
+                                      </p>
+                                    </div>
+                                  );
+                                })()}
 
-                              {/* Itemized checklist */}
-                              {preflightData?.checks && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                                  {preflightData.checks.map((check) => (
-                                    <div
-                                      key={check.key}
-                                      className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
-                                        check.passed
-                                          ? "bg-white border-emerald-200 text-zinc-800"
-                                          : check.severity === "error"
-                                          ? "bg-rose-50 border-rose-200 text-rose-900"
-                                          : "bg-amber-50 border-amber-200 text-amber-900"
-                                      }`}
-                                    >
+                              <div className="space-y-1">
+                                <label className="block text-xs font-semibold text-zinc-700">
+                                  Claim Remarks / Additional Notes{" "}
+                                  <span className="text-zinc-400 font-normal">
+                                    (Optional)
+                                  </span>
+                                </label>
+                                <input
+                                  type="text"
+                                  value={claimNotes}
+                                  onChange={(e) =>
+                                    setClaimNotes(e.target.value)
+                                  }
+                                  placeholder="e.g. Follow-up consultation fee reimbursement request"
+                                  className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-300 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
+                                />
+                              </div>
+
+                              {/* ======================================================= */}
+                              {/* PHASE 1 (F-01): PRE-FLIGHT CLAIM HEALTH CHECKER         */}
+                              {/* ======================================================= */}
+                              <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-teal-700 text-lg">
+                                      health_and_safety
+                                    </span>
+                                    <div>
+                                      <h6 className="font-bold text-xs text-teal-900 uppercase tracking-wider">
+                                        Pre-Flight Claim Health &amp; Audit
+                                        Readiness
+                                      </h6>
+                                      <p className="text-[11px] text-teal-700">
+                                        Pre-submission compliance check
+                                        validating documentation, fee, and
+                                        coverage window.
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {preflightLoading ? (
+                                      <span className="text-[11px] text-teal-700 animate-pulse font-medium">
+                                        Checking health...
+                                      </span>
+                                    ) : preflightData ? (
                                       <span
-                                        className={`material-symbols-outlined text-base shrink-0 mt-0.5 ${
+                                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                                          preflightData.readiness_score === 100
+                                            ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                            : preflightData.readiness_score >=
+                                                70
+                                              ? "bg-amber-100 text-amber-800 border-amber-300"
+                                              : "bg-rose-100 text-rose-800 border-rose-300"
+                                        }`}
+                                      >
+                                        {preflightData.readiness_score}%
+                                        Readiness
+                                      </span>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        selectedCompletedApt &&
+                                        loadPreflightCheck(
+                                          selectedCompletedApt.id,
+                                          selectedPolicyId,
+                                        )
+                                      }
+                                      className="p-1 rounded hover:bg-teal-100 text-teal-800 cursor-pointer"
+                                      title="Re-run health check"
+                                    >
+                                      <span className="material-symbols-outlined text-base">
+                                        refresh
+                                      </span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Progress bar */}
+                                {preflightData && (
+                                  <div className="space-y-1.5">
+                                    <div className="w-full bg-zinc-200 rounded-full h-2 overflow-hidden">
+                                      <div
+                                        className={`h-2 rounded-full transition-all duration-500 ${
+                                          preflightData.readiness_score === 100
+                                            ? "bg-emerald-600"
+                                            : preflightData.readiness_score >=
+                                                70
+                                              ? "bg-amber-500"
+                                              : "bg-rose-500"
+                                        }`}
+                                        style={{
+                                          width: `${preflightData.readiness_score}%`,
+                                        }}
+                                      />
+                                    </div>
+                                    <p className="text-[11px] text-zinc-700 font-medium">
+                                      {preflightData.summary_message}
+                                    </p>
+                                  </div>
+                                )}
+
+                                {/* Itemized checklist */}
+                                {preflightData?.checks && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                    {preflightData.checks.map((check) => (
+                                      <div
+                                        key={check.key}
+                                        className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
                                           check.passed
-                                            ? "text-emerald-600"
+                                            ? "bg-white border-emerald-200 text-zinc-800"
                                             : check.severity === "error"
-                                            ? "text-rose-600"
+                                              ? "bg-rose-50 border-rose-200 text-rose-900"
+                                              : "bg-amber-50 border-amber-200 text-amber-900"
+                                        }`}
+                                      >
+                                        <span
+                                          className={`material-symbols-outlined text-base shrink-0 mt-0.5 ${
+                                            check.passed
+                                              ? "text-emerald-600"
+                                              : check.severity === "error"
+                                                ? "text-rose-600"
+                                                : "text-amber-600"
+                                          }`}
+                                        >
+                                          {check.passed
+                                            ? "check_circle"
+                                            : check.severity === "error"
+                                              ? "cancel"
+                                              : "warning"}
+                                        </span>
+                                        <div className="space-y-0.5 min-w-0">
+                                          <span className="font-semibold block truncate">
+                                            {check.title}
+                                          </span>
+                                          <p className="text-[11px] opacity-85 leading-tight">
+                                            {check.message}
+                                          </p>
+                                          {!check.passed &&
+                                            check.action_hint && (
+                                              <p className="text-[10px] font-medium text-teal-800 mt-1 bg-teal-100/70 px-1.5 py-0.5 rounded">
+                                                Tip: {check.action_hint}
+                                              </p>
+                                            )}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {preflightError && (
+                                  <div className="p-2 rounded bg-rose-50 text-rose-700 text-xs border border-rose-200">
+                                    {preflightError}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* ======================================================= */}
+                              {/* CHECKPOINT 7: REVIEW & SUBMIT CLAIM SECTION             */}
+                              {/* ======================================================= */}
+                              <div className="p-4 rounded-xl border border-zinc-200 bg-white space-y-3">
+                                <h6 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
+                                  <span className="material-symbols-outlined text-sm">
+                                    fact_check
+                                  </span>
+                                  Review Claim Information Before Submission
+                                </h6>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] bg-zinc-50 p-3 rounded-xl border border-zinc-200">
+                                  <div>
+                                    <span className="text-zinc-500 block">
+                                      Patient / Policyholder:
+                                    </span>
+                                    <span className="font-semibold text-zinc-800">
+                                      {selectedPolicyId
+                                        ? patientPolicies.find(
+                                            (p) => p.id === selectedPolicyId,
+                                          )?.policy_holder_name
+                                        : "N/A"}{" "}
+                                      (
+                                      {selectedPolicyId
+                                        ? patientPolicies.find(
+                                            (p) => p.id === selectedPolicyId,
+                                          )?.relationship
+                                        : "Self"}
+                                      )
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-zinc-500 block">
+                                      Selected Insurer:
+                                    </span>
+                                    <span className="font-semibold text-zinc-800">
+                                      {selectedPolicyId
+                                        ? patientPolicies.find(
+                                            (p) => p.id === selectedPolicyId,
+                                          )?.provider_name
+                                        : "None selected"}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-zinc-500 block">
+                                      Appointment Reference:
+                                    </span>
+                                    <span className="font-semibold text-zinc-800 font-mono">
+                                      {selectedCompletedApt.displayId} (
+                                      {selectedCompletedApt.doctor?.name})
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-zinc-500 block">
+                                      Consultation Fee (Actual Paid):
+                                    </span>
+                                    <span className="font-bold text-[#185A4D]">
+                                      {claimDossier?.paid_amount ||
+                                        claimEligibility.consultation_fee ||
+                                        selectedCompletedApt.fee}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-zinc-500 block">
+                                      Supporting Documents:
+                                    </span>
+                                    <span className="font-semibold text-zinc-800 flex items-center gap-1">
+                                      <span className="material-symbols-outlined text-xs text-[#185A4D]">
+                                        attach_file
+                                      </span>
+                                      {claimDossier?.total_documents_collected ||
+                                        0}{" "}
+                                      collected
+                                      {claimDossier?.mandatory_complete
+                                        ? " (Mandatory Complete)"
+                                        : " (Missing items)"}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-zinc-500 block">
+                                      Data Sharing Consent:
+                                    </span>
+                                    <span className="font-semibold text-zinc-800 flex items-center gap-1">
+                                      <span
+                                        className={`material-symbols-outlined text-xs ${
+                                          claimConsent?.is_granted &&
+                                          !claimConsent?.requires_renewal
+                                            ? "text-emerald-600"
                                             : "text-amber-600"
                                         }`}
                                       >
-                                        {check.passed ? "check_circle" : check.severity === "error" ? "cancel" : "warning"}
+                                        {claimConsent?.is_granted &&
+                                        !claimConsent?.requires_renewal
+                                          ? "verified"
+                                          : "error"}
                                       </span>
-                                      <div className="space-y-0.5 min-w-0">
-                                        <span className="font-semibold block truncate">{check.title}</span>
-                                        <p className="text-[11px] opacity-85 leading-tight">{check.message}</p>
-                                        {!check.passed && check.action_hint && (
-                                          <p className="text-[10px] font-medium text-teal-800 mt-1 bg-teal-100/70 px-1.5 py-0.5 rounded">
-                                            Tip: {check.action_hint}
-                                          </p>
-                                        )}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              {preflightError && (
-                                <div className="p-2 rounded bg-rose-50 text-rose-700 text-xs border border-rose-200">
-                                  {preflightError}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* ======================================================= */}
-                            {/* CHECKPOINT 7: REVIEW & SUBMIT CLAIM SECTION             */}
-                            {/* ======================================================= */}
-                            <div className="p-4 rounded-xl border border-zinc-200 bg-white space-y-3">
-                              <h6 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                                <span className="material-symbols-outlined text-sm">fact_check</span>
-                                Review Claim Information Before Submission
-                              </h6>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] bg-zinc-50 p-3 rounded-xl border border-zinc-200">
-                                <div>
-                                  <span className="text-zinc-500 block">Patient / Policyholder:</span>
-                                  <span className="font-semibold text-zinc-800">
-                                    {selectedPolicyId ? patientPolicies.find(p => p.id === selectedPolicyId)?.policy_holder_name : "N/A"}
-                                    {" "}({selectedPolicyId ? patientPolicies.find(p => p.id === selectedPolicyId)?.relationship : "Self"})
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-zinc-500 block">Selected Insurer:</span>
-                                  <span className="font-semibold text-zinc-800">
-                                    {selectedPolicyId ? patientPolicies.find(p => p.id === selectedPolicyId)?.provider_name : "None selected"}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-zinc-500 block">Appointment Reference:</span>
-                                  <span className="font-semibold text-zinc-800 font-mono">
-                                    {selectedCompletedApt.displayId} ({selectedCompletedApt.doctor?.name})
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-zinc-500 block">Consultation Fee (Actual Paid):</span>
-                                  <span className="font-bold text-[#185A4D]">
-                                    {claimDossier?.paid_amount || claimEligibility.consultation_fee || selectedCompletedApt.fee}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-zinc-500 block">Supporting Documents:</span>
-                                  <span className="font-semibold text-zinc-800 flex items-center gap-1">
-                                    <span className="material-symbols-outlined text-xs text-[#185A4D]">attach_file</span>
-                                    {claimDossier?.total_documents_collected || 0} collected
-                                    {claimDossier?.mandatory_complete ? " (Mandatory Complete)" : " (Missing items)"}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-zinc-500 block">Data Sharing Consent:</span>
-                                  <span className="font-semibold text-zinc-800 flex items-center gap-1">
-                                    <span className={`material-symbols-outlined text-xs ${
-                                      claimConsent?.is_granted && !claimConsent?.requires_renewal ? "text-emerald-600" : "text-amber-600"
-                                    }`}>
-                                      {claimConsent?.is_granted && !claimConsent?.requires_renewal ? "verified" : "error"}
+                                      {claimConsent?.is_granted &&
+                                      !claimConsent?.requires_renewal
+                                        ? "Explicitly Granted"
+                                        : "Not Authorized / Renewal Needed"}
                                     </span>
-                                    {claimConsent?.is_granted && !claimConsent?.requires_renewal ? "Explicitly Granted" : "Not Authorized / Renewal Needed"}
+                                  </div>
+                                </div>
+
+                                <div className="p-2.5 rounded-lg bg-sky-50 text-[11px] text-sky-900 border border-sky-100 flex items-start gap-2">
+                                  <span className="material-symbols-outlined text-sm mt-0.5 shrink-0 text-sky-700">
+                                    security
                                   </span>
+                                  <div>
+                                    <strong>
+                                      Clinic Admin Verification Workflow:{" "}
+                                    </strong>
+                                    Submitting this claim queues your records
+                                    for review by the Kaizen Care Clinic
+                                    Administration. It is not transmitted
+                                    directly to the insurer until internal
+                                    clinical and financial validation is
+                                    finalized.
+                                  </div>
                                 </div>
                               </div>
 
-                              <div className="p-2.5 rounded-lg bg-sky-50 text-[11px] text-sky-900 border border-sky-100 flex items-start gap-2">
-                                <span className="material-symbols-outlined text-sm mt-0.5 shrink-0 text-sky-700">security</span>
-                                <div>
-                                  <strong>Clinic Admin Verification Workflow: </strong>
-                                  Submitting this claim queues your records for review by the Kaizen Care Clinic Administration. It is not transmitted directly to the insurer until internal clinical and financial validation is finalized.
+                              {/* Checkpoint 7 Gating Alerts */}
+                              {(!claimDossier?.mandatory_complete ||
+                                !claimConsent?.is_granted ||
+                                claimConsent?.requires_renewal) && (
+                                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                                  <span className="font-bold block text-[11px] flex items-center gap-1.5">
+                                    <span className="material-symbols-outlined text-sm text-amber-600">
+                                      lock
+                                    </span>
+                                    Submission Disabled Until Prerequisites are
+                                    Satisfied:
+                                  </span>
+                                  <ul className="list-disc list-inside text-[11px] text-amber-800 space-y-0.5 pl-1">
+                                    {!claimDossier?.mandatory_complete && (
+                                      <li>
+                                        Mandatory clinical &amp; payment
+                                        documents are incomplete (
+                                        {claimDossier?.missing_mandatory_count ||
+                                          0}{" "}
+                                        missing).
+                                      </li>
+                                    )}
+                                    {(!claimConsent?.is_granted ||
+                                      claimConsent?.requires_renewal) && (
+                                      <li>
+                                        Explicit patient Data Sharing Consent
+                                        must be granted and authorized above.
+                                      </li>
+                                    )}
+                                  </ul>
                                 </div>
-                              </div>
-                            </div>
+                              )}
 
-                            {/* Checkpoint 7 Gating Alerts */}
-                            {(!claimDossier?.mandatory_complete || !claimConsent?.is_granted || claimConsent?.requires_renewal) && (
-                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
-                                <span className="font-bold block text-[11px] flex items-center gap-1.5">
-                                  <span className="material-symbols-outlined text-sm text-amber-600">lock</span>
-                                  Submission Disabled Until Prerequisites are Satisfied:
-                                </span>
-                                <ul className="list-disc list-inside text-[11px] text-amber-800 space-y-0.5 pl-1">
-                                  {!claimDossier?.mandatory_complete && (
-                                    <li>Mandatory clinical &amp; payment documents are incomplete ({claimDossier?.missing_mandatory_count || 0} missing).</li>
-                                  )}
-                                  {(!claimConsent?.is_granted || claimConsent?.requires_renewal) && (
-                                    <li>Explicit patient Data Sharing Consent must be granted and authorized above.</li>
-                                  )}
-                                </ul>
-                              </div>
-                            )}
-
-                            {/* Action Buttons: Save as Draft & Submit Claim */}
-                            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-zinc-200">
-                              <button
-                                type="button"
-                                onClick={() => setShowClaimForm(false)}
-                                disabled={claimSubmittingMode !== null}
-                                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-600 hover:bg-zinc-200/60 cursor-pointer self-start sm:self-auto"
-                              >
-                                Close Form
-                              </button>
-
-                              <div className="flex items-center gap-2 self-end sm:self-auto">
+                              {/* Action Buttons: Save as Draft & Submit Claim */}
+                              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-zinc-200">
                                 <button
                                   type="button"
-                                  onClick={() => handleClaimSubmitOrDraft(true)}
+                                  onClick={() => setShowClaimForm(false)}
                                   disabled={claimSubmittingMode !== null}
-                                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-600 hover:bg-zinc-200/60 cursor-pointer self-start sm:self-auto"
                                 >
-                                  {claimSubmittingMode === "draft" && (
-                                    <span className="w-3.5 h-3.5 border-2 border-zinc-400 border-t-zinc-700 rounded-full animate-spin" />
-                                  )}
-                                  <span className="material-symbols-outlined text-xs">save</span>
-                                  <span>Save as Draft</span>
+                                  Close Form
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleClaimSubmitOrDraft(false)}
-                                  disabled={
-                                    claimSubmittingMode !== null ||
-                                    !claimDossier?.mandatory_complete ||
-                                    !claimConsent?.is_granted ||
-                                    claimConsent?.requires_renewal
-                                  }
-                                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] shadow-sm transition cursor-pointer flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
-                                  title={
-                                    !claimDossier?.mandatory_complete || !claimConsent?.is_granted || claimConsent?.requires_renewal
-                                      ? "Complete mandatory records and grant consent to enable submission"
-                                      : "Submit claim for Clinic Admin verification"
-                                  }
-                                >
-                                  {claimSubmittingMode === "submit" && (
-                                    <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                  )}
-                                  <span className="material-symbols-outlined text-xs">send</span>
-                                  <span>Submit Claim</span>
-                                </button>
+                                <div className="flex items-center gap-2 self-end sm:self-auto">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleClaimSubmitOrDraft(true)
+                                    }
+                                    disabled={claimSubmittingMode !== null}
+                                    className="px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    {claimSubmittingMode === "draft" && (
+                                      <span className="w-3.5 h-3.5 border-2 border-zinc-400 border-t-zinc-700 rounded-full animate-spin" />
+                                    )}
+                                    <span className="material-symbols-outlined text-xs">
+                                      save
+                                    </span>
+                                    <span>Save as Draft</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleClaimSubmitOrDraft(false)
+                                    }
+                                    disabled={
+                                      claimSubmittingMode !== null ||
+                                      !claimDossier?.mandatory_complete ||
+                                      !claimConsent?.is_granted ||
+                                      claimConsent?.requires_renewal
+                                    }
+                                    className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] shadow-sm transition cursor-pointer flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                                    title={
+                                      !claimDossier?.mandatory_complete ||
+                                      !claimConsent?.is_granted ||
+                                      claimConsent?.requires_renewal
+                                        ? "Complete mandatory records and grant consent to enable submission"
+                                        : "Submit claim for Clinic Admin verification"
+                                    }
+                                  >
+                                    {claimSubmittingMode === "submit" && (
+                                      <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                    )}
+                                    <span className="material-symbols-outlined text-xs">
+                                      send
+                                    </span>
+                                    <span>Submit Claim</span>
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
                 )}
               </div>
             </div>
@@ -3064,8 +3724,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
           <div className="w-full max-w-lg rounded-2xl bg-white border border-zinc-200 shadow-2xl p-6 space-y-4 my-8">
             <div className="flex items-center justify-between pb-2 border-b border-zinc-200">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#185A4D] text-xl">add_circle</span>
-                <h4 className="font-bold text-sm text-zinc-900">Add Insurance Policy</h4>
+                <span className="material-symbols-outlined text-[#185A4D] text-xl">
+                  add_circle
+                </span>
+                <h4 className="font-bold text-sm text-zinc-900">
+                  Add Insurance Policy
+                </h4>
               </div>
               <button
                 type="button"
@@ -3076,7 +3740,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
               </button>
             </div>
 
-            <form onSubmit={handleQuickAddPolicySubmit} className="space-y-3 text-xs">
+            <form
+              onSubmit={handleQuickAddPolicySubmit}
+              className="space-y-3 text-xs"
+            >
               {quickAddError && (
                 <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
                   {quickAddError}
@@ -3089,7 +3756,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 </label>
                 <select
                   value={quickAddForm.provider_id}
-                  onChange={(e) => setQuickAddForm({ ...quickAddForm, provider_id: e.target.value })}
+                  onChange={(e) =>
+                    setQuickAddForm({
+                      ...quickAddForm,
+                      provider_id: e.target.value,
+                    })
+                  }
                   required
                   className="w-full px-3 py-2 rounded-xl border border-zinc-300 focus:outline-none focus:border-[#185A4D] bg-white"
                 >
@@ -3104,21 +3776,35 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="block font-semibold text-zinc-700">Policy Number *</label>
+                  <label className="block font-semibold text-zinc-700">
+                    Policy Number *
+                  </label>
                   <input
                     type="text"
                     value={quickAddForm.policy_number}
-                    onChange={(e) => setQuickAddForm({ ...quickAddForm, policy_number: e.target.value })}
+                    onChange={(e) =>
+                      setQuickAddForm({
+                        ...quickAddForm,
+                        policy_number: e.target.value,
+                      })
+                    }
                     required
                     className="w-full px-3 py-1.5 rounded-xl border border-zinc-300 focus:border-[#185A4D]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block font-semibold text-zinc-700">Policyholder Name *</label>
+                  <label className="block font-semibold text-zinc-700">
+                    Policyholder Name *
+                  </label>
                   <input
                     type="text"
                     value={quickAddForm.policy_holder_name}
-                    onChange={(e) => setQuickAddForm({ ...quickAddForm, policy_holder_name: e.target.value })}
+                    onChange={(e) =>
+                      setQuickAddForm({
+                        ...quickAddForm,
+                        policy_holder_name: e.target.value,
+                      })
+                    }
                     required
                     className="w-full px-3 py-1.5 rounded-xl border border-zinc-300 focus:border-[#185A4D]"
                   />
@@ -3127,21 +3813,35 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="block font-semibold text-zinc-700">Start Date *</label>
+                  <label className="block font-semibold text-zinc-700">
+                    Start Date *
+                  </label>
                   <input
                     type="date"
                     value={quickAddForm.start_date}
-                    onChange={(e) => setQuickAddForm({ ...quickAddForm, start_date: e.target.value })}
+                    onChange={(e) =>
+                      setQuickAddForm({
+                        ...quickAddForm,
+                        start_date: e.target.value,
+                      })
+                    }
                     required
                     className="w-full px-3 py-1.5 rounded-xl border border-zinc-300"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block font-semibold text-zinc-700">Expiry Date *</label>
+                  <label className="block font-semibold text-zinc-700">
+                    Expiry Date *
+                  </label>
                   <input
                     type="date"
                     value={quickAddForm.expiry_date}
-                    onChange={(e) => setQuickAddForm({ ...quickAddForm, expiry_date: e.target.value })}
+                    onChange={(e) =>
+                      setQuickAddForm({
+                        ...quickAddForm,
+                        expiry_date: e.target.value,
+                      })
+                    }
                     required
                     className="w-full px-3 py-1.5 rounded-xl border border-zinc-300"
                   />
@@ -3149,7 +3849,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
               </div>
 
               <div className="space-y-1 pt-1">
-                <label className="block font-semibold text-zinc-700">Insurance Card File (PDF/JPG/PNG) *</label>
+                <label className="block font-semibold text-zinc-700">
+                  Insurance Card File (PDF/JPG/PNG) *
+                </label>
                 <input
                   type="file"
                   accept=".pdf,.jpg,.jpeg,.png"
@@ -3193,11 +3895,13 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   {previewDoc.contentType?.includes("pdf")
                     ? "picture_as_pdf"
                     : previewDoc.contentType?.includes("image")
-                    ? "image"
-                    : "description"}
+                      ? "image"
+                      : "description"}
                 </span>
                 <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-zinc-900 truncate">{previewDoc.name}</h3>
+                  <h3 className="text-sm font-bold text-zinc-900 truncate">
+                    {previewDoc.name}
+                  </h3>
                   <p className="text-[11px] text-zinc-500">
                     Secure In-Memory Preview &bull; {previewDoc.contentType}
                   </p>
@@ -3209,7 +3913,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   onClick={handleClosePreview}
                   className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-lg">close</span>
+                  <span className="material-symbols-outlined text-lg">
+                    close
+                  </span>
                 </button>
               </div>
             </div>
@@ -3261,14 +3967,18 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="w-8 h-8 rounded-lg bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-lg">gavel</span>
+                  <span className="material-symbols-outlined text-lg">
+                    gavel
+                  </span>
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-zinc-900 truncate">
-                    {consentLegalDoc?.document_title || "Insurance Data Sharing Consent Agreement"}
+                    {consentLegalDoc?.document_title ||
+                      "Insurance Data Sharing Consent Agreement"}
                   </h3>
                   <p className="text-[11px] text-zinc-500">
-                    Version {consentLegalDoc?.version || "1.0"} &bull; Legal and Regulatory Terms
+                    Version {consentLegalDoc?.version || "1.0"} &bull; Legal and
+                    Regulatory Terms
                   </p>
                 </div>
               </div>
@@ -3286,20 +3996,29 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
               {consentLegalDocLoading ? (
                 <div className="p-8 text-center text-[#577877] space-y-2">
                   <div className="w-6 h-6 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                  <p className="text-xs font-semibold">Loading official consent agreement definition...</p>
+                  <p className="text-xs font-semibold">
+                    Loading official consent agreement definition...
+                  </p>
                 </div>
               ) : consentLegalDoc ? (
                 <div className="space-y-4">
                   {/* Summary Statement */}
                   <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#25836F]/20 text-[11px] text-[#185A4D] leading-relaxed">
-                    <p className="font-semibold mb-1">Standard Patient Authorization:</p>
-                    <p className="italic">{consentLegalDoc.standard_consent_statement}</p>
+                    <p className="font-semibold mb-1">
+                      Standard Patient Authorization:
+                    </p>
+                    <p className="italic">
+                      {consentLegalDoc.standard_consent_statement}
+                    </p>
                   </div>
 
                   {/* Sections */}
                   <div className="space-y-3">
                     {consentLegalDoc.sections?.map((section) => (
-                      <div key={section.section_number} className="p-3.5 rounded-xl border border-zinc-200 bg-white space-y-1">
+                      <div
+                        key={section.section_number}
+                        className="p-3.5 rounded-xl border border-zinc-200 bg-white space-y-1"
+                      >
                         <h5 className="font-bold text-xs text-[#185A4D] flex items-center gap-1.5">
                           <span className="w-5 h-5 rounded-full bg-[#F0F5F7] text-[#185A4D] text-[10px] flex items-center justify-center font-mono">
                             {section.section_number}
@@ -3315,12 +4034,20 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                   {/* Statutory & Privacy Notice */}
                   <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-[10px] text-zinc-500 space-y-1">
-                    <p><strong>Tenant Isolation: </strong>{consentLegalDoc.tenant_isolation_notice}</p>
-                    <p><strong>Statutory Compliance: </strong>{consentLegalDoc.statutory_notice}</p>
+                    <p>
+                      <strong>Tenant Isolation: </strong>
+                      {consentLegalDoc.tenant_isolation_notice}
+                    </p>
+                    <p>
+                      <strong>Statutory Compliance: </strong>
+                      {consentLegalDoc.statutory_notice}
+                    </p>
                   </div>
                 </div>
               ) : (
-                <p className="text-zinc-500 text-center">Unable to load consent agreement.</p>
+                <p className="text-zinc-500 text-center">
+                  Unable to load consent agreement.
+                </p>
               )}
             </div>
 
@@ -3345,7 +4072,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         <div className="fixed inset-0 z-60 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-zinc-200 overflow-hidden my-6 p-6 space-y-5 animate-in fade-in zoom-in-95 duration-200 text-center">
             <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-100">
-              <span className="material-symbols-outlined text-3xl">task_alt</span>
+              <span className="material-symbols-outlined text-3xl">
+                task_alt
+              </span>
             </div>
 
             <div className="space-y-1.5">
@@ -3353,7 +4082,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 Claim Submitted Successfully
               </h3>
               <p className="text-xs text-zinc-600 leading-relaxed">
-                Your post-consultation reimbursement claim has been generated and dispatched to the Clinic Admin audit queue.
+                Your post-consultation reimbursement claim has been generated
+                and dispatched to the Clinic Admin audit queue.
               </p>
             </div>
 
@@ -3367,12 +4097,15 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
               <div className="flex justify-between items-center">
                 <span className="text-zinc-500">Initial Status:</span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                  {submissionSuccessData.status_label || "Pending Document Verification"}
+                  {submissionSuccessData.status_label ||
+                    "Pending Document Verification"}
                 </span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-zinc-500">Audit Workflow:</span>
-                <span className="font-semibold text-zinc-700">Internal Clinic Admin Review</span>
+                <span className="font-semibold text-zinc-700">
+                  Internal Clinic Admin Review
+                </span>
               </div>
               <div className="pt-1 text-[11px] text-zinc-500 leading-relaxed border-t border-[#25836F]/10">
                 {submissionSuccessData.next_step}
@@ -3401,7 +4134,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 }}
                 className="w-full sm:w-auto px-5 py-2 text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] rounded-xl shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
               >
-                <span className="material-symbols-outlined text-sm">receipt_long</span>
+                <span className="material-symbols-outlined text-sm">
+                  receipt_long
+                </span>
                 <span>View in My Insurance</span>
               </button>
             </div>
@@ -3411,6 +4146,3 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     </div>
   );
 }
-
-
-

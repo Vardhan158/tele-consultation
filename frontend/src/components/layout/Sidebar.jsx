@@ -18,7 +18,11 @@ const roleNavigation = {
   ],
   doctor: [
     { id: "doctor-dashboard", label: "Dashboard", icon: "grid_view" },
-    { id: "doctor-appointments", label: "Appointments", icon: "calendar_month" },
+    {
+      id: "doctor-appointments",
+      label: "Appointments",
+      icon: "calendar_month",
+    },
     { id: "doctor-patients", label: "Patients", icon: "groups" },
     { id: "doctor-availability", label: "Availability", icon: "schedule" },
     { id: "doctor-settings", label: "Settings", icon: "tune" },
@@ -27,34 +31,74 @@ const roleNavigation = {
   clinic_admin: [
     { id: "clinic-overview", label: "Overview", icon: "dashboard" },
     { id: "clinic-doctors", label: "Doctors", icon: "badge" },
-    { id: "clinic-services", label: "Services & fees", icon: "medical_services" },
+    {
+      id: "clinic-services",
+      label: "Services & fees",
+      icon: "medical_services",
+    },
     { id: "clinic-schedules", label: "Schedules", icon: "schedule" },
-    { id: "clinic-appointments", label: "Appointments", icon: "calendar_month" },
+    {
+      id: "clinic-appointments",
+      label: "Appointments",
+      icon: "calendar_month",
+    },
     { id: "clinic-payments", label: "Payments", icon: "payments" },
-    { id: "clinic-insurance", label: "Insurance Management", icon: "health_and_safety" },
+    {
+      id: "clinic-insurance",
+      label: "Insurance Management",
+      icon: "health_and_safety",
+    },
     { id: "clinic-reports", label: "Reports", icon: "analytics" },
     { id: "clinic-audit", label: "Audit logs", icon: "history_edu" },
-    { id: "clinic-support-staff", label: "Support staff", icon: "support_agent" },
-    { id: "clinic-secops", label: "Security & Operations", icon: "shield_person" },
+    {
+      id: "clinic-support-staff",
+      label: "Support staff",
+      icon: "support_agent",
+    },
+    {
+      id: "clinic-secops",
+      label: "Security & Operations",
+      icon: "shield_person",
+    },
     { id: "clinic-settings", label: "Clinic settings", icon: "settings" },
     { id: "support", label: "Help & support", icon: "headset_mic" },
   ],
   secops: [
     { id: "secops-health", label: "System Health", icon: "monitor_heart" },
-    { id: "secops-security", label: "Security Monitoring", icon: "shield_lock" },
+    {
+      id: "secops-security",
+      label: "Security Monitoring",
+      icon: "shield_lock",
+    },
     { id: "secops-audit", label: "Audit Logs", icon: "policy" },
     { id: "secops-incidents", label: "Incident Management", icon: "warning" },
     { id: "secops-providers", label: "Provider Outages", icon: "cloud_sync" },
-    { id: "secops-backups", label: "Backup & Recovery", icon: "settings_backup_restore" },
-    { id: "secops-alerts", label: "Operational Alerts", icon: "notifications_active" },
+    {
+      id: "secops-backups",
+      label: "Backup & Recovery",
+      icon: "settings_backup_restore",
+    },
+    {
+      id: "secops-alerts",
+      label: "Operational Alerts",
+      icon: "notifications_active",
+    },
   ],
   support: [
     { id: "support-overview", label: "Live Operations", icon: "grid_view" },
     { id: "support-patients", label: "Patient Support", icon: "groups" },
     { id: "support-doctors", label: "Doctor Roster", icon: "badge" },
-    { id: "support-appointments", label: "Appointments", icon: "calendar_month" },
+    {
+      id: "support-appointments",
+      label: "Appointments",
+      icon: "calendar_month",
+    },
     { id: "support-payments", label: "Payments & Refunds", icon: "payments" },
-    { id: "support-video", label: "Video Diagnostics", icon: "video_camera_front" },
+    {
+      id: "support-video",
+      label: "Video Diagnostics",
+      icon: "video_camera_front",
+    },
     { id: "support-tickets", label: "Support Desk", icon: "headset_mic" },
   ],
 };
@@ -71,7 +115,12 @@ export default function Sidebar({
   onCloseMobile,
   patient,
 }) {
-  const role = patient?.role === "doctor" || patient?.role === "clinic_admin" || patient?.role === "support" ? patient.role : "patient";
+  const role =
+    patient?.role === "doctor" ||
+    patient?.role === "clinic_admin" ||
+    patient?.role === "support"
+      ? patient.role
+      : "patient";
   const isDoctor = role === "doctor";
   const isAdmin = role === "clinic_admin";
   const navigation = roleNavigation[role];
@@ -85,7 +134,15 @@ export default function Sidebar({
       <div className="flex items-center justify-between pb-6">
         <div
           className="flex items-center gap-3 cursor-pointer group min-w-0"
-          onClick={() => onSelectTab(isAdmin ? "clinic-overview" : isDoctor ? "doctor-dashboard" : "dashboard")}
+          onClick={() =>
+            onSelectTab(
+              isAdmin
+                ? "clinic-overview"
+                : isDoctor
+                  ? "doctor-dashboard"
+                  : "dashboard",
+            )
+          }
         >
           <div className="w-10 h-10 rounded-xl bg-[#F0F5F7] flex items-center justify-center text-[#185A4D] shadow-sm shrink-0">
             <svg
@@ -115,7 +172,11 @@ export default function Sidebar({
               Kaizen Care
             </span>
             <span className="text-[10px] text-[#F0F5F7]/80 tracking-widest uppercase font-semibold mt-0.5 truncate">
-              {isAdmin ? "Clinic Admin Workspace" : isDoctor ? "Doctor Portal" : "Patient Portal"}
+              {isAdmin
+                ? "Clinic Admin Workspace"
+                : isDoctor
+                  ? "Doctor Portal"
+                  : "Patient Portal"}
             </span>
           </div>
         </div>
@@ -132,7 +193,10 @@ export default function Sidebar({
       </div>
 
       {/* Main Navigation Links */}
-      <nav aria-label={`${role.replace("_", " ")} navigation`} className="space-y-1">
+      <nav
+        aria-label={`${role.replace("_", " ")} navigation`}
+        className="space-y-1"
+      >
         {navigation.map((item) => {
           const isActive = activeTab === item.id;
           return (
@@ -172,35 +236,39 @@ export default function Sidebar({
           {secondaryNavItems
             .filter((item) => !(isDoctor && item.id === "settings"))
             .map((item) => {
-              const isActive = activeTab === item.id || (isDoctor && item.id === "settings" && activeTab === "doctor-settings");
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => {
-                  onSelectTab(item.id);
-                  if (onCloseMobile) onCloseMobile();
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 text-left rounded-xl transition-all text-xs font-medium cursor-pointer ${
-                  isActive
-                    ? "bg-[#F0F5F7] text-[#185A4D] font-bold shadow-xs"
-                    : "text-[#F0F5F7]/85 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`material-symbols-outlined text-[19px] shrink-0 ${
-                      isActive ? "!text-[#185A4D]" : "!text-[#F0F5F7]/80"
-                    }`}
-                  >
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
-                </div>
-              </button>
-            );
-          })}
+              const isActive =
+                activeTab === item.id ||
+                (isDoctor &&
+                  item.id === "settings" &&
+                  activeTab === "doctor-settings");
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    if (onCloseMobile) onCloseMobile();
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2 text-left rounded-xl transition-all text-xs font-medium cursor-pointer ${
+                    isActive
+                      ? "bg-[#F0F5F7] text-[#185A4D] font-bold shadow-xs"
+                      : "text-[#F0F5F7]/85 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`material-symbols-outlined text-[19px] shrink-0 ${
+                        isActive ? "!text-[#185A4D]" : "!text-[#F0F5F7]/80"
+                      }`}
+                    >
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                  </div>
+                </button>
+              );
+            })}
         </nav>
       )}
 

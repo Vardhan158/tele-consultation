@@ -37,14 +37,19 @@ export default function ServiceFeeConfigTab() {
             ? doctorRes.filter(
                 (doctor) =>
                   doctor.active &&
-                  (doctor.approval_status === "approved" || doctor.approved_for_consultation),
+                  (doctor.approval_status === "approved" ||
+                    doctor.approved_for_consultation),
               )
             : [],
         );
-        if (settingsRes?.appointment_types && Array.isArray(settingsRes.appointment_types)) {
+        if (
+          settingsRes?.appointment_types &&
+          Array.isArray(settingsRes.appointment_types)
+        ) {
           const parsed = settingsRes.appointment_types
             .flatMap((item) => {
-              if (typeof item === "string") return item.split(",").map((s) => s.trim());
+              if (typeof item === "string")
+                return item.split(",").map((s) => s.trim());
               const label = item?.label || item?.name || "";
               return label.split(",").map((s) => s.trim());
             })
@@ -77,7 +82,8 @@ export default function ServiceFeeConfigTab() {
       active: true,
       effective_date: new Date().toISOString().split("T")[0],
       assigned_doctors: doctors.length > 0 ? [doctors[0].id] : [],
-      appointment_types: appointmentTypes.length > 0 ? [appointmentTypes[0]] : [],
+      appointment_types:
+        appointmentTypes.length > 0 ? [appointmentTypes[0]] : [],
     });
     setEditingService({});
   };
@@ -86,9 +92,11 @@ export default function ServiceFeeConfigTab() {
     setDoctorSearch("");
     let parsedTypes = [];
     if (Array.isArray(srv.appointment_types)) {
-      parsedTypes = srv.appointment_types.flatMap((item) =>
-        typeof item === "string" ? item.split(",").map((s) => s.trim()) : [],
-      ).filter(Boolean);
+      parsedTypes = srv.appointment_types
+        .flatMap((item) =>
+          typeof item === "string" ? item.split(",").map((s) => s.trim()) : [],
+        )
+        .filter(Boolean);
     }
 
     setForm({
@@ -100,9 +108,13 @@ export default function ServiceFeeConfigTab() {
       base_fee: srv.base_fee ?? 0,
       platform_fee: srv.platform_fee ?? 0,
       active: srv.active ?? true,
-      effective_date: srv.effective_date || new Date().toISOString().split("T")[0],
-      assigned_doctors: Array.isArray(srv.assigned_doctors) ? srv.assigned_doctors : [],
-      appointment_types: parsedTypes.length > 0 ? [...new Set(parsedTypes)] : [],
+      effective_date:
+        srv.effective_date || new Date().toISOString().split("T")[0],
+      assigned_doctors: Array.isArray(srv.assigned_doctors)
+        ? srv.assigned_doctors
+        : [],
+      appointment_types:
+        parsedTypes.length > 0 ? [...new Set(parsedTypes)] : [],
     });
     setEditingService(srv);
   };
@@ -130,7 +142,10 @@ export default function ServiceFeeConfigTab() {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.assigned_doctors || form.assigned_doctors.length === 0) {
-      showToast("Please assign at least one clinician to this service.", "warning");
+      showToast(
+        "Please assign at least one clinician to this service.",
+        "warning",
+      );
       return;
     }
 
@@ -144,7 +159,10 @@ export default function ServiceFeeConfigTab() {
         assigned_doctors: form.assigned_doctors,
         appointment_types: form.appointment_types,
       });
-      showToast("Service configuration & fees updated successfully.", "success");
+      showToast(
+        "Service configuration & fees updated successfully.",
+        "success",
+      );
       setEditingService(null);
       loadServices();
     } catch (err) {
@@ -159,7 +177,10 @@ export default function ServiceFeeConfigTab() {
     setDeleting(true);
     try {
       await adminApi.deleteService(deleteTarget.id);
-      showToast("Clinical service configuration deleted successfully.", "success");
+      showToast(
+        "Clinical service configuration deleted successfully.",
+        "success",
+      );
       setDeleteTarget(null);
       loadServices();
     } catch (err) {
@@ -189,14 +210,17 @@ export default function ServiceFeeConfigTab() {
               Clinical Services &amp; Pricing
             </h1>
             <p className="text-xs text-teal-100/90 sm:text-sm leading-relaxed max-w-xl">
-              Configure consultation services, appointment durations, platform fees, and pricing policies.
+              Configure consultation services, appointment durations, platform
+              fees, and pricing policies.
             </p>
           </div>
 
           <div className="relative z-10 flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-3 shrink-0">
             <div className="relative flex items-center gap-3 rounded-2xl bg-white/10 p-3.5 backdrop-blur-md border border-white/20 shadow-lg min-w-[210px]">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-400/20 text-teal-300 border border-teal-300/30">
-                <span className="material-symbols-outlined text-xl">medical_services</span>
+                <span className="material-symbols-outlined text-xl">
+                  medical_services
+                </span>
               </div>
               <div>
                 <div className="text-xl font-extrabold text-white leading-tight">
@@ -241,7 +265,8 @@ export default function ServiceFeeConfigTab() {
 
             <div className="rounded-xl bg-rose-50/70 p-4 border border-rose-200/80 text-xs space-y-2 text-[#162623]">
               <p className="font-bold text-rose-900">
-                Are you sure you want to permanently delete this clinical service configuration?
+                Are you sure you want to permanently delete this clinical
+                service configuration?
               </p>
               <div className="pt-1.5 space-y-1 text-[#577877]">
                 <div>
@@ -255,7 +280,8 @@ export default function ServiceFeeConfigTab() {
                 <div>
                   <strong className="text-[#162623]">Total Charge:</strong>{" "}
                   {deleteTarget.currency === "USD" ? "$" : "₹"}
-                  {(deleteTarget.base_fee || 0) + (deleteTarget.platform_fee || 0)}
+                  {(deleteTarget.base_fee || 0) +
+                    (deleteTarget.platform_fee || 0)}
                 </div>
               </div>
             </div>
@@ -287,7 +313,9 @@ export default function ServiceFeeConfigTab() {
           <div className="care-card max-h-[90vh] max-w-2xl w-full overflow-y-auto no-scrollbar p-6 space-y-4 shadow-2xl border border-[#25836F]/30">
             <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
               <h3 className="text-base font-bold text-[#162623]">
-                {form.id ? `Edit Clinical Service #${form.id}` : "Create New Clinical Service"}
+                {form.id
+                  ? `Edit Clinical Service #${form.id}`
+                  : "Create New Clinical Service"}
               </h3>
               <button
                 onClick={() => setEditingService(null)}
@@ -299,7 +327,9 @@ export default function ServiceFeeConfigTab() {
 
             <form onSubmit={handleSave} className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Service Name</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Service Name
+                </label>
                 <input
                   required
                   type="text"
@@ -311,35 +341,47 @@ export default function ServiceFeeConfigTab() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Specialty</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Specialty
+                </label>
                 <input
                   required
                   type="text"
                   value={form.specialty}
-                  onChange={(e) => setForm({ ...form, specialty: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, specialty: e.target.value })
+                  }
                   placeholder="e.g. Cardiology"
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs focus:border-[#25836F] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Duration (Minutes)</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Duration (Minutes)
+                </label>
                 <input
                   required
                   type="number"
                   min="10"
                   max="240"
                   value={form.duration_minutes}
-                  onChange={(e) => setForm({ ...form, duration_minutes: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, duration_minutes: e.target.value })
+                  }
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs focus:border-[#25836F] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Currency</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Currency
+                </label>
                 <select
                   value={form.currency}
-                  onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, currency: e.target.value })
+                  }
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs bg-white focus:border-[#25836F] focus:outline-none"
                 >
                   <option value="INR">INR (₹)</option>
@@ -348,45 +390,61 @@ export default function ServiceFeeConfigTab() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Base Consultation Fee</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Base Consultation Fee
+                </label>
                 <input
                   required
                   type="number"
                   min="0"
                   value={form.base_fee}
-                  onChange={(e) => setForm({ ...form, base_fee: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, base_fee: e.target.value })
+                  }
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs focus:border-[#25836F] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Platform Fee</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Platform Fee
+                </label>
                 <input
                   required
                   type="number"
                   min="0"
                   value={form.platform_fee}
-                  onChange={(e) => setForm({ ...form, platform_fee: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, platform_fee: e.target.value })
+                  }
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs focus:border-[#25836F] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Effective Date</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Effective Date
+                </label>
                 <input
                   required
                   type="date"
                   value={form.effective_date}
-                  onChange={(e) => setForm({ ...form, effective_date: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, effective_date: e.target.value })
+                  }
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs focus:border-[#25836F] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#162623]">Status</label>
+                <label className="block text-xs font-semibold text-[#162623]">
+                  Status
+                </label>
                 <select
                   value={form.active ? "true" : "false"}
-                  onChange={(e) => setForm({ ...form, active: e.target.value === "true" })}
+                  onChange={(e) =>
+                    setForm({ ...form, active: e.target.value === "true" })
+                  }
                   className="mt-1 w-full rounded-xl border border-[#577877]/25 px-3 py-2 text-xs bg-white focus:border-[#25836F] focus:outline-none"
                 >
                   <option value="true">Active &amp; Available</option>
@@ -418,7 +476,9 @@ export default function ServiceFeeConfigTab() {
 
                 <div className="space-y-1.5 max-h-36 overflow-y-auto no-scrollbar p-1">
                   {doctors.length === 0 ? (
-                    <div className="text-xs text-[#577877] p-2 text-center">No active clinicians available.</div>
+                    <div className="text-xs text-[#577877] p-2 text-center">
+                      No active clinicians available.
+                    </div>
                   ) : (
                     doctors
                       .filter((doctor) =>
@@ -427,7 +487,9 @@ export default function ServiceFeeConfigTab() {
                           .includes(doctorSearch.toLowerCase()),
                       )
                       .map((doctor, idx) => {
-                        const isSelected = form.assigned_doctors.includes(doctor.id);
+                        const isSelected = form.assigned_doctors.includes(
+                          doctor.id,
+                        );
                         return (
                           <div
                             key={`${doctor.id}-${idx}`}
@@ -537,14 +599,21 @@ export default function ServiceFeeConfigTab() {
       {/* Services Table */}
       {loading ? (
         <div className="flex h-48 items-center justify-center text-[#577877]">
-          <span className="material-symbols-outlined animate-spin text-3xl">sync</span>
+          <span className="material-symbols-outlined animate-spin text-3xl">
+            sync
+          </span>
         </div>
       ) : services.length === 0 ? (
         <div className="care-card p-12 text-center text-[#577877] space-y-3">
-          <span className="material-symbols-outlined text-4xl">medical_services</span>
-          <p className="text-base font-bold text-[#162623]">No Clinical Services Configured</p>
+          <span className="material-symbols-outlined text-4xl">
+            medical_services
+          </span>
+          <p className="text-base font-bold text-[#162623]">
+            No Clinical Services Configured
+          </p>
           <p className="text-xs max-w-md mx-auto text-[#577877]">
-            There are no service fee structures configured in the database. Click below to add a new clinical service fee.
+            There are no service fee structures configured in the database.
+            Click below to add a new clinical service fee.
           </p>
           <button
             onClick={openNewService}
@@ -571,24 +640,38 @@ export default function ServiceFeeConfigTab() {
             </thead>
             <tbody className="divide-y divide-[#577877]/15">
               {services.map((srv, idx) => (
-                <tr key={`${srv.id || 'srv'}-${idx}`} className="hover:bg-[#F0F5F7]/50">
+                <tr
+                  key={`${srv.id || "srv"}-${idx}`}
+                  className="hover:bg-[#F0F5F7]/50"
+                >
                   <td className="p-3 font-bold text-[#162623]">{srv.name}</td>
-                  <td className="p-3 text-[#25836F] font-semibold">{srv.specialty}</td>
-                  <td className="p-3 text-[#577877]">{srv.duration_minutes || 30} mins</td>
-                  <td className="p-3 font-semibold text-[#162623]">
-                    {srv.currency === "USD" ? "$" : "₹"}{srv.base_fee}
+                  <td className="p-3 text-[#25836F] font-semibold">
+                    {srv.specialty}
                   </td>
                   <td className="p-3 text-[#577877]">
-                    {srv.currency === "USD" ? "$" : "₹"}{srv.platform_fee}
+                    {srv.duration_minutes || 30} mins
+                  </td>
+                  <td className="p-3 font-semibold text-[#162623]">
+                    {srv.currency === "USD" ? "$" : "₹"}
+                    {srv.base_fee}
+                  </td>
+                  <td className="p-3 text-[#577877]">
+                    {srv.currency === "USD" ? "$" : "₹"}
+                    {srv.platform_fee}
                   </td>
                   <td className="p-3 font-bold text-[#25836F]">
-                    {srv.currency === "USD" ? "$" : "₹"}{(srv.base_fee || 0) + (srv.platform_fee || 0)}
+                    {srv.currency === "USD" ? "$" : "₹"}
+                    {(srv.base_fee || 0) + (srv.platform_fee || 0)}
                   </td>
-                  <td className="p-3 text-[#577877]">{srv.effective_date || "2026-01-01"}</td>
+                  <td className="p-3 text-[#577877]">
+                    {srv.effective_date || "2026-01-01"}
+                  </td>
                   <td className="p-3">
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                        srv.active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                        srv.active
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-red-100 text-red-800"
                       }`}
                     >
                       {srv.active ? "Active" : "Inactive"}

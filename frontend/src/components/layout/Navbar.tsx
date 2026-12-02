@@ -1,14 +1,19 @@
 import { useEffect, useState, useRef, Suspense } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import DoctorRegistrationScreen from "../auth/DoctorRegistrationScreen";
-import { authApi, patientApi, notificationApi, adminNotificationApi } from "../../lib/api";
+import {
+  authApi,
+  patientApi,
+  notificationApi,
+  adminNotificationApi,
+} from "../../lib/api";
 
 const PUBLIC_NAV_LINKS = [
   { label: "Home", path: "/" },
   { label: "Find Doctors", path: "/find-doctors" },
-  { label: "Services", path: "/services", sectionId: "services" },
-  { label: "About Us", path: "/about-us", sectionId: "about" },
-  { label: "FAQs", path: "/faqs" },
+  { label: "Services", path: "/#services", sectionId: "services" },
+  { label: "About Us", path: "/#about", sectionId: "about" },
+  { label: "FAQs", path: "/#faqs", sectionId: "faqs" },
   { label: "Contact", path: "/contact" },
 ];
 
@@ -80,7 +85,9 @@ export default function Navbar() {
       .list()
       .then((items) => {
         if (Array.isArray(items)) {
-          const unread = items.filter((n: any) => !n.read_at && n.status !== "read");
+          const unread = items.filter(
+            (n: any) => !n.read_at && n.status !== "read",
+          );
           setUnreadCount(unread.length);
         }
       })
@@ -89,7 +96,8 @@ export default function Navbar() {
 
   useEffect(() => {
     const handleScroll = () => {
-      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      const scrollTop =
+        window.scrollY || document.documentElement.scrollTop || 0;
       setIsScrolled(scrollTop > 20);
     };
     handleScroll();
@@ -110,7 +118,10 @@ export default function Navbar() {
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node)
+      ) {
         setProfileOpen(false);
       }
     };
@@ -135,7 +146,10 @@ export default function Navbar() {
     }
   }, [location.pathname, location.hash]);
 
-  const handleLinkClick = (item: { label: string; path: string; sectionId?: string }, e: React.MouseEvent) => {
+  const handleLinkClick = (
+    item: { label: string; path: string; sectionId?: string },
+    e: React.MouseEvent,
+  ) => {
     setOpen(false);
     if (item.sectionId && location.pathname === "/") {
       e.preventDefault();
@@ -152,10 +166,6 @@ export default function Navbar() {
 
   const isLightPage = [
     "/find-doctors",
-    "/faqs",
-    "/services",
-    "/about",
-    "/about-us",
     "/contact",
     "/login",
     "/register",
@@ -164,11 +174,22 @@ export default function Navbar() {
 
   const useSolidWhiteHeader = isScrolled || isLightPage;
 
-  const renderNavLink = (item: { label: string; path: string; sectionId?: string }, isMobile = false) => {
+  const renderNavLink = (
+    item: { label: string; path: string; sectionId?: string },
+    isMobile = false,
+  ) => {
     let isActive = false;
-    if (item.path !== "/" && (item.path === location.pathname || (item.path === "/about-us" && location.pathname === "/about"))) {
+    if (
+      item.path !== "/" &&
+      (item.path === location.pathname ||
+        (item.path === "/about-us" && location.pathname === "/about"))
+    ) {
       isActive = true;
-    } else if (item.sectionId && location.pathname === "/" && activeHash === `#${item.sectionId}`) {
+    } else if (
+      item.sectionId &&
+      location.pathname === "/" &&
+      activeHash === `#${item.sectionId}`
+    ) {
       isActive = true;
     } else if (item.path === "/" && location.pathname === "/" && !activeHash) {
       isActive = true;
@@ -187,8 +208,8 @@ export default function Navbar() {
                 ? "bg-[#EEF6F3]/90 text-[#165849] font-bold"
                 : "text-[#577877] hover:bg-[#F0F5F7]/80 hover:text-[#162623]"
               : isActive
-              ? "bg-white/20 text-white font-bold"
-              : "text-white/90 hover:bg-white/10 hover:text-white"
+                ? "bg-white/20 text-white font-bold"
+                : "text-white/90 hover:bg-white/10 hover:text-white"
           }`}
         >
           {item.label}
@@ -201,8 +222,8 @@ export default function Navbar() {
         ? "text-[#165849] font-bold"
         : "text-[#577877] hover:text-[#162623]"
       : isActive
-      ? "text-white font-bold"
-      : "text-white/90 hover:text-white";
+        ? "text-white font-bold"
+        : "text-white/90 hover:text-white";
 
     return (
       <a
@@ -243,7 +264,9 @@ export default function Navbar() {
     return "/dashboard";
   };
 
-  const userName = currentUser?.full_name || (currentUser?.role === "doctor" ? "Doctor" : "Patient");
+  const userName =
+    currentUser?.full_name ||
+    (currentUser?.role === "doctor" ? "Doctor" : "Patient");
   const userInitials =
     userName
       .split(/\s+/)
@@ -257,8 +280,8 @@ export default function Navbar() {
     currentUser?.role === "clinic_admin"
       ? "Clinic Administrator"
       : currentUser?.role === "doctor"
-      ? "Doctor"
-      : "Patient";
+        ? "Doctor"
+        : "Patient";
 
   return (
     <header
@@ -279,7 +302,9 @@ export default function Navbar() {
         >
           <div
             className={`flex items-center justify-center w-8 h-8 rounded-xl ${
-              useSolidWhiteHeader ? "bg-[#185A4D] text-white" : "bg-white text-[#185A4D]"
+              useSolidWhiteHeader
+                ? "bg-[#185A4D] text-white"
+                : "bg-white text-[#185A4D]"
             } shadow-xs`}
           >
             <svg
@@ -310,7 +335,10 @@ export default function Navbar() {
         </NavLink>
 
         {/* Center Desktop Navigation Links */}
-        <nav aria-label="Primary navigation" className="hidden items-center gap-1 xl:flex">
+        <nav
+          aria-label="Primary navigation"
+          className="hidden items-center gap-1 xl:flex"
+        >
           {PUBLIC_NAV_LINKS.map((item) => renderNavLink(item, false))}
         </nav>
 
@@ -340,7 +368,10 @@ export default function Navbar() {
               </button>
 
               {/* Profile Dropdown matching portal top bar 1:1 */}
-              <div className="relative pl-2 border-l border-[#577877]/20" ref={dropdownRef}>
+              <div
+                className="relative pl-2 border-l border-[#577877]/20"
+                ref={dropdownRef}
+              >
                 <button
                   type="button"
                   onClick={() => setProfileOpen((prev) => !prev)}
@@ -374,7 +405,9 @@ export default function Navbar() {
                 {profileOpen && (
                   <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-white border border-[#577877]/20 shadow-xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 text-[#162623]">
                     <div className="px-4 py-2.5 border-b border-[#577877]/10 flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-[#162623] truncate">{userName}</p>
+                      <p className="text-xs font-bold text-[#162623] truncate">
+                        {userName}
+                      </p>
                       <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#F0F5F7] text-[#185A4D] shrink-0">
                         {roleLabel}
                       </span>
@@ -463,7 +496,9 @@ export default function Navbar() {
                 }`}
               >
                 <span>Doctor Registration</span>
-                <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                <span className="material-symbols-outlined text-sm">
+                  arrow_forward
+                </span>
               </button>
             </>
           )}
@@ -520,7 +555,9 @@ export default function Navbar() {
                       </div>
                     )}
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#162623] truncate">{userName}</p>
+                      <p className="text-sm font-bold text-[#162623] truncate">
+                        {userName}
+                      </p>
                       <p className="text-xs text-[#577877]">{roleLabel}</p>
                     </div>
                   </div>
@@ -579,7 +616,9 @@ export default function Navbar() {
                     }`}
                   >
                     <span>Doctor Registration</span>
-                    <span className="material-symbols-outlined text-sm">arrow_forward</span>
+                    <span className="material-symbols-outlined text-sm">
+                      arrow_forward
+                    </span>
                   </button>
                 </>
               )}
@@ -590,18 +629,20 @@ export default function Navbar() {
 
       {/* Doctor Registration Popup Modal with all 3 steps */}
       {showDoctorModal && (
-        <Suspense fallback={null}><DoctorRegistrationScreen
-          isModal={true}
-          onClose={() => setShowDoctorModal(false)}
-          onSuccess={(email: string) => {
-            setShowDoctorModal(false);
-            navigate("/doctor/verify-email", { state: { email } });
-          }}
-          onSwitchToPatientAuth={() => {
-            setShowDoctorModal(false);
-            navigate("/login");
-          }}
-        /></Suspense>
+        <Suspense fallback={null}>
+          <DoctorRegistrationScreen
+            isModal={true}
+            onClose={() => setShowDoctorModal(false)}
+            onSuccess={(email: string) => {
+              setShowDoctorModal(false);
+              navigate("/doctor/verify-email", { state: { email } });
+            }}
+            onSwitchToPatientAuth={() => {
+              setShowDoctorModal(false);
+              navigate("/login");
+            }}
+          />
+        </Suspense>
       )}
     </header>
   );

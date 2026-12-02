@@ -16,7 +16,9 @@ export default function VideoConsultationScreen({ onNavigate }) {
   const [prescriptions, setPrescriptions] = useState([]);
   const [roomAuth, setRoomAuth] = useState(null);
   const [roomState, setRoomState] = useState(() => {
-    return localStorage.getItem("teleconsult_in_call") === "true" ? "IN_CALL" : "READINESS";
+    return localStorage.getItem("teleconsult_in_call") === "true"
+      ? "IN_CALL"
+      : "READINESS";
   }); // 'READINESS' | 'WAITING_ROOM' | 'IN_CALL' | 'ENDED'
   const [errorMessage, setErrorMessage] = useState("");
   const [devices, setDevices] = useState({
@@ -33,11 +35,36 @@ export default function VideoConsultationScreen({ onNavigate }) {
   const previewVideoRef = useRef(null);
   const streamRef = useRef(null);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlAptId = params.get("appointmentId");
+    const urlToken = params.get("token");
+    if (urlAptId) {
+      setAppointmentId(urlAptId);
+      localStorage.setItem("teleconsult_appointment_id", urlAptId);
+    }
+    if (urlToken) {
+      localStorage.setItem("teleconsult_token", urlToken);
+      localStorage.setItem("teleconsult_in_call", "true");
+      setRoomState("IN_CALL");
+      consultationApi.join(urlAptId || appointmentId).then((auth) => {
+        setRoomAuth(auth);
+        setRoomState("IN_CALL");
+      }).catch(() => {});
+    }
+  }, []);
+
   // Auto-resume call on page reload if active call flag is present
   useEffect(() => {
     const targetAptId = appointment?.id || appointmentId;
-    if (localStorage.getItem("teleconsult_in_call") === "true" && targetAptId && roomState === "IN_CALL" && !roomAuth) {
-      consultationApi.join(targetAptId)
+    if (
+      localStorage.getItem("teleconsult_in_call") === "true" &&
+      targetAptId &&
+      roomState === "IN_CALL" &&
+      !roomAuth
+    ) {
+      consultationApi
+        .join(targetAptId)
         .then((auth) => {
           setRoomAuth(auth);
           setRoomState("IN_CALL");
@@ -88,7 +115,10 @@ export default function VideoConsultationScreen({ onNavigate }) {
         const items = await clinicalApi.prescriptions();
         if (Array.isArray(items)) {
           const matching = items.filter(
-            (rx) => String(rx.appointment_id || rx.appointmentId || "").toLowerCase() === String(targetAptId).toLowerCase()
+            (rx) =>
+              String(
+                rx.appointment_id || rx.appointmentId || "",
+              ).toLowerCase() === String(targetAptId).toLowerCase(),
           );
           const relevantRx = matching.length > 0 ? matching : items;
           setPrescriptions(relevantRx);
@@ -278,8 +308,8 @@ export default function VideoConsultationScreen({ onNavigate }) {
               No Active Video Consultation
             </h2>
             <p className="text-xs text-[#577877]">
-              You do not have any upcoming video appointments scheduled for today.
-              Please book a visit with a clinician from Find Doctors.
+              You do not have any upcoming video appointments scheduled for
+              today. Please book a visit with a clinician from Find Doctors.
             </p>
             <button
               type="button"
@@ -417,9 +447,7 @@ export default function VideoConsultationScreen({ onNavigate }) {
                 <h3 className="text-lg font-bold text-[#162623] mt-1">
                   {doctorName}
                 </h3>
-                <p className="text-xs text-[#577877]">
-                  {doctorSpecialty}
-                </p>
+                <p className="text-xs text-[#577877]">{doctorSpecialty}</p>
               </div>
 
               <div className="p-4 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 space-y-2 text-xs">
@@ -427,11 +455,14 @@ export default function VideoConsultationScreen({ onNavigate }) {
                   <span className="text-[#577877]">Scheduled Date:</span>
                   <span className="font-semibold text-[#162623]">
                     {appointment?.starts_at
-                      ? new Date(appointment.starts_at).toLocaleDateString("en-IN", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })
+                      ? new Date(appointment.starts_at).toLocaleDateString(
+                          "en-IN",
+                          {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          },
+                        )
                       : "Today"}
                   </span>
                 </div>
@@ -492,8 +523,9 @@ export default function VideoConsultationScreen({ onNavigate }) {
                 {doctorName} has been notified
               </h2>
               <p className="text-xs sm:text-sm text-[#577877] max-w-md mx-auto leading-relaxed">
-                You are in the consultation queue. The doctor is reviewing your latest
-                records and will admit you into the live room momentarily.
+                You are in the consultation queue. The doctor is reviewing your
+                latest records and will admit you into the live room
+                momentarily.
               </p>
             </div>
 
@@ -538,7 +570,9 @@ export default function VideoConsultationScreen({ onNavigate }) {
             {/* Left Side: Video Call & Streaming */}
             <div className="lg:col-span-6 rounded-2xl bg-white border border-[#577877]/15 p-4 shadow-xl lg:sticky lg:top-4 space-y-4">
               <h3 className="text-sm font-bold text-[#162623] mb-3 flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#25836F]">videocam</span>
+                <span className="material-symbols-outlined text-[#25836F]">
+                  videocam
+                </span>
                 Video Streaming
               </h3>
               {roomAuth ? (
@@ -554,7 +588,10 @@ export default function VideoConsultationScreen({ onNavigate }) {
                     if (data?.result) {
                       const rx = data.result;
                       setPrescriptions((prev) => {
-                        const exists = prev.some((p) => String(p.id || p._id) === String(rx.id || rx._id));
+                        const exists = prev.some(
+                          (p) =>
+                            String(p.id || p._id) === String(rx.id || rx._id),
+                        );
                         if (!exists) {
                           return [rx, ...prev];
                         }
@@ -578,7 +615,9 @@ export default function VideoConsultationScreen({ onNavigate }) {
             {/* Right Side: e-Prescriptions & Medications Panel */}
             <div className="lg:col-span-6 rounded-2xl bg-white border border-[#577877]/15 p-6 shadow-xl overflow-y-auto max-h-[calc(100vh-120px)] space-y-4">
               <h3 className="text-sm font-bold text-[#162623] mb-2 flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#25836F]">medication</span>
+                <span className="material-symbols-outlined text-[#25836F]">
+                  medication
+                </span>
                 e-Prescriptions &amp; Medications
               </h3>
 
@@ -586,18 +625,43 @@ export default function VideoConsultationScreen({ onNavigate }) {
                 {prescriptions.length > 0 ? (
                   prescriptions.map((rx) => {
                     const rxId = rx.id || rx._id;
-                    const content = typeof rx.content === "string" ? JSON.parse(rx.content || "{}") : (rx.content || {});
-                    const meds = content.medicines || (rx.medication_name ? [{ name: rx.medication_name, dosage: rx.dosage, frequency: rx.frequency, duration: rx.duration, instructions: rx.instructions }] : []);
+                    const content =
+                      typeof rx.content === "string"
+                        ? JSON.parse(rx.content || "{}")
+                        : rx.content || {};
+                    const meds =
+                      content.medicines ||
+                      (rx.medication_name
+                        ? [
+                            {
+                              name: rx.medication_name,
+                              dosage: rx.dosage,
+                              frequency: rx.frequency,
+                              duration: rx.duration,
+                              instructions: rx.instructions,
+                            },
+                          ]
+                        : []);
                     return (
-                      <div key={rxId || Math.random()} className="p-4 rounded-xl bg-white border border-[#577877]/15 space-y-3 shadow-xs">
+                      <div
+                        key={rxId || Math.random()}
+                        className="p-4 rounded-xl bg-white border border-[#577877]/15 space-y-3 shadow-xs"
+                      >
                         <div className="flex justify-between items-start border-b border-[#577877]/10 pb-2">
                           <div>
                             <p className="text-xs font-bold text-[#162623] flex items-center gap-1.5">
-                              <span className="material-symbols-outlined text-[#25836F] text-sm">prescriptions</span>
-                              {rx.title || content.diagnosis || "e-Prescription"}
+                              <span className="material-symbols-outlined text-[#25836F] text-sm">
+                                prescriptions
+                              </span>
+                              {rx.title ||
+                                content.diagnosis ||
+                                "e-Prescription"}
                             </p>
                             <p className="text-[10px] text-[#577877] mt-0.5">
-                              Issued: {rx.released_at ? new Date(rx.released_at).toLocaleString() : "Recently"}
+                              Issued:{" "}
+                              {rx.released_at
+                                ? new Date(rx.released_at).toLocaleString()
+                                : "Recently"}
                             </p>
                           </div>
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
@@ -617,8 +681,14 @@ export default function VideoConsultationScreen({ onNavigate }) {
                               Prescribed Medications:
                             </p>
                             {meds.map((m, idx) => (
-                              <div key={idx} className="text-[11px] text-slate-700 border-b border-slate-200/60 pb-1.5 last:border-b-0">
-                                <span className="font-semibold">{m.name}</span> {m.dosage ? `(${m.dosage})` : ""} {m.frequency ? `· ${m.frequency}` : ""} {m.duration ? `for ${m.duration}` : ""}
+                              <div
+                                key={idx}
+                                className="text-[11px] text-slate-700 border-b border-slate-200/60 pb-1.5 last:border-b-0"
+                              >
+                                <span className="font-semibold">{m.name}</span>{" "}
+                                {m.dosage ? `(${m.dosage})` : ""}{" "}
+                                {m.frequency ? `· ${m.frequency}` : ""}{" "}
+                                {m.duration ? `for ${m.duration}` : ""}
                                 {m.instructions && (
                                   <div className="text-[10px] text-[#577877] mt-0.5">
                                     Instructions: {m.instructions}
@@ -631,7 +701,8 @@ export default function VideoConsultationScreen({ onNavigate }) {
 
                         {content.instructions && (
                           <p className="text-[10px] text-slate-600">
-                            <strong>General Instructions:</strong> {content.instructions}
+                            <strong>General Instructions:</strong>{" "}
+                            {content.instructions}
                           </p>
                         )}
 
@@ -641,7 +712,8 @@ export default function VideoConsultationScreen({ onNavigate }) {
                             onClick={async () => {
                               if (!rxId) return;
                               try {
-                                const blob = await clinicalApi.downloadPrescription(rxId);
+                                const blob =
+                                  await clinicalApi.downloadPrescription(rxId);
                                 const url = window.URL.createObjectURL(blob);
                                 const a = document.createElement("a");
                                 a.href = url;
@@ -667,9 +739,16 @@ export default function VideoConsultationScreen({ onNavigate }) {
                   })
                 ) : (
                   <div className="p-6 rounded-xl bg-[#F0F5F7] text-center text-xs text-[#577877] space-y-2">
-                    <span className="material-symbols-outlined text-3xl text-[#577877]/60">medication_liquid</span>
-                    <p className="font-semibold text-[#162623]">No Prescriptions Issued Yet</p>
-                    <p>Your doctor will issue or update your electronic prescription during or after this consultation.</p>
+                    <span className="material-symbols-outlined text-3xl text-[#577877]/60">
+                      medication_liquid
+                    </span>
+                    <p className="font-semibold text-[#162623]">
+                      No Prescriptions Issued Yet
+                    </p>
+                    <p>
+                      Your doctor will issue or update your electronic
+                      prescription during or after this consultation.
+                    </p>
                   </div>
                 )}
               </div>

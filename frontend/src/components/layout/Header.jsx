@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { authApi, notificationApi, adminNotificationApi, patientApi } from "../../lib/api";
+import {
+  authApi,
+  notificationApi,
+  adminNotificationApi,
+  patientApi,
+} from "../../lib/api";
 import EmergencyModal from "../common/EmergencyModal";
 import { useTranslation } from "../../i18n/I18nContext";
 
@@ -19,17 +24,25 @@ export default function Header({
   const langDropdownRef = useRef(null);
 
   const { t, language, changeLanguage, languages } = useTranslation();
-  const currentLangObj = languages.find((l) => l.code === language) || languages[0];
+  const currentLangObj =
+    languages.find((l) => l.code === language) || languages[0];
 
   useEffect(() => {
     if (patient) {
       setCurrentUser(patient);
-      if (!patient.avatar_url && patient.role !== "doctor" && patient.role !== "clinic_admin") {
-        patientApi?.getProfile?.()?.then((p) => {
-          if (p?.avatar_url) {
-            setCurrentUser((prev) => ({ ...prev, avatar_url: p.avatar_url }));
-          }
-        })?.catch(() => {});
+      if (
+        !patient.avatar_url &&
+        patient.role !== "doctor" &&
+        patient.role !== "clinic_admin"
+      ) {
+        patientApi
+          ?.getProfile?.()
+          ?.then((p) => {
+            if (p?.avatar_url) {
+              setCurrentUser((prev) => ({ ...prev, avatar_url: p.avatar_url }));
+            }
+          })
+          ?.catch(() => {});
       }
     } else {
       authApi
@@ -37,12 +50,22 @@ export default function Header({
         .then((u) => {
           if (u?.authenticated) {
             setCurrentUser(u);
-            if (!u.avatar_url && u.role !== "doctor" && u.role !== "clinic_admin") {
-              patientApi?.getProfile?.()?.then((p) => {
-                if (p?.avatar_url) {
-                  setCurrentUser((prev) => ({ ...prev, avatar_url: p.avatar_url }));
-                }
-              })?.catch(() => {});
+            if (
+              !u.avatar_url &&
+              u.role !== "doctor" &&
+              u.role !== "clinic_admin"
+            ) {
+              patientApi
+                ?.getProfile?.()
+                ?.then((p) => {
+                  if (p?.avatar_url) {
+                    setCurrentUser((prev) => ({
+                      ...prev,
+                      avatar_url: p.avatar_url,
+                    }));
+                  }
+                })
+                ?.catch(() => {});
             }
           }
         })
@@ -53,8 +76,14 @@ export default function Header({
   const activeUser = currentUser || patient;
   const isAdmin = activeUser?.role === "clinic_admin";
   const isDoctor = activeUser?.role === "doctor";
-  const name = activeUser?.full_name || (isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
-  const roleLabel = isAdmin ? "Clinic Administrator" : isDoctor ? "Doctor" : "Patient";
+  const name =
+    activeUser?.full_name ||
+    (isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
+  const roleLabel = isAdmin
+    ? "Clinic Administrator"
+    : isDoctor
+      ? "Doctor"
+      : "Patient";
   const initials =
     name
       .split(/\s+/)
@@ -95,7 +124,10 @@ export default function Header({
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setProfileOpen(false);
       }
-      if (langDropdownRef.current && !langDropdownRef.current.contains(e.target)) {
+      if (
+        langDropdownRef.current &&
+        !langDropdownRef.current.contains(e.target)
+      ) {
         setLangDropdownOpen(false);
       }
     };
@@ -159,7 +191,9 @@ export default function Header({
         return "Availability";
       case "appointments":
       case "doctor-appointments":
-        return isDoctor ? t("nav.appointments", "Appointments") : t("nav.appointments", "My appointments");
+        return isDoctor
+          ? t("nav.appointments", "Appointments")
+          : t("nav.appointments", "My appointments");
       case "doctor-patients":
         return "Patients";
       case "medical-records":
@@ -208,9 +242,21 @@ export default function Header({
         <div className="flex items-center gap-1.5 sm:gap-2 text-xs font-medium text-[#577877] min-w-0 truncate">
           <span
             className="hover:text-[#162623] cursor-pointer hidden sm:inline truncate"
-            onClick={() => onSelectTab(isAdmin ? "clinic-overview" : isDoctor ? "doctor-dashboard" : "dashboard")}
+            onClick={() =>
+              onSelectTab(
+                isAdmin
+                  ? "clinic-overview"
+                  : isDoctor
+                    ? "doctor-dashboard"
+                    : "dashboard",
+              )
+            }
           >
-            {isAdmin ? "Clinic Admin Workspace" : isDoctor ? "Doctor Portal" : "Patient Portal"}
+            {isAdmin
+              ? "Clinic Admin Workspace"
+              : isDoctor
+                ? "Doctor Portal"
+                : "Patient Portal"}
           </span>
           <span className="hidden sm:inline">/</span>
           <span className="font-semibold text-[#162623] truncate">
@@ -232,7 +278,9 @@ export default function Header({
             <span className="material-symbols-outlined text-base text-red-600 animate-pulse">
               emergency
             </span>
-            <span className="hidden sm:inline">{t("nav.emergency_care", "Emergency SOS")}</span>
+            <span className="hidden sm:inline">
+              {t("nav.emergency_care", "Emergency SOS")}
+            </span>
           </button>
         )}
 
@@ -245,8 +293,12 @@ export default function Header({
             title={t("common.select_language", "Select Language")}
           >
             <span className="text-sm">{currentLangObj?.flag || "🌐"}</span>
-            <span className="hidden md:inline font-medium">{currentLangObj?.nativeName || "English"}</span>
-            <span className="material-symbols-outlined text-xs text-[#577877]">arrow_drop_down</span>
+            <span className="hidden md:inline font-medium">
+              {currentLangObj?.nativeName || "English"}
+            </span>
+            <span className="material-symbols-outlined text-xs text-[#577877]">
+              arrow_drop_down
+            </span>
           </button>
           {langDropdownOpen && (
             <div className="absolute right-0 mt-2 w-44 rounded-xl bg-white border border-[#577877]/20 shadow-xl py-1 z-50 animate-fade-in">
@@ -259,14 +311,18 @@ export default function Header({
                     setLangDropdownOpen(false);
                   }}
                   className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-[#F0F5F7] transition cursor-pointer ${
-                    language === lng.code ? "bg-[#25836F]/10 text-[#185A4D] font-bold" : "text-[#162623]"
+                    language === lng.code
+                      ? "bg-[#25836F]/10 text-[#185A4D] font-bold"
+                      : "text-[#162623]"
                   }`}
                 >
                   <span className="flex items-center gap-2">
                     <span>{lng.flag}</span>
                     <span>{lng.nativeName}</span>
                   </span>
-                  {language === lng.code && <span className="text-[#25836F] font-bold">✓</span>}
+                  {language === lng.code && (
+                    <span className="text-[#25836F] font-bold">✓</span>
+                  )}
                 </button>
               ))}
             </div>
@@ -277,7 +333,9 @@ export default function Header({
         {!isDoctor && (
           <button
             type="button"
-            onClick={() => onSelectTab(isAdmin ? "clinic-notifications" : "notifications")}
+            onClick={() =>
+              onSelectTab(isAdmin ? "clinic-notifications" : "notifications")
+            }
             className="flex items-center gap-1.5 p-1.5 rounded-xl hover:bg-white transition cursor-pointer"
             title="Notifications"
           >
@@ -297,7 +355,10 @@ export default function Header({
         )}
 
         {/* Profile Dropdown */}
-        <div className="relative pl-2 border-l border-[#577877]/20" ref={dropdownRef}>
+        <div
+          className="relative pl-2 border-l border-[#577877]/20"
+          ref={dropdownRef}
+        >
           <button
             type="button"
             onClick={() => setProfileOpen((prev) => !prev)}
@@ -333,7 +394,9 @@ export default function Header({
             <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-white border border-[#577877]/20 shadow-xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
               {/* User info snippet */}
               <div className="px-4 py-2.5 border-b border-[#577877]/10 flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-[#162623] truncate">{name}</p>
+                <p className="text-xs font-bold text-[#162623] truncate">
+                  {name}
+                </p>
                 <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#F0F5F7] text-[#185A4D] shrink-0">
                   {roleLabel}
                 </span>
@@ -345,7 +408,13 @@ export default function Header({
                   type="button"
                   onClick={() => {
                     setProfileOpen(false);
-                    onSelectTab(isAdmin ? "clinic-settings" : isDoctor ? "doctor-settings" : "profile");
+                    onSelectTab(
+                      isAdmin
+                        ? "clinic-settings"
+                        : isDoctor
+                          ? "doctor-settings"
+                          : "profile",
+                    );
                   }}
                   className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-[#162623] hover:bg-[#F0F5F7] hover:text-[#185A4D] transition cursor-pointer"
                 >
@@ -359,7 +428,13 @@ export default function Header({
                   type="button"
                   onClick={() => {
                     setProfileOpen(false);
-                    onSelectTab(isAdmin ? "clinic-settings" : isDoctor ? "doctor-settings" : "settings");
+                    onSelectTab(
+                      isAdmin
+                        ? "clinic-settings"
+                        : isDoctor
+                          ? "doctor-settings"
+                          : "settings",
+                    );
                   }}
                   className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-[#162623] hover:bg-[#F0F5F7] hover:text-[#185A4D] transition cursor-pointer"
                 >

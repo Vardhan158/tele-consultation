@@ -4,7 +4,11 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import stethoscopeGlbUrl from "../../assets/Stethoscope.glb?url";
 
-export default function Stethoscope3D({ className = "", interactive = true, cinematic = false }) {
+export default function Stethoscope3D({
+  className = "",
+  interactive = true,
+  cinematic = false,
+}) {
   const mountRef = useRef(null);
   const [hovered, setHovered] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -120,21 +124,35 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
     const fallbackGroup = new THREE.Group();
 
     // Diaphragm
-    const diaphragmMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.22, 64), chromeMaterial);
+    const diaphragmMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.2, 1.2, 0.22, 64),
+      chromeMaterial,
+    );
     diaphragmMesh.rotation.x = Math.PI / 2;
     fallbackGroup.add(diaphragmMesh);
 
-    const rimRingMesh = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.09, 24, 64), rimRubberMaterial);
+    const rimRingMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(1.2, 0.09, 24, 64),
+      rimRubberMaterial,
+    );
     fallbackGroup.add(rimRingMesh);
 
     const faceMesh = new THREE.Mesh(
       new THREE.CircleGeometry(1.12, 64),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.08, envMapIntensity: 2.2 })
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        metalness: 0.4,
+        roughness: 0.08,
+        envMapIntensity: 2.2,
+      }),
     );
     faceMesh.position.z = 0.12;
     fallbackGroup.add(faceMesh);
 
-    const bellMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 0.4, 48), chromeMaterial);
+    const bellMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.7, 1.0, 0.4, 48),
+      chromeMaterial,
+    );
     bellMesh.position.z = -0.28;
     bellMesh.rotation.x = Math.PI / 2;
     fallbackGroup.add(bellMesh);
@@ -148,21 +166,36 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
       new THREE.Vector3(0, 0.5, 0.2),
       new THREE.Vector3(0, 1.1, 0.0),
     ]);
-    stethoscopeGroup.add(new THREE.Mesh(new THREE.TubeGeometry(tubePathMain, 64, 0.16, 24, false), tubingMaterial));
+    stethoscopeGroup.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(tubePathMain, 64, 0.16, 24, false),
+        tubingMaterial,
+      ),
+    );
 
     const tubeLeftPath = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 1.1, 0),
       new THREE.Vector3(-0.5, 1.4, -0.1),
       new THREE.Vector3(-1.0, 1.9, -0.2),
     ]);
-    stethoscopeGroup.add(new THREE.Mesh(new THREE.TubeGeometry(tubeLeftPath, 32, 0.14, 20, false), tubingMaterial));
+    stethoscopeGroup.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(tubeLeftPath, 32, 0.14, 20, false),
+        tubingMaterial,
+      ),
+    );
 
     const tubeRightPath = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 1.1, 0),
       new THREE.Vector3(0.5, 1.4, -0.1),
       new THREE.Vector3(1.0, 1.9, -0.2),
     ]);
-    stethoscopeGroup.add(new THREE.Mesh(new THREE.TubeGeometry(tubeRightPath, 32, 0.14, 20, false), tubingMaterial));
+    stethoscopeGroup.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(tubeRightPath, 32, 0.14, 20, false),
+        tubingMaterial,
+      ),
+    );
 
     const earLeftPath = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-1.0, 1.9, -0.2),
@@ -170,7 +203,12 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
       new THREE.Vector3(-1.1, 3.1, 0.1),
       new THREE.Vector3(-0.6, 3.4, 0.2),
     ]);
-    stethoscopeGroup.add(new THREE.Mesh(new THREE.TubeGeometry(earLeftPath, 48, 0.1, 20, false), chromeMaterial));
+    stethoscopeGroup.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(earLeftPath, 48, 0.1, 20, false),
+        chromeMaterial,
+      ),
+    );
 
     const earRightPath = new THREE.CatmullRomCurve3([
       new THREE.Vector3(1.0, 1.9, -0.2),
@@ -178,13 +216,24 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
       new THREE.Vector3(1.1, 3.1, 0.1),
       new THREE.Vector3(0.6, 3.4, 0.2),
     ]);
-    stethoscopeGroup.add(new THREE.Mesh(new THREE.TubeGeometry(earRightPath, 48, 0.1, 20, false), chromeMaterial));
+    stethoscopeGroup.add(
+      new THREE.Mesh(
+        new THREE.TubeGeometry(earRightPath, 48, 0.1, 20, false),
+        chromeMaterial,
+      ),
+    );
 
-    const leftTip = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 24), earTipMaterial);
+    const leftTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 24, 24),
+      earTipMaterial,
+    );
     leftTip.position.set(-0.6, 3.4, 0.2);
     stethoscopeGroup.add(leftTip);
 
-    const rightTip = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 24), earTipMaterial);
+    const rightTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 24, 24),
+      earTipMaterial,
+    );
     rightTip.position.set(0.6, 3.4, 0.2);
     stethoscopeGroup.add(rightTip);
 
@@ -218,7 +267,10 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
             child.receiveShadow = true;
             if (child.material) {
               child.material.envMapIntensity = 2.2;
-              child.material.roughness = Math.min(child.material.roughness, 0.3);
+              child.material.roughness = Math.min(
+                child.material.roughness,
+                0.3,
+              );
               child.material.needsUpdate = true;
             }
           }
@@ -231,7 +283,7 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
       undefined,
       (error) => {
         console.warn("GLB load fallback engaged:", error);
-      }
+      },
     );
 
     // 7. Momentum Inertia Drag Physics (Like thewatch.60fps.fr)
@@ -286,7 +338,9 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
     let scrollRotationY = 0;
     let cinematicProgress = 0;
     let cinematicTarget = 0;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
     const handleScroll = () => {
       const scrollY = window.scrollY || document.documentElement.scrollTop;
       scrollRotationY = scrollY * 0.0015;
@@ -334,22 +388,41 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
         stethoscopeGroup.rotation.y = -0.55 + orbit;
         stethoscopeGroup.rotation.z = -0.18 + Math.sin(p * Math.PI) * 0.24;
         stethoscopeGroup.position.x = Math.sin(p * Math.PI * 2) * 0.72;
-        stethoscopeGroup.position.y = THREE.MathUtils.lerp(-0.15, 0.28, focus) + Math.sin(p * Math.PI * 3) * 0.18;
+        stethoscopeGroup.position.y =
+          THREE.MathUtils.lerp(-0.15, 0.28, focus) +
+          Math.sin(p * Math.PI * 3) * 0.18;
         const storyScale = 0.88 + Math.sin(p * Math.PI) * 0.28;
         stethoscopeGroup.scale.setScalar(storyScale);
 
-        camera.position.z = THREE.MathUtils.lerp(9.4, 7.1, Math.sin(p * Math.PI));
+        camera.position.z = THREE.MathUtils.lerp(
+          9.4,
+          7.1,
+          Math.sin(p * Math.PI),
+        );
         camera.position.x = Math.sin(p * Math.PI * 2) * 0.35;
         camera.lookAt(0, 0, 0);
         cyanSpotLight.position.x = Math.sin(orbit) * 5;
         cyanSpotLight.position.z = Math.cos(orbit) * 5;
-        shadowMesh.material.opacity = THREE.MathUtils.lerp(0.35, 0.72, Math.sin(p * Math.PI));
-      } else if (!isDragging && Math.abs(velocityX) < 0.0001 && Math.abs(velocityY) < 0.0001) {
+        shadowMesh.material.opacity = THREE.MathUtils.lerp(
+          0.35,
+          0.72,
+          Math.sin(p * Math.PI),
+        );
+      } else if (
+        !isDragging &&
+        Math.abs(velocityX) < 0.0001 &&
+        Math.abs(velocityY) < 0.0001
+      ) {
         stethoscopeGroup.position.y = Math.sin(elapsedTime * 1.4) * 0.8; // top to bottom movement
         stethoscopeGroup.position.x = Math.sin(elapsedTime * 0.9) * 0.7; // left right left right combination
-        stethoscopeGroup.rotation.y = currentRotationY + scrollRotationY + Math.sin(elapsedTime * 0.7) * 0.25;
-        stethoscopeGroup.rotation.x = currentRotationX + Math.cos(elapsedTime * 1.1) * 0.2;
-        stethoscopeGroup.rotation.z = -0.15 + Math.sin(elapsedTime * 0.8) * 0.12;
+        stethoscopeGroup.rotation.y =
+          currentRotationY +
+          scrollRotationY +
+          Math.sin(elapsedTime * 0.7) * 0.25;
+        stethoscopeGroup.rotation.x =
+          currentRotationX + Math.cos(elapsedTime * 1.1) * 0.2;
+        stethoscopeGroup.rotation.z =
+          -0.15 + Math.sin(elapsedTime * 0.8) * 0.12;
       } else {
         stethoscopeGroup.position.x += (0 - stethoscopeGroup.position.x) * 0.05;
         stethoscopeGroup.position.y += (0 - stethoscopeGroup.position.y) * 0.05;
@@ -428,24 +501,31 @@ export default function Stethoscope3D({ className = "", interactive = true, cine
       <div className="pointer-events-none absolute size-72 sm:size-96 lg:size-[480px] rounded-full bg-gradient-to-tr from-[#20C7A7]/25 via-[#123D35]/15 to-transparent blur-3xl animate-pulse" />
 
       {unavailable && (
-        <p role="status" className="relative z-20 rounded-lg bg-white/90 px-4 py-3 text-sm text-[#162623]">
+        <p
+          role="status"
+          className="relative z-20 rounded-lg bg-white/90 px-4 py-3 text-sm text-[#162623]"
+        >
           The 3D stethoscope is unavailable on this device.
         </p>
       )}
 
       {/* FS 60P Studio Style Badge */}
-      {!unavailable && !cinematic && <div className="absolute top-4 right-4 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-[#EBEBEB] text-[#000000] text-[10px] font-mono font-medium border border-zinc-300 shadow-2xs">
-        <span className="size-2 rounded-full bg-[#123D35] animate-ping" />
-        <span>{loaded ? "Stethoscope.glb · Loaded" : "3D WebGL Engine"}</span>
-        <span className="opacity-40">|</span>
-        <span className="text-[#123D35] font-bold">{fps} FPS</span>
-      </div>}
+      {!unavailable && !cinematic && (
+        <div className="absolute top-4 right-4 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-[#EBEBEB] text-[#000000] text-[10px] font-mono font-medium border border-zinc-300 shadow-2xs">
+          <span className="size-2 rounded-full bg-[#123D35] animate-ping" />
+          <span>{loaded ? "Stethoscope.glb · Loaded" : "3D WebGL Engine"}</span>
+          <span className="opacity-40">|</span>
+          <span className="text-[#123D35] font-bold">{fps} FPS</span>
+        </div>
+      )}
 
       {/* Interactive Helper Pill */}
       {!unavailable && interactive && (
-        <div className={`absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-[#000000]/80 text-[#FFFFFF] text-[11px] font-medium border border-white/20 backdrop-blur-md transition-all duration-300 pointer-events-none ${
-          hovered ? "opacity-100 scale-102" : "opacity-75 scale-100"
-        }`}>
+        <div
+          className={`absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-[#000000]/80 text-[#FFFFFF] text-[11px] font-medium border border-white/20 backdrop-blur-md transition-all duration-300 pointer-events-none ${
+            hovered ? "opacity-100 scale-102" : "opacity-75 scale-100"
+          }`}
+        >
           ✨ Spin, drag or scroll to inspect 3D Stethoscope
         </div>
       )}

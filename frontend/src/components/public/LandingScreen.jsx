@@ -9,18 +9,32 @@ const Stethoscope3D = lazy(() => import("./Stethoscope3D"));
 
 function CinematicStethoscope() {
   const [ref, inView] = useInView({ threshold: 0, rootMargin: "200px" });
-  return <div ref={ref} className="absolute inset-0">
-    {inView && <Suspense fallback={null}>
-      <Stethoscope3D className="absolute inset-0 !h-full !w-full" interactive={false} cinematic />
-    </Suspense>}
-  </div>;
+  return (
+    <div ref={ref} className="absolute inset-0">
+      {inView && (
+        <Suspense fallback={null}>
+          <Stethoscope3D
+            className="absolute inset-0 !h-full !w-full"
+            interactive={false}
+            cinematic
+          />
+        </Suspense>
+      )}
+    </div>
+  );
 }
 
 // ============================================================================
 // Scroll Animation Hooks & Components
 // ============================================================================
 
-function useInView(options = { threshold: 0.15, rootMargin: "0px 0px -40px 0px", triggerOnce: true }) {
+function useInView(
+  options = {
+    threshold: 0.15,
+    rootMargin: "0px 0px -40px 0px",
+    triggerOnce: true,
+  },
+) {
   const [inView, setInView] = useState(false);
   const ref = useRef(null);
 
@@ -134,7 +148,6 @@ export default function LandingScreen({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [heroMounted, setHeroMounted] = useState(false);
-  const [heroView, setHeroView] = useState("doctor");
   const [scrolled, setScrolled] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -153,22 +166,38 @@ export default function LandingScreen({
     setNewsletterState("loading");
     setNewsletterMessage("");
     try {
-      const rawApi = import.meta.env.VITE_NEWSLETTER_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || "http://localhost:8000";
+      const rawApi =
+        import.meta.env.VITE_NEWSLETTER_API_BASE_URL ||
+        import.meta.env.VITE_API_BASE_URL ||
+        import.meta.env.VITE_API_URL ||
+        "http://localhost:8000";
       let newsletterApiBase = String(rawApi).trim();
       if (newsletterApiBase.includes("=")) {
         const parts = newsletterApiBase.split("=");
         newsletterApiBase = parts[parts.length - 1].trim();
       }
       newsletterApiBase = newsletterApiBase.replace(/\/+$/, "");
-      const response = await fetch(`${newsletterApiBase}/api/newsletter/subscribe`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: newsletterEmail.trim(), consent: true }),
-      });
+      const response = await fetch(
+        `${newsletterApiBase}/api/newsletter/subscribe`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: newsletterEmail.trim(),
+            consent: true,
+          }),
+        },
+      );
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.detail || "We could not process your subscription. Please try again.");
+      if (!response.ok)
+        throw new Error(
+          data.detail ||
+            "We could not process your subscription. Please try again.",
+        );
       setNewsletterState("success");
-      setNewsletterMessage(data.message || "Please check your inbox to confirm your subscription.");
+      setNewsletterMessage(
+        data.message || "Please check your inbox to confirm your subscription.",
+      );
       setNewsletterEmail("");
       setNewsletterConsent(false);
     } catch (error) {
@@ -181,7 +210,7 @@ export default function LandingScreen({
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const lenis = new Lenis({
-      lerp: 0.105,
+      lerp: 0.16,
       orientation: "vertical",
       gestureOrientation: "vertical",
       smoothWheel: !motion.matches,
@@ -190,7 +219,9 @@ export default function LandingScreen({
     });
     lenisRef.current = lenis;
     window.__lenis = lenis;
-    const syncMotion = () => { lenis.options.smoothWheel = !motion.matches; };
+    const syncMotion = () => {
+      lenis.options.smoothWheel = !motion.matches;
+    };
     motion.addEventListener("change", syncMotion);
 
     let headerScrolled;
@@ -220,8 +251,18 @@ export default function LandingScreen({
         lenisRef.current = null;
         window.__lenis = null;
       }
-      document.documentElement.classList.remove("lenis", "lenis-smooth", "lenis-scrolling", "lenis-stopped");
-      document.body.classList.remove("lenis", "lenis-smooth", "lenis-scrolling", "lenis-stopped");
+      document.documentElement.classList.remove(
+        "lenis",
+        "lenis-smooth",
+        "lenis-scrolling",
+        "lenis-stopped",
+      );
+      document.body.classList.remove(
+        "lenis",
+        "lenis-smooth",
+        "lenis-scrolling",
+        "lenis-stopped",
+      );
       document.documentElement.style.scrollBehavior = "";
       document.body.style.scrollBehavior = "";
       document.documentElement.style.overflow = "";
@@ -288,7 +329,6 @@ export default function LandingScreen({
           minHeight: "850px",
         }}
       >
-
         {/* Hero Content Section */}
         <div className="relative mx-auto flex-1 flex flex-col lg:flex-row items-center lg:items-end justify-between w-full max-w-[1440px] px-6 sm:px-10 lg:px-16 xl:px-20 pt-24 sm:pt-28 lg:pt-32 pb-0">
           {/* Left Column Text & CTAs */}
@@ -297,7 +337,9 @@ export default function LandingScreen({
             <div
               style={{ transitionDelay: "100ms" }}
               className={`inline-flex items-center gap-2 pl-3 pr-4 py-1.5 rounded-full border border-white/40 bg-white/10 backdrop-blur-sm text-xs sm:text-sm font-medium text-white mb-6 shadow-sm transform transition-all duration-700 ease-out ${
-                heroMounted ? "translate-y-0 opacity-100" : "-translate-y-4 opacity-0"
+                heroMounted
+                  ? "translate-y-0 opacity-100"
+                  : "-translate-y-4 opacity-0"
               }`}
             >
               <svg
@@ -322,7 +364,9 @@ export default function LandingScreen({
             <h1
               style={{ transitionDelay: "250ms" }}
               className={`text-4xl sm:text-5xl lg:text-[62px] xl:text-[68px] font-bold text-white tracking-tight leading-[1.12] mb-5 transform transition-all duration-700 ease-out ${
-                heroMounted ? "translate-y-0 opacity-100" : "translate-y-8 opacity-0"
+                heroMounted
+                  ? "translate-y-0 opacity-100"
+                  : "translate-y-8 opacity-0"
               }`}
             >
               Quality Healthcare, Wherever You Are.
@@ -332,18 +376,23 @@ export default function LandingScreen({
             <p
               style={{ transitionDelay: "400ms" }}
               className={`text-sm sm:text-base lg:text-[17px] text-white/90 max-w-xl leading-relaxed mb-10 font-normal transform transition-all duration-700 ease-out ${
-                heroMounted ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
+                heroMounted
+                  ? "translate-y-0 opacity-100"
+                  : "translate-y-6 opacity-0"
               }`}
             >
-              Connect with qualified healthcare professionals through seamless online doctor consultations,
-              easy appointment booking, and secure video consultations from the comfort of your home.
+              Connect with qualified healthcare professionals through seamless
+              online doctor consultations, easy appointment booking, and secure
+              video consultations from the comfort of your home.
             </p>
 
             {/* Action Buttons */}
             <div
               style={{ transitionDelay: "550ms" }}
               className={`flex flex-wrap items-center gap-4 mb-10 transform transition-all duration-700 ease-out ${
-                heroMounted ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
+                heroMounted
+                  ? "translate-y-0 opacity-100"
+                  : "translate-y-6 opacity-0"
               }`}
             >
               <button
@@ -384,64 +433,36 @@ export default function LandingScreen({
             <div
               style={{ transitionDelay: "700ms" }}
               className={`inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/85 backdrop-blur-md border border-white/60 shadow-xs text-sm transform transition-all duration-700 ease-out ${
-                heroMounted ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"
+                heroMounted
+                  ? "translate-y-0 opacity-100"
+                  : "translate-y-4 opacity-0"
               }`}
             >
               <span className="material-symbols-outlined text-[#145A4A] text-lg shrink-0">
                 verified_user
               </span>
               <span className="text-[#145A4A] font-semibold text-xs sm:text-sm tracking-tight">
-                Verified Clinicians · Secure Video Consultations · Digital Consultation Records
+                Verified Clinicians · Secure Video Consultations · Digital
+                Consultation Records
               </span>
             </div>
           </div>
 
-          {/* Right Column Interactive Hero Graphic (Doctor or 3D Stethoscope) */}
+          {/* Right Column Hero Graphic (Physician) */}
           <div
             style={{ transitionDelay: "300ms" }}
             className={`flex-1 w-full flex flex-col justify-end items-center lg:items-end self-end z-10 mt-6 lg:mt-0 transform transition-all duration-1000 ease-out ${
-              heroMounted ? "translate-y-0 opacity-100 scale-100" : "translate-y-12 opacity-0 scale-98"
+              heroMounted
+                ? "translate-y-0 opacity-100 scale-100"
+                : "translate-y-12 opacity-0 scale-98"
             }`}
           >
-            {/* View Switcher Toggle Pill */}
-            <div className="mb-3 flex items-center gap-1.5 p-1 rounded-full bg-white/20 backdrop-blur-md border border-white/30 shadow-xs z-20">
-              <button
-                type="button"
-                onClick={() => setHeroView("doctor")}
-                className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                  heroView === "doctor"
-                    ? "bg-white text-[#165849] shadow-xs font-bold"
-                    : "text-white/90 hover:text-white"
-                }`}
-              >
-                Physician View
-              </button>
-              <button
-                type="button"
-                onClick={() => setHeroView("3d")}
-                className={`inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                  heroView === "3d"
-                    ? "bg-white text-[#165849] shadow-xs font-bold"
-                    : "text-white/90 hover:text-white"
-                }`}
-              >
-                <span className="material-symbols-outlined text-sm">3d_rotation</span>
-                3D Stethoscope
-              </button>
-            </div>
-
-            {heroView === "doctor" ? (
-              <img
-                src="/assets/doctor.png"
-                alt="Physician at Kaizen Care"
-                className="w-auto h-auto max-h-[500px] sm:max-h-[580px] lg:max-h-[660px] xl:max-h-[720px] object-contain object-bottom pointer-events-none select-none drop-shadow-sm transition-transform duration-700 hover:scale-[1.01]"
-                loading="eager"
-              />
-            ) : (
-              <div className="w-full max-w-xl h-[450px] sm:h-[550px] lg:h-[620px] flex items-center justify-center relative">
-                <Suspense fallback={null}><Stethoscope3D className="w-full h-full" interactive={true} /></Suspense>
-              </div>
-            )}
+            <img
+              src="/assets/doctor.png"
+              alt="Physician at Kaizen Care"
+              className="w-auto h-auto max-h-[500px] sm:max-h-[580px] lg:max-h-[660px] xl:max-h-[720px] object-contain object-bottom pointer-events-none select-none drop-shadow-sm transition-transform duration-700 hover:scale-[1.01]"
+              loading="eager"
+            />
           </div>
         </div>
       </section>
@@ -512,7 +533,17 @@ export default function LandingScreen({
               title: "Find a Doctor",
               desc: "Search qualified healthcare professionals by specialty, language, or consultation availability.",
               icon: (
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <circle cx="11" cy="11" r="8" />
                   <path d="m21 21-4.3-4.3" />
                 </svg>
@@ -523,7 +554,17 @@ export default function LandingScreen({
               title: "Book Appointment",
               desc: "Choose an available date and time, complete payment if required, and receive your appointment confirmation.",
               icon: (
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
                   <line x1="16" x2="16" y1="2" y2="6" />
                   <line x1="8" x2="8" y1="2" y2="6" />
@@ -536,7 +577,17 @@ export default function LandingScreen({
               title: "Consult Online",
               desc: "Join high-definition, secure video consultations with your doctor from any device.",
               icon: (
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <polygon points="23 7 16 12 23 17 23 7" />
                   <rect width="15" height="14" x="1" y="5" rx="2" ry="2" />
                 </svg>
@@ -547,7 +598,17 @@ export default function LandingScreen({
               title: "Access Records",
               desc: "Access consultation summaries, doctor-issued prescriptions, and available medical records after your consultation.",
               icon: (
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
                   <polyline points="14 2 14 8 20 8" />
                 </svg>
@@ -575,114 +636,6 @@ export default function LandingScreen({
               </div>
             </ScrollReveal>
           ))}
-        </div>
-      </section>
-
-      {/* Persistent WebGL scene with a four-screen, scrubbed product story. */}
-      <section
-        id="technology"
-        data-stethoscope-story
-        className="relative w-full bg-[#071713] text-white border-y border-white/10 font-sans"
-      >
-        <div className="sticky top-0 h-screen w-full overflow-hidden">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_64%_45%,rgba(32,199,167,0.22),transparent_38%),linear-gradient(135deg,#071713_0%,#0d2b25_58%,#071713_100%)]" />
-          <div className="absolute inset-0 opacity-40 bg-[linear-gradient(rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:64px_64px]" />
-          <CinematicStethoscope />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#071713]/85 via-transparent to-[#071713]/25 pointer-events-none" />
-          <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 text-[10px] uppercase tracking-[0.25em] text-white/55">
-            <span>Scroll to explore</span>
-            <span className="h-10 w-px bg-gradient-to-b from-white/60 to-transparent" />
-          </div>
-        </div>
-
-        <div className="relative z-10 -mt-[100vh]">
-          {[
-            { eyebrow: "Kaizen Acoustic System · 01", title: "Listen beyond distance.", copy: "A precision clinical instrument, rendered in real time and designed for connected care.", side: "left" },
-            { eyebrow: "Diaphragm · 02", title: "Engineered for subtle signals.", copy: "Scroll becomes a physical camera move, bringing the chestpiece, bell, and reflective surfaces into focus.", side: "right" },
-            { eyebrow: "Spatial inspection · 03", title: "Every contour, continuously rendered.", copy: "One persistent WebGL scene preserves lighting, depth, and orientation while the narrative moves around it.", side: "left" },
-            { eyebrow: "Connected care · 04", title: "A clearer path to consultation.", copy: "The smooth-scroll system synchronizes the model, camera, lighting, and interface copy at 60 FPS.", side: "right" },
-          ].map((chapter) => (
-            <article
-              key={chapter.eyebrow}
-              className={`min-h-screen flex items-center px-6 sm:px-10 lg:px-16 xl:px-24 ${chapter.side === "right" ? "justify-end" : "justify-start"}`}
-            >
-              <div className={`max-w-xl ${chapter.side === "right" ? "text-right items-end" : "text-left items-start"} flex flex-col drop-shadow-2xl`}>
-                <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-[#69E1C7]">{chapter.eyebrow}</p>
-                <h2 className="mt-5 text-4xl sm:text-5xl lg:text-7xl font-semibold tracking-[-0.045em] leading-[0.98] text-white">{chapter.title}</h2>
-                <p className="mt-6 max-w-md text-sm sm:text-base leading-7 text-white/70">{chapter.copy}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* Previous card-based 3D showcase retained for reference, not rendered. */}
-      {/* ========================================================= */}
-      {/* 3D DIAGNOSTIC TECHNOLOGY SHOWCASE SECTION (FS 60P STYLED) */}
-      {/* ========================================================= */}
-      <section
-        aria-hidden="true"
-        className="hidden"
-      >
-        <div className="max-w-[1440px] mx-auto px-6 sm:px-10 lg:px-16 xl:px-20">
-          <ScrollReveal animation="fade-up">
-            <div className="flex flex-col items-center text-center max-w-3xl mx-auto mb-12 space-y-3">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white border border-zinc-300 text-xs font-semibold text-[#000000] uppercase tracking-wider shadow-2xs">
-                <span>FS 60P Precision Engineering</span>
-              </div>
-              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#000000] leading-tight">
-                Interactive 3D Clinical Acoustic System
-              </h2>
-              <p className="text-sm sm:text-base text-zinc-700 max-w-2xl leading-relaxed">
-                Experience crystal-clear remote diagnostics powered by high-fidelity acoustic transmission and 60 FPS real-time WebGL 3D visualization.
-              </p>
-            </div>
-          </ScrollReveal>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Left 3D Canvas Box */}
-            <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 border border-zinc-300 shadow-md relative overflow-hidden group">
-              <div className="absolute top-4 left-4 z-10 flex items-center gap-2 px-3 py-1 bg-[#000000]/5 rounded-full text-xs font-mono font-medium text-zinc-800 border border-zinc-200">
-                <span className="size-2 rounded-full bg-[#165849] animate-ping" />
-                WebGL 3D Engine · 60 FPS
-              </div>
-
-              <div className="h-[600px]" />
-            </div>
-
-            {/* Right Feature Details */}
-            <div className="lg:col-span-5 space-y-5">
-              {[
-                {
-                  icon: "graphic_eq",
-                  title: "Acoustic Fidelity",
-                  desc: "Precision diaphragm resonance designed to capture subtle heart and lung sound signatures remotely.",
-                },
-                {
-                  icon: "3d_rotation",
-                  title: "Interactive 3D Spatial Rendering",
-                  desc: "Drag or hover the viewport to examine physical component contours from any angle with real-time lighting.",
-                },
-                {
-                  icon: "verified",
-                  title: "Clinical Calibration",
-                  desc: "Built to match medical-grade acoustic impedance standards for telemedicine consultations.",
-                },
-              ].map((feat, idx) => (
-                <ScrollReveal key={idx} animation="fade-left" delay={idx * 150}>
-                  <div className="bg-white p-6 rounded-2xl border border-zinc-300 shadow-xs hover:border-[#165849] transition-all duration-300 flex items-start gap-4 group cursor-default">
-                    <div className="size-11 rounded-xl bg-[#EBEBEB] text-[#000000] group-hover:bg-[#165849] group-hover:text-white flex items-center justify-center shrink-0 transition-colors duration-300">
-                      <span className="material-symbols-outlined text-xl">{feat.icon}</span>
-                    </div>
-                    <div className="space-y-1">
-                      <h3 className="font-bold text-base text-[#000000]">{feat.title}</h3>
-                      <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">{feat.desc}</p>
-                    </div>
-                  </div>
-                </ScrollReveal>
-              ))}
-            </div>
-          </div>
         </div>
       </section>
 
@@ -720,11 +673,17 @@ export default function LandingScreen({
               </h2>
 
               <p className="text-zinc-600 text-sm sm:text-base leading-relaxed mb-4 max-w-xl">
-                Kaizen Care is an online teleconsultation platform connecting patients with qualified healthcare professionals. Patients can discover doctors, book appointments, attend secure video consultations, and access their consultation records through one convenient digital platform.
+                Kaizen Care is an online teleconsultation platform connecting
+                patients with qualified healthcare professionals. Patients can
+                discover doctors, book appointments, attend secure video
+                consultations, and access their consultation records through one
+                convenient digital platform.
               </p>
 
               <p className="text-zinc-600 text-sm sm:text-base leading-relaxed mb-8 max-w-xl">
-                Our goal is to make healthcare more accessible by simplifying the entire patient journey, from appointment booking to consultation completion and follow-up care.
+                Our goal is to make healthcare more accessible by simplifying
+                the entire patient journey, from appointment booking to
+                consultation completion and follow-up care.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 w-full mb-8">
@@ -779,7 +738,8 @@ export default function LandingScreen({
                       Digital Health Records
                     </h4>
                     <p className="text-xs text-zinc-500 mt-0.5">
-                      Access consultation summaries, doctor-issued prescriptions, and available medical records securely.
+                      Access consultation summaries, doctor-issued
+                      prescriptions, and available medical records securely.
                     </p>
                   </div>
                 </div>
@@ -828,8 +788,8 @@ export default function LandingScreen({
               What Our Patients Say
             </h2>
             <p className="text-zinc-600 text-sm sm:text-base">
-              Experiences from patients who used Kaizen Care for online doctor consultations,
-              video appointments, and follow-up care.
+              Experiences from patients who used Kaizen Care for online doctor
+              consultations, video appointments, and follow-up care.
             </p>
           </div>
         </ScrollReveal>
@@ -837,7 +797,11 @@ export default function LandingScreen({
         {/* Testimonials Grid with Animations */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[340px_1fr_1fr] gap-6 items-stretch">
           {/* Feature Video / Image Testimonial */}
-          <ScrollReveal animation="fade-left" delay={100} className="md:row-span-2 h-full">
+          <ScrollReveal
+            animation="fade-left"
+            delay={100}
+            className="md:row-span-2 h-full"
+          >
             <div className="border border-zinc-200 bg-white rounded-2xl p-6 flex flex-col justify-between shadow-sm hover:shadow-lg transition-all duration-300 h-full group">
               <div>
                 <div className="relative -mx-6 -mt-6 rounded-t-2xl overflow-hidden mb-6 aspect-4/3">
@@ -863,14 +827,18 @@ export default function LandingScreen({
                 </div>
                 <div className="flex text-[#F59E0B] text-sm mb-3">★★★★★</div>
                 <p className="text-zinc-700 text-sm leading-relaxed font-normal">
-                  "The doctor took the time to listen carefully during our video consultation and explained my treatment plan clearly. I felt comfortable and well cared for from start to finish."
+                  "The doctor took the time to listen carefully during our video
+                  consultation and explained my treatment plan clearly. I felt
+                  comfortable and well cared for from start to finish."
                 </p>
               </div>
               <div className="mt-6 pt-4 border-t border-zinc-100">
                 <p className="font-semibold text-sm text-zinc-800">
                   Elena Rostova
                 </p>
-                <p className="text-xs text-zinc-500">Online Video Consultation</p>
+                <p className="text-xs text-zinc-500">
+                  Online Video Consultation
+                </p>
               </div>
             </div>
           </ScrollReveal>
@@ -881,14 +849,19 @@ export default function LandingScreen({
               <div>
                 <div className="flex text-[#F59E0B] text-sm mb-3">★★★★★</div>
                 <p className="text-zinc-700 text-sm leading-relaxed">
-                  "Booking an online appointment was seamless, and the doctor was punctual and thorough. Accessing my doctor-issued prescription directly on the portal made the process effortless."
+                  "Booking an online appointment was seamless, and the doctor
+                  was punctual and thorough. Accessing my doctor-issued
+                  prescription directly on the portal made the process
+                  effortless."
                 </p>
               </div>
               <div className="mt-6 pt-4 border-t border-zinc-100">
                 <p className="font-semibold text-sm text-zinc-800">
                   Marcus Sterling
                 </p>
-                <p className="text-xs text-zinc-500">Online Appointment Booking</p>
+                <p className="text-xs text-zinc-500">
+                  Online Appointment Booking
+                </p>
               </div>
             </div>
           </ScrollReveal>
@@ -899,14 +872,18 @@ export default function LandingScreen({
               <div>
                 <div className="flex text-[#F59E0B] text-sm mb-3">★★★★★</div>
                 <p className="text-zinc-700 text-sm leading-relaxed">
-                  "Professional doctors and exceptional online service. The video consultation worked seamlessly right in my browser without installing extra software."
+                  "Professional doctors and exceptional online service. The
+                  video consultation worked seamlessly right in my browser
+                  without installing extra software."
                 </p>
               </div>
               <div className="mt-6 pt-4 border-t border-zinc-100">
                 <p className="font-semibold text-sm text-zinc-800">
                   Priya Sharma
                 </p>
-                <p className="text-xs text-zinc-500">Specialist Video Consultation</p>
+                <p className="text-xs text-zinc-500">
+                  Specialist Video Consultation
+                </p>
               </div>
             </div>
           </ScrollReveal>
@@ -917,7 +894,9 @@ export default function LandingScreen({
               <div>
                 <div className="flex text-[#F59E0B] text-sm mb-3">★★★★★</div>
                 <p className="text-zinc-700 text-sm leading-relaxed">
-                  "Every online consultation has been a great experience. The doctors are attentive, thorough, and genuinely focused on patient well-being and follow-up care."
+                  "Every online consultation has been a great experience. The
+                  doctors are attentive, thorough, and genuinely focused on
+                  patient well-being and follow-up care."
                 </p>
               </div>
               <div className="mt-6 pt-4 border-t border-zinc-100">
@@ -935,7 +914,9 @@ export default function LandingScreen({
               <div>
                 <div className="flex text-[#F59E0B] text-sm mb-3">★★★★★</div>
                 <p className="text-zinc-700 text-sm leading-relaxed">
-                  "From booking the online appointment to receiving follow-up care, everything was handled with professionalism and clarity. Convenient digital healthcare for my family."
+                  "From booking the online appointment to receiving follow-up
+                  care, everything was handled with professionalism and clarity.
+                  Convenient digital healthcare for my family."
                 </p>
               </div>
               <div className="mt-6 pt-4 border-t border-zinc-100">
@@ -966,7 +947,8 @@ export default function LandingScreen({
               Frequently Asked Questions
             </h2>
             <p className="text-zinc-600 text-sm sm:text-base">
-              Everything you need to know about online doctor consultations, appointment booking, and portal features.
+              Everything you need to know about online doctor consultations,
+              appointment booking, and portal features.
             </p>
           </div>
         </ScrollReveal>
@@ -1039,8 +1021,8 @@ export default function LandingScreen({
               </span>
             </h2>
             <p className="text-zinc-600 text-sm sm:text-base max-w-md mx-auto leading-relaxed">
-              Whether it's a routine consultation or ongoing care, we're here to help you
-              stay healthy with confidence.
+              Whether it's a routine consultation or ongoing care, we're here to
+              help you stay healthy with confidence.
             </p>
             <div className="flex flex-wrap justify-center items-center gap-4 pt-2">
               <button
@@ -1086,9 +1068,7 @@ export default function LandingScreen({
           aria-hidden="true"
           className="absolute inset-x-0 bottom-0 flex items-end justify-center pointer-events-none select-none z-0 overflow-hidden"
         >
-          <span className="footer-bg-wordmark">
-            KAIZEN CARE
-          </span>
+          <span className="footer-bg-wordmark">KAIZEN CARE</span>
         </div>
 
         {/* Foreground Content */}
@@ -1124,7 +1104,9 @@ export default function LandingScreen({
                 </span>
               </div>
               <p className="text-sm text-zinc-400 leading-relaxed pr-2">
-                Connecting patients with qualified healthcare professionals through online doctor consultations, easy appointment booking, and secure digital healthcare services.
+                Connecting patients with qualified healthcare professionals
+                through online doctor consultations, easy appointment booking,
+                and secure digital healthcare services.
               </p>
             </div>
 
@@ -1190,12 +1172,24 @@ export default function LandingScreen({
                 Our Services
               </p>
               <div className="flex flex-col gap-2.5 text-sm text-zinc-400">
-                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">General Consultation</span>
-                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">Preventive Health Guidance</span>
-                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">Specialist Consultation</span>
-                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">Online Video Consultation</span>
-                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">Digital Prescriptions &amp; Records</span>
-                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">Follow-up &amp; Support</span>
+                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">
+                  General Consultation
+                </span>
+                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">
+                  Preventive Health Guidance
+                </span>
+                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">
+                  Specialist Consultation
+                </span>
+                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">
+                  Online Video Consultation
+                </span>
+                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">
+                  Digital Prescriptions &amp; Records
+                </span>
+                <span className="hover:text-zinc-200 transition-colors duration-200 cursor-default">
+                  Follow-up &amp; Support
+                </span>
               </div>
             </div>
 
@@ -1237,7 +1231,10 @@ export default function LandingScreen({
               </div>
 
               {/* Newsletter Subscription Controls */}
-              <form onSubmit={subscribeNewsletter} className="footer-newsletter space-y-2.5 pt-1">
+              <form
+                onSubmit={subscribeNewsletter}
+                className="footer-newsletter space-y-2.5 pt-1"
+              >
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="email"
@@ -1250,10 +1247,14 @@ export default function LandingScreen({
                   />
                   <button
                     type="submit"
-                    disabled={newsletterState === "loading" || !newsletterConsent}
+                    disabled={
+                      newsletterState === "loading" || !newsletterConsent
+                    }
                     className="rounded-lg bg-[#29E2B9] px-4 py-2.5 text-sm font-bold text-[#162623] transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer shrink-0"
                   >
-                    {newsletterState === "loading" ? "Subscribing…" : "Subscribe"}
+                    {newsletterState === "loading"
+                      ? "Subscribing…"
+                      : "Subscribe"}
                   </button>
                 </div>
                 <label className="flex items-start gap-2 text-xs leading-relaxed text-zinc-400 cursor-pointer">
@@ -1261,10 +1262,15 @@ export default function LandingScreen({
                     type="checkbox"
                     required
                     checked={newsletterConsent}
-                    onChange={(event) => setNewsletterConsent(event.target.checked)}
+                    onChange={(event) =>
+                      setNewsletterConsent(event.target.checked)
+                    }
                     className="mt-0.5 accent-[#29E2B9] cursor-pointer"
                   />
-                  <span>I agree to receive Kaizen Care marketing emails. I can unsubscribe at any time.</span>
+                  <span>
+                    I agree to receive Kaizen Care marketing emails. I can
+                    unsubscribe at any time.
+                  </span>
                 </label>
                 {newsletterMessage && (
                   <p
@@ -1314,8 +1320,12 @@ export default function LandingScreen({
           <div className="w-full max-w-lg rounded-2xl bg-white border border-[#577877]/20 p-6 sm:p-8 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#577877]/15">
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-[#1A7D67] text-2xl">policy</span>
-                <h3 className="text-base font-bold text-[#162623]">Kaizen Care Privacy Policy</h3>
+                <span className="material-symbols-outlined text-[#1A7D67] text-2xl">
+                  policy
+                </span>
+                <h3 className="text-base font-bold text-[#162623]">
+                  Kaizen Care Privacy Policy
+                </h3>
               </div>
               <button
                 type="button"
@@ -1327,13 +1337,20 @@ export default function LandingScreen({
             </div>
             <div className="space-y-3 text-xs text-[#577877] leading-relaxed max-h-72 overflow-y-auto pr-1">
               <p>
-                <strong>1. Data Encryption &amp; Security:</strong> All patient personal health information (PHI) is encrypted at rest and in transit using TLS 1.3 and AES-256 standards.
+                <strong>1. Data Encryption &amp; Security:</strong> All patient
+                personal health information (PHI) is encrypted at rest and in
+                transit using TLS 1.3 and AES-256 standards.
               </p>
               <p>
-                <strong>2. Telehealth Consultations:</strong> Video consultations are conducted over tokenized, end-to-end peer WebRTC connections. Video streams are private and never recorded without explicit consent.
+                <strong>2. Telehealth Consultations:</strong> Video
+                consultations are conducted over tokenized, end-to-end peer
+                WebRTC connections. Video streams are private and never recorded
+                without explicit consent.
               </p>
               <p>
-                <strong>3. Patient Rights:</strong> You maintain full control over your profile details and clinical record access permissions.
+                <strong>3. Patient Rights:</strong> You maintain full control
+                over your profile details and clinical record access
+                permissions.
               </p>
             </div>
             <div className="pt-2 text-right">
@@ -1355,8 +1372,12 @@ export default function LandingScreen({
           <div className="w-full max-w-lg rounded-2xl bg-white border border-[#577877]/20 p-6 sm:p-8 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#577877]/15">
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-[#1A7D67] text-2xl">gavel</span>
-                <h3 className="text-base font-bold text-[#162623]">Kaizen Care Terms of Service</h3>
+                <span className="material-symbols-outlined text-[#1A7D67] text-2xl">
+                  gavel
+                </span>
+                <h3 className="text-base font-bold text-[#162623]">
+                  Kaizen Care Terms of Service
+                </h3>
               </div>
               <button
                 type="button"
@@ -1368,13 +1389,19 @@ export default function LandingScreen({
             </div>
             <div className="space-y-3 text-xs text-[#577877] leading-relaxed max-h-72 overflow-y-auto pr-1">
               <p>
-                <strong>1. Platform Scope:</strong> Kaizen Care facilitates appointment booking, online video consultations, and digital record access with licensed medical professionals.
+                <strong>1. Platform Scope:</strong> Kaizen Care facilitates
+                appointment booking, online video consultations, and digital
+                record access with licensed medical professionals.
               </p>
               <p>
-                <strong>2. Medical Emergency Disclaimer:</strong> Telehealth is not for medical emergencies. If you are experiencing a life-threatening emergency, please call your local emergency services immediately.
+                <strong>2. Medical Emergency Disclaimer:</strong> Telehealth is
+                not for medical emergencies. If you are experiencing a
+                life-threatening emergency, please call your local emergency
+                services immediately.
               </p>
               <p>
-                <strong>3. Clinician Credentials:</strong> Healthcare providers listed on Kaizen Care undergo medical license verification.
+                <strong>3. Clinician Credentials:</strong> Healthcare providers
+                listed on Kaizen Care undergo medical license verification.
               </p>
             </div>
             <div className="pt-2 text-right">
@@ -1396,106 +1423,170 @@ export default function LandingScreen({
 export function ServicesSection({ limit = 6 }) {
   const navigate = useNavigate();
   return (
-      <section
-        id="services"
-        className="scroll-mt-16 pt-16 pb-24 md:pt-20 md:pb-32 bg-[#F9FBFA] border-y border-zinc-200"
-      >
-        <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-10 lg:px-16 xl:px-20 space-y-12">
-          {/* Section Header with Fade-Up */}
-          <ScrollReveal animation="fade-up">
-            <div className="flex flex-col items-center text-center max-w-2xl mx-auto space-y-3">
-              <div className="flex items-center gap-2 px-4 py-1.5 rounded-full border border-zinc-300 text-xs sm:text-sm text-zinc-600 uppercase font-semibold">
-                <span className="size-2 rounded-full bg-[#1A7D67]"></span>
-                Our Services
-              </div>
-              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-medium text-zinc-800 leading-tight">
-                Healthcare Services Designed for You
-              </h2>
-              <p className="text-zinc-600 text-sm sm:text-base max-w-xl">
-                Connect with qualified healthcare professionals through online consultations, appointment booking, digital health records, and follow-up care.
-              </p>
+    <section
+      id="services"
+      className="scroll-mt-16 pt-16 pb-24 md:pt-20 md:pb-32 bg-[#F9FBFA] border-y border-zinc-200"
+    >
+      <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-10 lg:px-16 xl:px-20 space-y-12">
+        {/* Section Header with Fade-Up */}
+        <ScrollReveal animation="fade-up">
+          <div className="flex flex-col items-center text-center max-w-2xl mx-auto space-y-3">
+            <div className="flex items-center gap-2 px-4 py-1.5 rounded-full border border-zinc-300 text-xs sm:text-sm text-zinc-600 uppercase font-semibold">
+              <span className="size-2 rounded-full bg-[#1A7D67]"></span>
+              Our Services
             </div>
-          </ScrollReveal>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-medium text-zinc-800 leading-tight">
+              Healthcare Services Designed for You
+            </h2>
+            <p className="text-zinc-600 text-sm sm:text-base max-w-xl">
+              Connect with qualified healthcare professionals through online
+              consultations, appointment booking, digital health records, and
+              follow-up care.
+            </p>
+          </div>
+        </ScrollReveal>
 
-          {/* Services Grid with Staggered Cascading Animation */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[
-              {
-                title: "General Consultation",
-                actionLabel: "Find a Doctor",
-                actionPath: "/find-doctors?specialty=General%20Medicine",
-                desc: "Connect with qualified doctors for general health concerns through online consultations.",
-                svg: (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3" />
-                    <path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4" />
-                    <circle cx="20" cy="10" r="2" />
-                  </svg>
-                ),
-              },
-              {
-                title: "Preventive Health Guidance",
-                actionLabel: "Find a Doctor",
-                actionPath: "/find-doctors",
-                desc: "Receive preventive health advice, wellness recommendations, and follow-up guidance through online consultations.",
-                svg: (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                    <path d="m9 12 2 2 4-4" />
-                  </svg>
-                ),
-              },
-              {
-                title: "Specialist Consultation",
-                actionLabel: "Find a Specialist",
-                actionPath: "/find-doctors",
-                desc: "Consult available medical specialists for expert advice and ongoing care.",
-                svg: (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-                    <path d="M12 5v14" />
-                  </svg>
-                ),
-              },
-              {
-                title: "Online Video Consultation",
-                actionLabel: "Book Video Consultation",
-                actionPath: "/video-consultation",
-                desc: "Attend scheduled, secure video consultations with your doctor from a supported device.",
-                svg: (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="23 7 16 12 23 17 23 7" />
-                    <rect width="15" height="14" x="1" y="5" rx="2" ry="2" />
-                  </svg>
-                ),
-              },
-              {
-                title: "Digital Prescriptions & Records",
-                actionLabel: "Sign In to View Records",
-                actionPath: "/prescriptions",
-                desc: "Access doctor-issued prescriptions, consultation summaries, and available medical records.",
-                svg: (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-                    <polyline points="14 2 14 8 20 8" />
-                  </svg>
-                ),
-              },
-              {
-                title: "Follow-up & Support",
-                actionLabel: "Manage Follow-ups",
-                actionPath: "/follow-up",
-                desc: "Schedule follow-up appointments and receive continued consultation-related assistance.",
-                svg: (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                    <path d="M3 3v5h5" />
-                    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-                    <path d="M16 16h5v5" />
-                  </svg>
-                ),
-              },
-            ].slice(0, limit).map((service, idx) => (
+        {/* Services Grid with Staggered Cascading Animation */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {[
+            {
+              title: "General Consultation",
+              actionLabel: "Find a Doctor",
+              actionPath: "/find-doctors?specialty=General%20Medicine",
+              desc: "Connect with qualified doctors for general health concerns through online consultations.",
+              svg: (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3" />
+                  <path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4" />
+                  <circle cx="20" cy="10" r="2" />
+                </svg>
+              ),
+            },
+            {
+              title: "Preventive Health Guidance",
+              actionLabel: "Find a Doctor",
+              actionPath: "/find-doctors",
+              desc: "Receive preventive health advice, wellness recommendations, and follow-up guidance through online consultations.",
+              svg: (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+              ),
+            },
+            {
+              title: "Specialist Consultation",
+              actionLabel: "Find a Specialist",
+              actionPath: "/find-doctors",
+              desc: "Consult available medical specialists for expert advice and ongoing care.",
+              svg: (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                  <path d="M12 5v14" />
+                </svg>
+              ),
+            },
+            {
+              title: "Online Video Consultation",
+              actionLabel: "Book Video Consultation",
+              actionPath: "/video-consultation",
+              desc: "Attend scheduled, secure video consultations with your doctor from a supported device.",
+              svg: (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polygon points="23 7 16 12 23 17 23 7" />
+                  <rect width="15" height="14" x="1" y="5" rx="2" ry="2" />
+                </svg>
+              ),
+            },
+            {
+              title: "Digital Prescriptions & Records",
+              actionLabel: "Sign In to View Records",
+              actionPath: "/prescriptions",
+              desc: "Access doctor-issued prescriptions, consultation summaries, and available medical records.",
+              svg: (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+                  <polyline points="14 2 14 8 20 8" />
+                </svg>
+              ),
+            },
+            {
+              title: "Follow-up & Support",
+              actionLabel: "Manage Follow-ups",
+              actionPath: "/follow-up",
+              desc: "Schedule follow-up appointments and receive continued consultation-related assistance.",
+              svg: (
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="30"
+                  height="30"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+              ),
+            },
+          ]
+            .slice(0, limit)
+            .map((service, idx) => (
               <ScrollReveal
                 key={idx}
                 animation="fade-up"
@@ -1540,8 +1631,8 @@ export function ServicesSection({ limit = 6 }) {
                 </div>
               </ScrollReveal>
             ))}
-          </div>
         </div>
-      </section>
+      </div>
+    </section>
   );
 }

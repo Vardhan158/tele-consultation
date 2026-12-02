@@ -14,7 +14,8 @@ export default function SettingsScreen({ onNavigate }) {
   const [wellnessUpdates, setWellnessUpdates] = useState(false);
   const [language, setLanguage] = useState("English (US)");
   const [timeZone, setTimeZone] = useState("Asia/Kolkata (IST)");
-  const [remindersWithdrawnInConsent, setRemindersWithdrawnInConsent] = useState(false);
+  const [remindersWithdrawnInConsent, setRemindersWithdrawnInConsent] =
+    useState(false);
   const [remindersConsentId, setRemindersConsentId] = useState(null);
 
   const [loading, setLoading] = useState(true);
@@ -56,7 +57,9 @@ export default function SettingsScreen({ onNavigate }) {
       // Check Consent Directives for reminders
       const consents = await patientApi.consents().catch(() => []);
       if (Array.isArray(consents)) {
-        const foundReminders = consents.find((c) => c.consent_type === "reminders");
+        const foundReminders = consents.find(
+          (c) => c.consent_type === "reminders",
+        );
         if (foundReminders) {
           setRemindersConsentId(foundReminders.id);
           const isWithdrawn = foundReminders.status === "withdrawn";
@@ -100,10 +103,12 @@ export default function SettingsScreen({ onNavigate }) {
       // Synchronize consent preferences for reminders if turned ON/OFF
       if (nextEmailRem || nextSmsRem) {
         if (remindersWithdrawnInConsent) {
-          await patientApi.grantConsent({
-            consent_type: "reminders",
-            version: "v1.0",
-          }).catch(() => {});
+          await patientApi
+            .grantConsent({
+              consent_type: "reminders",
+              version: "v1.0",
+            })
+            .catch(() => {});
           setRemindersWithdrawnInConsent(false);
         }
       } else if (!nextEmailRem && !nextSmsRem) {
@@ -123,7 +128,11 @@ export default function SettingsScreen({ onNavigate }) {
   const handleTwoStepToggle = () => {
     if (twoStepEnabled) {
       // Disabling 2FA
-      if (window.confirm("Are you sure you want to disable two-step verification?")) {
+      if (
+        window.confirm(
+          "Are you sure you want to disable two-step verification?",
+        )
+      ) {
         setTwoStepEnabled(false);
         handleSavePreferences({ two_step_enabled: false });
         setToastMessage("Two-step verification disabled.");
@@ -191,7 +200,10 @@ export default function SettingsScreen({ onNavigate }) {
       setToastMessage("Password changed successfully.");
       setTimeout(() => setToastMessage(""), 3500);
     } catch (err) {
-      setError(err.message || "Failed to change password. Verify your current password.");
+      setError(
+        err.message ||
+          "Failed to change password. Verify your current password.",
+      );
     }
   };
 
@@ -231,7 +243,9 @@ export default function SettingsScreen({ onNavigate }) {
         )}
         {error && (
           <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-medium flex items-center gap-2">
-            <span className="material-symbols-outlined text-base text-rose-600">error</span>
+            <span className="material-symbols-outlined text-base text-rose-600">
+              error
+            </span>
             <span>{error}</span>
           </div>
         )}
@@ -307,12 +321,16 @@ export default function SettingsScreen({ onNavigate }) {
                   <div className="flex items-center gap-2.5">
                     {emailVerified ? (
                       <span className="bg-[#E6F4EA] text-[#137333] text-xs font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                        <span className="material-symbols-outlined text-xs">verified</span>
+                        <span className="material-symbols-outlined text-xs">
+                          verified
+                        </span>
                         <span>Verified</span>
                       </span>
                     ) : (
                       <span className="bg-[#FEF3C7] text-[#92400E] text-xs font-semibold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                        <span className="material-symbols-outlined text-xs">pending</span>
+                        <span className="material-symbols-outlined text-xs">
+                          pending
+                        </span>
                         <span>Unverified</span>
                       </span>
                     )}
@@ -400,7 +418,9 @@ export default function SettingsScreen({ onNavigate }) {
                   <div>
                     <span className="font-bold">Consent Directive Sync: </span>
                     <span>
-                      Appointment reminders are currently withdrawn in Consent Management directives. Enabling reminders below will grant and synchronize consent.
+                      Appointment reminders are currently withdrawn in Consent
+                      Management directives. Enabling reminders below will grant
+                      and synchronize consent.
                     </span>
                   </div>
                 </div>
@@ -536,9 +556,7 @@ export default function SettingsScreen({ onNavigate }) {
                 </div>
 
                 <div>
-                  <span className="text-[#577877] block">
-                    Signed in
-                  </span>
+                  <span className="text-[#577877] block">Signed in</span>
                   <span className="font-semibold text-[#162623] mt-0.5 block">
                     Authenticated Portal Session
                   </span>
@@ -572,7 +590,8 @@ export default function SettingsScreen({ onNavigate }) {
                   Control your information
                 </h3>
                 <p className="text-xs text-[#577877] mt-1 leading-relaxed">
-                  Review data-sharing choices or update consent preferences at any time.
+                  Review data-sharing choices or update consent preferences at
+                  any time.
                 </p>
                 <button
                   type="button"
@@ -627,7 +646,8 @@ export default function SettingsScreen({ onNavigate }) {
             </div>
 
             <p className="text-xs text-[#577877] leading-relaxed">
-              Enter the 6-digit verification code sent to your registered phone or email to activate two-step verification.
+              Enter the 6-digit verification code sent to your registered phone
+              or email to activate two-step verification.
             </p>
 
             <form onSubmit={handleVerifyTwoStepOtp} className="space-y-4">
@@ -641,7 +661,9 @@ export default function SettingsScreen({ onNavigate }) {
                   required
                   placeholder="123456"
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) =>
+                    setOtpCode(e.target.value.replace(/\D/g, ""))
+                  }
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-center font-mono text-base tracking-widest text-[#162623] focus:outline-none focus:border-[#25836F]"
                 />
               </div>

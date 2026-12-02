@@ -39,7 +39,9 @@ export default function DoctorAvailabilityScreen() {
     setSubmitting(true);
     try {
       const res = await doctorApi.createRecurringAvailability(recurringForm);
-      setMessage(res.message || "Recurring availability slots generated successfully.");
+      setMessage(
+        res.message || "Recurring availability slots generated successfully.",
+      );
       load();
     } catch (err) {
       setErrorMsg(err.message || "Failed to generate recurring slots.");
@@ -52,7 +54,8 @@ export default function DoctorAvailabilityScreen() {
     if (filterStatus === "all") return true;
     const norm = String(item.status || "available").toLowerCase();
     if (filterStatus === "available") return norm === "available";
-    if (filterStatus === "booked") return norm === "booked" || norm === "reserved" || item.booked === true;
+    if (filterStatus === "booked")
+      return norm === "booked" || norm === "reserved" || item.booked === true;
     if (filterStatus === "expired") return norm === "expired";
     return true;
   });
@@ -127,12 +130,15 @@ export default function DoctorAvailabilityScreen() {
             Consultation Availability
           </h1>
           <p className="text-xs sm:text-sm text-[#577877] mt-1">
-            Configure your open consultation hours for real-time patient appointment booking.
+            Configure your open consultation hours for real-time patient
+            appointment booking.
           </p>
         </div>
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#EEF6F3] text-[#185A4D] text-xs font-bold shrink-0 self-start sm:self-center">
           <span className="material-symbols-outlined text-base">schedule</span>
-          <span>{items.length} Configured Slot{items.length === 1 ? "" : "s"}</span>
+          <span>
+            {items.length} Configured Slot{items.length === 1 ? "" : "s"}
+          </span>
         </div>
       </div>
 
@@ -140,7 +146,9 @@ export default function DoctorAvailabilityScreen() {
       <div className="rounded-2xl bg-white p-6 border border-[#577877]/15 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#577877]/15 pb-4">
           <h2 className="text-sm font-bold uppercase tracking-wider text-[#185A4D] flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-base">calendar_add_on</span>
+            <span className="material-symbols-outlined text-base">
+              calendar_add_on
+            </span>
             <span>Configure Availability Hours</span>
           </h2>
 
@@ -180,7 +188,10 @@ export default function DoctorAvailabilityScreen() {
         </div>
 
         {mode === "single" ? (
-          <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+          <form
+            onSubmit={submit}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end"
+          >
             <div className="sm:col-span-5 space-y-1">
               <label className="text-xs font-semibold text-[#577877]">
                 Start Time (Date &amp; Time)
@@ -189,7 +200,9 @@ export default function DoctorAvailabilityScreen() {
                 required
                 type="datetime-local"
                 value={form.starts_at}
-                onChange={(e) => setForm({ ...form, starts_at: e.target.value })}
+                onChange={(e) =>
+                  setForm({ ...form, starts_at: e.target.value })
+                }
                 className="w-full rounded-xl border border-[#577877]/25 px-3.5 py-2.5 text-xs text-[#162623] bg-[#F9FBFA] focus:bg-white focus:border-[#185A4D] focus:ring-2 focus:ring-[#185A4D]/15 focus:outline-none transition"
               />
             </div>
@@ -247,7 +260,11 @@ export default function DoctorAvailabilityScreen() {
                           : "bg-white text-[#577877] border-[#577877]/25 hover:border-[#185A4D]"
                       }`}
                     >
-                      {selected && <span className="material-symbols-outlined text-xs">check</span>}
+                      {selected && (
+                        <span className="material-symbols-outlined text-xs">
+                          check
+                        </span>
+                      )}
                       <span>{d.label}</span>
                     </button>
                   );
@@ -257,32 +274,58 @@ export default function DoctorAvailabilityScreen() {
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="space-y-1">
-                <label className="font-bold text-[#162623] block">Shift Start Time</label>
+                <label className="font-bold text-[#162623] block">
+                  Shift Start Time
+                </label>
                 <input
                   type="time"
                   required
                   value={recurringForm.start_time}
-                  onChange={(e) => setRecurringForm({ ...recurringForm, start_time: e.target.value })}
+                  onChange={(e) =>
+                    setRecurringForm({
+                      ...recurringForm,
+                      start_time: e.target.value,
+                    })
+                  }
                   className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 bg-white text-xs text-[#162623] focus:border-[#185A4D] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="font-bold text-[#162623] block">Shift End Time</label>
+                <label className="font-bold text-[#162623] flex items-center justify-between">
+                  <span>Shift End Time</span>
+                  {recurringForm.end_time && recurringForm.start_time && recurringForm.end_time <= recurringForm.start_time && (
+                    <span className="text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded text-[10px]">
+                      Next Day (+1)
+                    </span>
+                  )}
+                </label>
                 <input
                   type="time"
                   required
                   value={recurringForm.end_time}
-                  onChange={(e) => setRecurringForm({ ...recurringForm, end_time: e.target.value })}
+                  onChange={(e) =>
+                    setRecurringForm({
+                      ...recurringForm,
+                      end_time: e.target.value,
+                    })
+                  }
                   className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 bg-white text-xs text-[#162623] focus:border-[#185A4D] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="font-bold text-[#162623] block">Slot Duration</label>
+                <label className="font-bold text-[#162623] block">
+                  Slot Duration
+                </label>
                 <select
                   value={recurringForm.slot_duration_minutes}
-                  onChange={(e) => setRecurringForm({ ...recurringForm, slot_duration_minutes: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setRecurringForm({
+                      ...recurringForm,
+                      slot_duration_minutes: Number(e.target.value),
+                    })
+                  }
                   className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 bg-white text-xs text-[#162623] focus:border-[#185A4D] focus:outline-none"
                 >
                   <option value={15}>15 Minutes</option>
@@ -293,10 +336,17 @@ export default function DoctorAvailabilityScreen() {
               </div>
 
               <div className="space-y-1">
-                <label className="font-bold text-[#162623] block">Repeat Horizon</label>
+                <label className="font-bold text-[#162623] block">
+                  Repeat Horizon
+                </label>
                 <select
                   value={recurringForm.weeks_ahead}
-                  onChange={(e) => setRecurringForm({ ...recurringForm, weeks_ahead: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setRecurringForm({
+                      ...recurringForm,
+                      weeks_ahead: Number(e.target.value),
+                    })
+                  }
                   className="w-full rounded-xl border border-[#577877]/25 px-3 py-2 bg-white text-xs text-[#162623] focus:border-[#185A4D] focus:outline-none"
                 >
                   <option value={1}>Next 1 Week</option>
@@ -313,8 +363,14 @@ export default function DoctorAvailabilityScreen() {
                 type="submit"
                 className="btn-primary !px-5 !py-2.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                <span className="material-symbols-outlined text-base">auto_mode</span>
-                <span>{submitting ? "Generating Shifts…" : "Generate Recurring Consultation Shifts"}</span>
+                <span className="material-symbols-outlined text-base">
+                  auto_mode
+                </span>
+                <span>
+                  {submitting
+                    ? "Generating Shifts…"
+                    : "Generate Recurring Consultation Shifts"}
+                </span>
               </button>
             </div>
           </form>
@@ -323,14 +379,18 @@ export default function DoctorAvailabilityScreen() {
         {/* Status Feedback Banners */}
         {message && (
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-            <span className="material-symbols-outlined text-base text-emerald-600">check_circle</span>
+            <span className="material-symbols-outlined text-base text-emerald-600">
+              check_circle
+            </span>
             <span>{message}</span>
           </div>
         )}
 
         {errorMsg && (
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
-            <span className="material-symbols-outlined text-base text-rose-600">error</span>
+            <span className="material-symbols-outlined text-base text-rose-600">
+              error
+            </span>
             <span>{errorMsg}</span>
           </div>
         )}
@@ -341,7 +401,9 @@ export default function DoctorAvailabilityScreen() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#577877]/10 pb-3">
           <h3 className="text-sm font-bold text-[#162623] flex items-center gap-2">
             <span>Configured Slots</span>
-            <span className="text-xs text-[#577877] font-normal">({filteredItems.length} displayed / {items.length} total)</span>
+            <span className="text-xs text-[#577877] font-normal">
+              ({filteredItems.length} displayed / {items.length} total)
+            </span>
           </h3>
 
           {/* Status Filter Chips */}
@@ -365,13 +427,19 @@ export default function DoctorAvailabilityScreen() {
 
         {loading ? (
           <div className="rounded-2xl bg-white p-10 text-center text-[#577877] text-xs font-medium space-y-2 border border-[#577877]/15">
-            <span className="material-symbols-outlined animate-spin text-2xl text-[#185A4D]">sync</span>
+            <span className="material-symbols-outlined animate-spin text-2xl text-[#185A4D]">
+              sync
+            </span>
             <p>Loading schedule availability…</p>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="rounded-2xl bg-white p-8 text-center text-[#577877] text-xs font-medium space-y-2 border border-[#577877]/15">
-            <span className="material-symbols-outlined text-3xl text-[#185A4D]">event_busy</span>
-            <p className="font-bold text-[#162623]">No Availability Slots Match Filter</p>
+            <span className="material-symbols-outlined text-3xl text-[#185A4D]">
+              event_busy
+            </span>
+            <p className="font-bold text-[#162623]">
+              No Availability Slots Match Filter
+            </p>
             <p className="text-[#577877]">
               {filterStatus === "all"
                 ? "Add your available consultation hours above so patients can book appointments with you."
@@ -383,7 +451,9 @@ export default function DoctorAvailabilityScreen() {
             {filteredItems.map((item) => {
               const startObj = new Date(item.starts_at);
               const endObj = new Date(item.ends_at);
-              const normalizedStatus = String(item.status || "available").toLowerCase();
+              const normalizedStatus = String(
+                item.status || "available",
+              ).toLowerCase();
               const isAvailable = normalizedStatus === "available";
               const isExpired = normalizedStatus === "expired";
 
@@ -393,24 +463,55 @@ export default function DoctorAvailabilityScreen() {
                   className="rounded-xl bg-white p-4 border border-[#577877]/15 shadow-2xs hover:shadow-xs transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isAvailable ? "bg-[#EEF6F3] text-[#185A4D]" : isExpired ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-amber-800"}`}>
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isAvailable ? "bg-[#EEF6F3] text-[#185A4D]" : isExpired ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-amber-800"}`}
+                    >
                       <span className="material-symbols-outlined text-xl">
-                        {isAvailable ? "event_available" : isExpired ? "event_busy" : "event_seat"}
+                        {isAvailable
+                          ? "event_available"
+                          : isExpired
+                            ? "event_busy"
+                            : "event_seat"}
                       </span>
                     </div>
                     <div>
                       <p className="text-xs font-bold text-[#162623]">
-                        {isNaN(startObj.getTime()) ? String(item.starts_at) : startObj.toLocaleDateString([], { weekday: "short", year: "numeric", month: "short", day: "numeric" })}
+                        {isNaN(startObj.getTime())
+                          ? String(item.starts_at)
+                          : startObj.toLocaleDateString([], {
+                              weekday: "short",
+                              year: "numeric",
+                              month: "short",
+                              day: "numeric",
+                            })}
                       </p>
                       <p className="text-xs text-[#577877] mt-0.5">
-                        {isNaN(startObj.getTime()) ? "" : startObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} – {isNaN(endObj.getTime()) ? "" : endObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                        {item.timezone && <span className="ml-2 text-[10px] text-[#577877]/80">({item.timezone})</span>}
+                        {isNaN(startObj.getTime())
+                          ? ""
+                          : startObj.toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}{" "}
+                        –{" "}
+                        {isNaN(endObj.getTime())
+                          ? ""
+                          : endObj.toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                        {item.timezone && (
+                          <span className="ml-2 text-[10px] text-[#577877]/80">
+                            ({item.timezone})
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-2 sm:pt-0 border-[#577877]/10">
-                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${isAvailable ? "bg-emerald-50 text-emerald-800 border border-emerald-200/60" : isExpired ? "bg-rose-50 text-rose-800 border border-rose-200/60" : "bg-amber-50 text-amber-800 border border-amber-200/60"}`}>
+                    <span
+                      className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${isAvailable ? "bg-emerald-50 text-emerald-800 border border-emerald-200/60" : isExpired ? "bg-rose-50 text-rose-800 border border-rose-200/60" : "bg-amber-50 text-amber-800 border border-amber-200/60"}`}
+                    >
                       {normalizedStatus.toUpperCase()}
                     </span>
 
@@ -421,7 +522,9 @@ export default function DoctorAvailabilityScreen() {
                         className="p-1.5 rounded-lg text-[#577877] hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                         title="Delete slot"
                       >
-                        <span className="material-symbols-outlined text-base">delete</span>
+                        <span className="material-symbols-outlined text-base">
+                          delete
+                        </span>
                       </button>
                     )}
                   </div>
