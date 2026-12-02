@@ -35,6 +35,25 @@ export default function VideoConsultationScreen({ onNavigate }) {
   const previewVideoRef = useRef(null);
   const streamRef = useRef(null);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlAptId = params.get("appointmentId");
+    const urlToken = params.get("token");
+    if (urlAptId) {
+      setAppointmentId(urlAptId);
+      localStorage.setItem("teleconsult_appointment_id", urlAptId);
+    }
+    if (urlToken) {
+      localStorage.setItem("teleconsult_token", urlToken);
+      localStorage.setItem("teleconsult_in_call", "true");
+      setRoomState("IN_CALL");
+      consultationApi.join(urlAptId || appointmentId).then((auth) => {
+        setRoomAuth(auth);
+        setRoomState("IN_CALL");
+      }).catch(() => {});
+    }
+  }, []);
+
   // Auto-resume call on page reload if active call flag is present
   useEffect(() => {
     const targetAptId = appointment?.id || appointmentId;
