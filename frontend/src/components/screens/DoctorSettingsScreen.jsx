@@ -186,7 +186,7 @@ export default function DoctorSettingsScreen() {
               </span>
             </div>
             <div className="text-xl font-bold text-[#162623]">
-              {tierData?.punctuality_rate || 96}%
+              {tierData?.punctuality_rate != null ? `${tierData.punctuality_rate}%` : "No visits yet"}
             </div>
             <div className="text-[10px] text-[#577877]">
               Target: ≥ 95% for Platinum (+20% bonus)
@@ -201,7 +201,7 @@ export default function DoctorSettingsScreen() {
               </span>
             </div>
             <div className="text-xl font-bold text-[#162623]">
-              {tierData?.avg_rating || 4.9} / 5.0
+              {tierData?.avg_rating != null ? `${tierData.avg_rating} / 5.0` : "No ratings yet"}
             </div>
             <div className="text-[10px] text-[#577877]">
               Target: ≥ 4.80 for Platinum tier

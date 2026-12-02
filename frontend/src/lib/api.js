@@ -639,7 +639,8 @@ export const portalConfigApi = {
 };
 
 export const adminApi = {
-  overview: () => apiRequest("/admin/overview"),
+  overview: (range = "all") =>
+    apiRequest(`/admin/overview?${new URLSearchParams({ time_range: range })}`),
   doctors: () => apiRequest("/admin/doctors"),
   pendingDoctors: () => apiRequest("/doctor/pending"),
   approveDoctor: (id, notes = "") =>
@@ -732,8 +733,11 @@ export const adminApi = {
     apiRequest(`/admin/schedules/slots/${slotId}`, {
       method: "DELETE",
     }),
-  appointments: (status = "all", q = "") => {
-    const params = new URLSearchParams({ status_filter: status });
+  appointments: (status = "all", q = "", range = "all") => {
+    const params = new URLSearchParams({
+      status_filter: status,
+      time_range: range,
+    });
     if (q) params.append("q", q);
     return apiRequest(`/admin/appointments?${params}`);
   },
@@ -748,9 +752,13 @@ export const adminApi = {
       body: JSON.stringify(payload),
     }),
   payoutLedger: () => apiRequest("/admin/payout-ledger"),
-  payments: (status = "all") =>
+  payments: (status = "all", range = "all") =>
     apiRequest(
-      `/admin/payments?${new URLSearchParams({ status_filter: status })}`,
+      `/admin/payments?${new URLSearchParams({ status_filter: status, time_range: range })}`,
+    ),
+  paymentReconciliation: (range = "all") =>
+    apiRequest(
+      `/admin/payments/reconciliation?${new URLSearchParams({ time_range: range })}`,
     ),
   refundPayment: (id, reason = "Administrative refund") =>
     apiRequest(`/admin/payments/${id}/refund`, {

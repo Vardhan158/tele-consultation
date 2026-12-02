@@ -73,21 +73,622 @@ def _format_activity_timestamp(dt_val: Any) -> str:
         return str(dt_val or "Recent")
 
 
+SUPPORTED_TIME_RANGES = {"7d", "30d", "90d", "ytd", "all"}
+COMPLETED_STATUSES = {"completed"}
+BOOKED_ACTIVE_STATUSES = {
+    "confirmed",
+    "completed",
+    "checked_in",
+    "in_progress",
+    "rescheduled",
+    "booked",
+}
+CANCELLED_STATUSES = {
+    "cancelled",
+    "cancelled_by_patient",
+    "cancelled_by_doctor",
+    "cancelled_by_admin",
+}
+NO_SHOW_STATUSES = {"no_show", "no-show"}
+CAPTURED_PAYMENT_STATUSES = {"captured", "success", "paid"}
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            try:
+                parsed_date = datetime.strptime(raw[:10], "%Y-%m-%d").replace(tzinfo=UTC)
+                return parsed_date
+            except ValueError:
+                return None
+    return None
+
+
+def _resolve_time_bounds(
+    time_range: str,
+    now: datetime | None = None,
+) -> tuple[datetime | None, datetime | None]:
+    if time_range not in SUPPORTED_TIME_RANGES:
+        raise HTTPException(status_code=422, detail="Unsupported report time range")
+    ref_now = now or datetime.now(UTC)
+    if time_range == "all":
+        return None, None
+    if time_range == "7d":
+        return ref_now - timedelta(days=7), ref_now
+    if time_range == "90d":
+        return ref_now - timedelta(days=90), ref_now
+    if time_range == "ytd":
+        return datetime(ref_now.year, 1, 1, tzinfo=UTC), ref_now
+    return ref_now - timedelta(days=30), ref_now
+
+
+def _field(item: Any, name: str, default: Any = None) -> Any:
+    return item.get(name, default) if isinstance(item, dict) else getattr(item, name, default)
+
+
+def _format_percent(value: int, total: int) -> str:
+    return f"{(value / total) * 100:.1f}%" if total > 0 else "0.0%"
+
+
+async def _cursor_to_list(cursor: Any, limit: int = 10000) -> list[Any]:
+    if hasattr(cursor, "to_list"):
+        return await cursor.to_list(limit)
+    items: list[Any] = []
+    async for doc in cursor:
+        items.append(doc)
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _collect_real_ratings(
+    db: Any,
+    tenant_id: str,
+    appointments: list[Any],
+    start_at: datetime | None,
+    end_at: datetime | None,
+    doctor_id: str | None = None,
+) -> list[float]:
+    ratings: list[float] = []
+    rated_appointment_ids: set[str] = set()
+
+    for col_name in ("consultation_feedback", "patient_ratings", "reviews"):
+        query: dict[str, Any] = {"tenant_id": tenant_id}
+        if doctor_id:
+            query["doctor_id"] = doctor_id
+        docs = await _cursor_to_list(db[col_name].find(query), 10000)
+        for doc in docs:
+            ts = _parse_dt(_field(doc, "created_at") or _field(doc, "submitted_at") or _field(doc, "updated_at"))
+            if start_at is not None and end_at is not None:
+                if ts is None or not (start_at <= ts <= end_at):
+                    continue
+            raw_score = (
+                _field(doc, "rating")
+                if _field(doc, "rating") is not None
+                else _field(doc, "score")
+                if _field(doc, "score") is not None
+                else _field(doc, "satisfaction_rating")
+            )
+            if raw_score is None:
+                continue
+            try:
+                score = float(raw_score)
+            except (TypeError, ValueError):
+                continue
+            if 1.0 <= score <= 5.0:
+                ratings.append(score)
+                apt_ref = _field(doc, "appointment_id")
+                if apt_ref:
+                    rated_appointment_ids.add(str(apt_ref))
+
+    for apt in appointments:
+        if doctor_id and str(_field(apt, "doctor_id") or "") != doctor_id:
+            continue
+        apt_id = str(_field(apt, "id") or _field(apt, "appointment_id") or "")
+        if apt_id and apt_id in rated_appointment_ids:
+            continue
+        raw_score = (
+            _field(apt, "patient_rating")
+            if _field(apt, "patient_rating") is not None
+            else _field(apt, "rating")
+            if _field(apt, "rating") is not None
+            else _field(apt, "satisfaction_rating")
+            if _field(apt, "satisfaction_rating") is not None
+            else _field(apt, "feedback_rating")
+        )
+        if raw_score is None:
+            continue
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError):
+            continue
+        if 1.0 <= score <= 5.0:
+            ratings.append(score)
+            if apt_id:
+                rated_appointment_ids.add(apt_id)
+
+    return ratings
+
+
+async def _compute_clinic_analytics(
+    db: Any,
+    tenant_id: str,
+    time_range: str = "all",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    ref_now = now or datetime.now(UTC)
+    start_at, end_at = _resolve_time_bounds(time_range, now=ref_now)
+
+    raw_appointments = await _cursor_to_list(db["appointments"].find({"tenant_id": tenant_id}), 10000)
+    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
+    raw_payments = await _cursor_to_list(db["payments"].find({
+        "tenant_id": tenant_id,
+        "status": {"$in": ["captured", "success", "paid", "refunded"]},
+    }), 10000)
+    raw_refunds = await _cursor_to_list(db["refunds"].find({"tenant_id": tenant_id}), 10000)
+    raw_slots = await _cursor_to_list(db["doctor_availability"].find({"tenant_id": tenant_id}), 10000)
+
+    doctors: dict[str, Any] = {}
+    for doc in raw_doctors:
+        for key_field in ("id", "user_id", "user_account_id"):
+            val = _field(doc, key_field)
+            if val:
+                doctors[str(val)] = doc
+
+    apt_by_id: dict[str, Any] = {}
+    for apt in raw_appointments:
+        aid = str(_field(apt, "id") or _field(apt, "appointment_id") or "")
+        if aid:
+            apt_by_id[aid] = apt
+
+    # 1. Reconcile Payments & Refunds consistently across all flow styles
+    #    - In-place update (refund_payment_admin / patient refund): single payment doc updated to status="refunded" -> net 0
+    #    - Dual payment docs for same appointment (captured + refunded): captured - refunded -> net 0
+    #    - Unlinked ledger docs (no appointment_id): max(0, captured - refunded)
+    apt_captured_paise: dict[str, int] = {}
+    apt_refunded_paise: dict[str, int] = {}
+    apt_payment_ts: dict[str, datetime] = {}
+    apt_payment_doctor: dict[str, str] = {}
+    unlinked_captured_paise = 0
+    unlinked_refunded_paise = 0
+    unlinked_payments_detail: list[tuple[int, datetime | None, str | None]] = []
+    refunded_payment_ids: set[str] = set()
+    in_range_payment_apt_ids: set[str] = set()
+    in_range_captured_payments: list[tuple[str, str, int, datetime | None]] = []
+    outside_period_captured_payments: list[tuple[str, str, int, datetime | None]] = []
+    all_time_captured_paise = 0
+    all_time_captured_count = 0
+    in_range_captured_count = 0
+    in_range_refunded_count = 0
+
+    def _in_bounds(ts: datetime | None) -> bool:
+        if start_at is None or end_at is None:
+            return True
+        return ts is not None and start_at <= ts <= end_at
+
+    for payment in raw_payments:
+        p_status = str(_field(payment, "status", "")).lower()
+        amt_paise = int(_field(payment, "amount_paise") or _field(payment, "amount") or 0)
+        if amt_paise < 0:
+            amt_paise = 0
+        raw_apt_id = _field(payment, "appointment_id")
+        apt_id_key = str(raw_apt_id) if raw_apt_id else ""
+        pay_id = str(_field(payment, "id") or _field(payment, "_id") or "")
+        doc_id_ref = str(_field(payment, "doctor_id") or "") or None
+
+        cap_ts = _parse_dt(_field(payment, "verified_at") or _field(payment, "created_at"))
+        ref_ts = _parse_dt(_field(payment, "refunded_at") or _field(payment, "updated_at") or _field(payment, "created_at"))
+        if cap_ts is None and apt_id_key and apt_id_key in apt_by_id:
+            linked_apt = apt_by_id[apt_id_key]
+            cap_ts = _parse_dt(_field(linked_apt, "confirmed_at") or _field(linked_apt, "created_at") or _field(linked_apt, "starts_at"))
+        if ref_ts is None:
+            ref_ts = cap_ts
+
+        if p_status in CAPTURED_PAYMENT_STATUSES:
+            all_time_captured_paise += amt_paise
+            all_time_captured_count += 1
+            if _in_bounds(cap_ts):
+                in_range_captured_count += 1
+                in_range_captured_payments.append((pay_id, apt_id_key, amt_paise, cap_ts))
+                if apt_id_key:
+                    apt_captured_paise[apt_id_key] = apt_captured_paise.get(apt_id_key, 0) + amt_paise
+                    in_range_payment_apt_ids.add(apt_id_key)
+                    if cap_ts and apt_id_key not in apt_payment_ts:
+                        apt_payment_ts[apt_id_key] = cap_ts
+                    if doc_id_ref and apt_id_key not in apt_payment_doctor:
+                        apt_payment_doctor[apt_id_key] = doc_id_ref
+                else:
+                    unlinked_captured_paise += amt_paise
+                    unlinked_payments_detail.append((amt_paise, cap_ts, doc_id_ref))
+            else:
+                outside_period_captured_payments.append((pay_id, apt_id_key, amt_paise, cap_ts))
+        elif p_status == "refunded":
+            if pay_id:
+                refunded_payment_ids.add(pay_id)
+            if _in_bounds(ref_ts):
+                in_range_refunded_count += 1
+                if apt_id_key:
+                    apt_refunded_paise[apt_id_key] = apt_refunded_paise.get(apt_id_key, 0) + amt_paise
+                    if cap_ts and _in_bounds(cap_ts):
+                        in_range_payment_apt_ids.add(apt_id_key)
+                else:
+                    unlinked_refunded_paise += amt_paise
+                    unlinked_payments_detail.append((-amt_paise, ref_ts, doc_id_ref))
+
+    # Reconcile standalone refunds in `refunds` collection that aren't already marked on `payments`
+    for refund in raw_refunds:
+        r_status = str(_field(refund, "status", "")).lower()
+        if r_status not in {"refunded", "confirmed", "processed", "settled"}:
+            continue
+        r_pid = str(_field(refund, "payment_id") or "")
+        if r_pid and r_pid in refunded_payment_ids:
+            continue
+        r_ts = _parse_dt(_field(refund, "reconciled_at") or _field(refund, "created_at"))
+        if not _in_bounds(r_ts):
+            continue
+        r_amt = int(_field(refund, "amount_paise") or _field(refund, "amount") or 0)
+        if r_amt <= 0:
+            continue
+        raw_apt_id = _field(refund, "appointment_id")
+        apt_id_key = str(raw_apt_id) if raw_apt_id else ""
+        if apt_id_key:
+            apt_refunded_paise[apt_id_key] = apt_refunded_paise.get(apt_id_key, 0) + r_amt
+        else:
+            unlinked_refunded_paise += r_amt
+            unlinked_payments_detail.append((-r_amt, r_ts, None))
+
+    apt_net_paise: dict[str, int] = {}
+    for aid in set(apt_captured_paise.keys()) | set(apt_refunded_paise.keys()):
+        apt_net_paise[aid] = max(0, apt_captured_paise.get(aid, 0) - apt_refunded_paise.get(aid, 0))
+
+    unlinked_net_paise = max(0, unlinked_captured_paise - unlinked_refunded_paise)
+    gross_paise = sum(apt_captured_paise.values()) + unlinked_captured_paise
+    refunded_paise = sum(apt_refunded_paise.values()) + unlinked_refunded_paise
+    net_revenue_paise = sum(apt_net_paise.values()) + unlinked_net_paise
+
+    # Reconcile every captured payment against its linked appointment lifecycle status
+    completed_rev_paise = 0
+    active_booked_rev_paise = 0
+    cancelled_unrefunded_rev_paise = 0
+    unlinked_or_orphan_rev_paise = 0
+    duplicate_excess_paise = 0
+    outside_period_captured_paise = 0
+    discrepancy_items: list[dict[str, Any]] = []
+    remaining_net_by_apt = dict(apt_net_paise)
+    remaining_unlinked_net = unlinked_net_paise
+    seen_apt_capture_count: dict[str, int] = {}
+
+    for pay_id, apt_id_key, amt_paise, cap_ts in in_range_captured_payments:
+        if apt_id_key:
+            seen_apt_capture_count[apt_id_key] = seen_apt_capture_count.get(apt_id_key, 0) + 1
+            effective_paise = min(amt_paise, remaining_net_by_apt.get(apt_id_key, 0))
+            remaining_net_by_apt[apt_id_key] = max(0, remaining_net_by_apt.get(apt_id_key, 0) - effective_paise)
+            if effective_paise <= 0:
+                continue
+            is_duplicate = seen_apt_capture_count[apt_id_key] > 1
+            if is_duplicate:
+                duplicate_excess_paise += effective_paise
+            linked_apt = apt_by_id.get(apt_id_key)
+            if not linked_apt:
+                unlinked_or_orphan_rev_paise += effective_paise
+                discrepancy_items.append({
+                    "payment_id": pay_id,
+                    "appointment_id": apt_id_key,
+                    "amount_inr": round(effective_paise / 100.0, 2),
+                    "appointment_status": "missing",
+                    "category": "orphaned_payment",
+                    "captured_at": cap_ts.isoformat() if cap_ts else None,
+                    "reason": "Captured payment references missing appointment record",
+                })
+                continue
+
+            apt_status = str(_field(linked_apt, "status", "unknown")).lower()
+            if apt_status in COMPLETED_STATUSES:
+                completed_rev_paise += effective_paise
+                if is_duplicate:
+                    discrepancy_items.append({
+                        "payment_id": pay_id,
+                        "appointment_id": apt_id_key,
+                        "amount_inr": round(effective_paise / 100.0, 2),
+                        "appointment_status": apt_status,
+                        "category": "duplicate_capture",
+                        "captured_at": cap_ts.isoformat() if cap_ts else None,
+                        "reason": "Additional captured payment on the same completed appointment",
+                    })
+            elif apt_status in BOOKED_ACTIVE_STATUSES:
+                active_booked_rev_paise += effective_paise
+                discrepancy_items.append({
+                    "payment_id": pay_id,
+                    "appointment_id": apt_id_key,
+                    "amount_inr": round(effective_paise / 100.0, 2),
+                    "appointment_status": apt_status,
+                    "category": "duplicate_capture" if is_duplicate else "upcoming_or_active_booking",
+                    "captured_at": cap_ts.isoformat() if cap_ts else None,
+                    "reason": (
+                        "Additional captured payment on active appointment"
+                        if is_duplicate
+                        else f"Paid consultation is '{apt_status}' (not yet completed)"
+                    ),
+                })
+            else:
+                cancelled_unrefunded_rev_paise += effective_paise
+                discrepancy_items.append({
+                    "payment_id": pay_id,
+                    "appointment_id": apt_id_key,
+                    "amount_inr": round(effective_paise / 100.0, 2),
+                    "appointment_status": apt_status,
+                    "category": "cancelled_or_unfulfilled_capture",
+                    "captured_at": cap_ts.isoformat() if cap_ts else None,
+                    "reason": f"Captured payment attached to '{apt_status}' appointment without refund",
+                })
+        else:
+            effective_paise = min(amt_paise, remaining_unlinked_net)
+            remaining_unlinked_net = max(0, remaining_unlinked_net - effective_paise)
+            if effective_paise <= 0:
+                continue
+            unlinked_or_orphan_rev_paise += effective_paise
+            discrepancy_items.append({
+                "payment_id": pay_id,
+                "appointment_id": None,
+                "amount_inr": round(effective_paise / 100.0, 2),
+                "appointment_status": None,
+                "category": "unlinked_payment",
+                "captured_at": cap_ts.isoformat() if cap_ts else None,
+                "reason": "Captured payment has no linked appointment_id",
+            })
+
+    for pay_id, apt_id_key, amt_paise, cap_ts in outside_period_captured_payments:
+        outside_period_captured_paise += amt_paise
+        linked_apt = apt_by_id.get(apt_id_key) if apt_id_key else None
+        apt_status = str(_field(linked_apt, "status", "unknown")).lower() if linked_apt else ("missing" if apt_id_key else None)
+        discrepancy_items.append({
+            "payment_id": pay_id,
+            "appointment_id": apt_id_key or None,
+            "amount_inr": round(amt_paise / 100.0, 2),
+            "appointment_status": apt_status,
+            "category": "outside_selected_period",
+            "captured_at": cap_ts.isoformat() if cap_ts else None,
+            "reason": f"Captured payment falls outside '{time_range}' reporting window",
+        })
+
+    # 2. Filter appointments consistently within time range
+    #    Include appointments scheduled inside [start_at, end_at], plus upcoming booked/paid
+    #    appointments created or paid inside [start_at, end_at].
+    appointments: list[Any] = []
+    included_apt_ids: set[str] = set()
+    for appointment in raw_appointments:
+        aid = str(_field(appointment, "id") or _field(appointment, "appointment_id") or "")
+        if start_at is None or end_at is None:
+            appointments.append(appointment)
+            if aid:
+                included_apt_ids.add(aid)
+            continue
+
+        starts_at = _parse_dt(_field(appointment, "starts_at"))
+        booked_ts = _parse_dt(_field(appointment, "confirmed_at") or _field(appointment, "created_at"))
+        in_range = False
+        if starts_at:
+            if start_at <= starts_at <= end_at:
+                in_range = True
+            elif starts_at > end_at and (
+                (booked_ts is not None and start_at <= booked_ts <= end_at)
+                or (aid and aid in in_range_payment_apt_ids)
+            ):
+                in_range = True
+        elif booked_ts is not None and start_at <= booked_ts <= end_at:
+            in_range = True
+        elif aid and aid in in_range_payment_apt_ids:
+            in_range = True
+
+        if in_range:
+            appointments.append(appointment)
+            if aid:
+                included_apt_ids.add(aid)
+
+    # 3. Compute appointment status metrics & specialty/monthly breakdowns
+    by_specialty: dict[str, dict[str, Any]] = {}
+    by_month: dict[tuple[int, int], dict[str, Any]] = {}
+    status_counts: dict[str, int] = {}
+    completed_minutes = 0
+    completed_with_duration = 0
+    completed = confirmed = checked_in_cnt = in_progress_cnt = cancelled = no_show = booked_slots = 0
+
+    for appointment in appointments:
+        status_value = str(_field(appointment, "status", "unknown")).lower()
+        status_counts[status_value] = status_counts.get(status_value, 0) + 1
+        if status_value in COMPLETED_STATUSES:
+            completed += 1
+        if status_value == "confirmed":
+            confirmed += 1
+        if status_value == "checked_in":
+            checked_in_cnt += 1
+        if status_value == "in_progress":
+            in_progress_cnt += 1
+        if status_value in CANCELLED_STATUSES:
+            cancelled += 1
+        if status_value in NO_SHOW_STATUSES:
+            no_show += 1
+        if status_value in BOOKED_ACTIVE_STATUSES:
+            booked_slots += 1
+
+        starts_at = _parse_dt(_field(appointment, "starts_at"))
+        ends_at = _parse_dt(_field(appointment, "ends_at"))
+        if status_value in COMPLETED_STATUSES:
+            if starts_at and ends_at:
+                completed_minutes += max(0, int((ends_at - starts_at).total_seconds() / 60))
+                completed_with_duration += 1
+            elif _field(appointment, "duration_minutes") is not None:
+                completed_minutes += max(0, int(_field(appointment, "duration_minutes") or 0))
+                completed_with_duration += 1
+
+        doc_id = str(_field(appointment, "doctor_id") or "")
+        doctor = doctors.get(doc_id, {})
+        specialty = _field(doctor, "specialty") or _field(appointment, "specialty") or "General Teleconsultation"
+
+        aid = str(_field(appointment, "id") or _field(appointment, "appointment_id") or "")
+        revenue = round(apt_net_paise.get(aid, 0) / 100.0, 2)
+
+        row = by_specialty.setdefault(specialty, {"specialty": specialty, "count": 0, "revenue": 0.0})
+        row["count"] += 1
+        row["revenue"] = round(row["revenue"] + revenue, 2)
+
+        month_ref = starts_at or apt_payment_ts.get(aid) or _parse_dt(_field(appointment, "created_at"))
+        if month_ref:
+            month_key = (month_ref.year, month_ref.month)
+            month = by_month.setdefault(month_key, {"month": month_ref.strftime("%b %Y"), "revenue": 0.0, "consultations": 0})
+            month["consultations"] += 1
+            month["revenue"] = round(month["revenue"] + revenue, 2)
+
+    # Attribute any net payments whose appointments are outside the appointment list or unlinked,
+    # so summary.net_revenue matches sum(by_specialty.revenue) and sum(monthly_revenue.revenue).
+    for aid, p_paise in apt_net_paise.items():
+        if aid not in included_apt_ids and p_paise > 0:
+            rev = round(p_paise / 100.0, 2)
+            doc_id = apt_payment_doctor.get(aid, "")
+            doctor = doctors.get(doc_id, {})
+            specialty = _field(doctor, "specialty") or "Direct / Other Payments"
+            row = by_specialty.setdefault(specialty, {"specialty": specialty, "count": 0, "revenue": 0.0})
+            row["revenue"] = round(row["revenue"] + rev, 2)
+            p_ts = apt_payment_ts.get(aid) or ref_now
+            month_key = (p_ts.year, p_ts.month)
+            month = by_month.setdefault(month_key, {"month": p_ts.strftime("%b %Y"), "revenue": 0.0, "consultations": 0})
+            month["revenue"] = round(month["revenue"] + rev, 2)
+
+    if unlinked_net_paise > 0:
+        unlinked_rev = round(unlinked_net_paise / 100.0, 2)
+        row = by_specialty.setdefault("Direct / Unlinked Payments", {"specialty": "Direct / Unlinked Payments", "count": 0, "revenue": 0.0})
+        row["revenue"] = round(row["revenue"] + unlinked_rev, 2)
+        ts_candidates = [ts for amt, ts, _ in unlinked_payments_detail if amt > 0 and ts is not None]
+        p_ts = ts_candidates[0] if ts_candidates else ref_now
+        month_key = (p_ts.year, p_ts.month)
+        month = by_month.setdefault(month_key, {"month": p_ts.strftime("%b %Y"), "revenue": 0.0, "consultations": 0})
+        month["revenue"] = round(month["revenue"] + unlinked_rev, 2)
+
+    # 4. Calculate Doctor Utilization dynamically within the exact same period
+    included_slot_starts: set[tuple[str, str]] = set()
+    for apt in appointments:
+        if str(_field(apt, "status", "")).lower() in BOOKED_ACTIVE_STATUSES:
+            d_key = str(_field(apt, "doctor_id") or "")
+            s_dt = _parse_dt(_field(apt, "starts_at"))
+            if d_key and s_dt:
+                included_slot_starts.add((d_key, s_dt.isoformat()))
+
+    slots_in_range = 0
+    for slot in raw_slots:
+        if str(_field(slot, "status", "")).lower() == "blocked" or _field(slot, "active") is False:
+            continue
+        if start_at is None or end_at is None:
+            slots_in_range += 1
+            continue
+        slot_dt = _parse_dt(_field(slot, "starts_at") or _field(slot, "date"))
+        if slot_dt is None:
+            slots_in_range += 1
+        elif start_at <= slot_dt <= end_at:
+            slots_in_range += 1
+        else:
+            slot_doc = str(_field(slot, "doctor_id") or "")
+            slot_booked = (
+                str(_field(slot, "status", "")).lower() in {"booked", "reserved"}
+                or bool(_field(slot, "is_booked"))
+                or bool(_field(slot, "booked"))
+            )
+            if slot_booked and (slot_doc, slot_dt.isoformat()) in included_slot_starts:
+                slots_in_range += 1
+
+    total = len(appointments)
+    utilization_denominator = max(slots_in_range, booked_slots)
+    utilization_rate = _format_percent(booked_slots, utilization_denominator)
+
+    # 5. Calculate Patient Satisfaction dynamically from actual rating records
+    ratings = await _collect_real_ratings(db, tenant_id, appointments, start_at, end_at)
+    if ratings:
+        avg_score = round(sum(ratings) / len(ratings), 1)
+        patient_satisfaction = f"{avg_score:.1f} ⭐"
+        patient_satisfaction_score: float | None = avg_score
+    else:
+        patient_satisfaction = "No ratings yet"
+        patient_satisfaction_score = None
+
+    return {
+        "time_range": time_range,
+        "start_at": start_at,
+        "end_at": end_at,
+        "raw_appointments": raw_appointments,
+        "raw_slots": raw_slots,
+        "total_consultations": total,
+        "confirmed_consultations": confirmed,
+        "checked_in_consultations": checked_in_cnt,
+        "in_progress_consultations": in_progress_cnt,
+        "completed_consultations": completed,
+        "cancelled_consultations": cancelled,
+        "no_show_consultations": no_show,
+        "booked_slots": booked_slots,
+        "total_slots_in_range": slots_in_range,
+        "utilization_denominator": utilization_denominator,
+        "doctor_utilization_rate": utilization_rate,
+        "completion_rate": _format_percent(completed, total),
+        "completion_rate_definition": "completed_consultations / total_consultations (completed_statuses=['completed'])",
+        "cancellation_rate": _format_percent(cancelled, total),
+        "no_show_rate": _format_percent(no_show, total),
+        "avg_consultation_duration": (
+            f"{round(completed_minutes / completed_with_duration)} mins"
+            if completed_with_duration > 0
+            else None
+        ),
+        "patient_satisfaction": patient_satisfaction,
+        "patient_satisfaction_score": patient_satisfaction_score,
+        "patient_ratings_count": len(ratings),
+        "net_revenue": round(net_revenue_paise / 100.0, 2),
+        "gross_revenue": round(gross_paise / 100.0, 2),
+        "refunded_amount": round(refunded_paise / 100.0, 2),
+        "reconciliation": {
+            "time_range": time_range,
+            "captured_payments_count": in_range_captured_count,
+            "captured_payments_total": round(gross_paise / 100.0, 2),
+            "refunded_payments_count": in_range_refunded_count,
+            "refunded_payments_total": round(refunded_paise / 100.0, 2),
+            "net_revenue": round(net_revenue_paise / 100.0, 2),
+            "completed_consultations_revenue": round(completed_rev_paise / 100.0, 2),
+            "upcoming_or_active_consultations_revenue": round(active_booked_rev_paise / 100.0, 2),
+            "cancelled_or_unfulfilled_unrefunded_revenue": round(cancelled_unrefunded_rev_paise / 100.0, 2),
+            "unlinked_or_orphaned_payments_revenue": round(unlinked_or_orphan_rev_paise / 100.0, 2),
+            "duplicate_capture_excess_revenue": round(duplicate_excess_paise / 100.0, 2),
+            "all_time_captured_payments_count": all_time_captured_count,
+            "all_time_captured_payments_total": round(all_time_captured_paise / 100.0, 2),
+            "outside_selected_period_captured_revenue": round(outside_period_captured_paise / 100.0, 2),
+            "discrepancy_count": len(discrepancy_items),
+            "discrepancy_items": discrepancy_items,
+        },
+        "by_status": status_counts,
+        "by_specialty": sorted(by_specialty.values(), key=lambda item: (item["count"], item["revenue"]), reverse=True),
+        "monthly_revenue": [by_month[key] for key in sorted(by_month)],
+    }
+
+
 # --- 01. Clinic Overview ---
 @router.get("/overview")
 async def get_overview(
     request: Request,
+    time_range: str = "all",
     session: Any | None = None,
 ) -> dict[str, Any]:
-    await _verify_admin(request)
+    principal = await _verify_admin(request)
     settings = get_settings()
 
     if settings.mongodb_enabled:
         db = mongo_database.database()
-        t_id = settings.default_tenant_id
+        t_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
         now = datetime.now(UTC)
-        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = day_start + timedelta(days=1)
+        ist_tz = get_ist_timezone()
+        today_ist = now.astimezone(ist_tz).date()
 
         total_doctors = await db["doctors"].count_documents({"tenant_id": t_id})
         pending_approvals = await db["doctors"].count_documents({
@@ -99,34 +700,22 @@ async def get_overview(
             "approval_status": "approved",
             "active": True,
         })
-        total_appointments = await db["appointments"].count_documents({"tenant_id": t_id})
-        confirmed_appointments = await db["appointments"].count_documents({
-            "tenant_id": t_id,
-            "status": "confirmed",
-        })
-        completed_consultations = await db["appointments"].count_documents({
-            "tenant_id": t_id,
-            "status": "completed",
-        })
-        today_appointments = await db["appointments"].count_documents({
-            "tenant_id": t_id,
-            "starts_at": {"$gte": day_start.isoformat(), "$lt": day_end.isoformat()},
-        })
 
-        # Calculate Net Revenue = Captured/Paid - Refunded
-        captured_payments = await db["payments"].find({
-            "tenant_id": t_id,
-            "status": {"$in": ["captured", "success", "paid"]},
-        }).to_list(1000)
+        analytics = await _compute_clinic_analytics(db, t_id, time_range=time_range, now=now)
 
-        refunded_payments = await db["payments"].find({
-            "tenant_id": t_id,
-            "status": "refunded",
-        }).to_list(1000)
+        today_appointments = 0
+        for apt in analytics["raw_appointments"]:
+            apt_dt = _parse_dt(_field(apt, "starts_at"))
+            if apt_dt and apt_dt.astimezone(ist_tz).date() == today_ist:
+                today_appointments += 1
 
-        total_captured_paise = sum(int(p.get("amount_paise") or p.get("amount") or 0) for p in captured_payments)
-        total_refunded_paise = sum(int(p.get("amount_paise") or p.get("amount") or 0) for p in refunded_payments)
-        net_revenue = (total_captured_paise - total_refunded_paise) / 100.0
+        today_slots = 0
+        for slot in analytics["raw_slots"]:
+            if str(_field(slot, "status", "")).lower() == "blocked":
+                continue
+            slot_dt = _parse_dt(_field(slot, "starts_at") or _field(slot, "date"))
+            if slot_dt and slot_dt.astimezone(ist_tz).date() == today_ist:
+                today_slots += 1
 
         # Generate Operational Alerts from Real Conditions
         alerts = []
@@ -153,10 +742,6 @@ async def get_overview(
                 "message": f"{pending_payments_count} appointment booking(s) awaiting payment verification.",
             })
 
-        today_slots = await db["doctor_availability"].count_documents({
-            "tenant_id": t_id,
-            "starts_at": {"$gte": day_start.isoformat(), "$lt": day_end.isoformat()},
-        })
         if today_slots == 0:
             alerts.append({
                 "id": "alert-no-slots",
@@ -185,16 +770,31 @@ async def get_overview(
             })
 
         return {
+            "time_range": time_range,
             "kpis": {
                 "total_doctors": total_doctors,
                 "active_doctors": active_doctors,
                 "pending_approvals": pending_approvals,
-                "total_appointments": total_appointments,
-                "confirmed_appointments": confirmed_appointments,
-                "completed_consultations": completed_consultations,
+                "total_appointments": analytics["total_consultations"],
+                "confirmed_appointments": analytics["confirmed_consultations"],
+                "checked_in_appointments": analytics["checked_in_consultations"],
+                "in_progress_appointments": analytics["in_progress_consultations"],
+                "completed_consultations": analytics["completed_consultations"],
+                "cancelled_appointments": analytics["cancelled_consultations"],
+                "no_show_appointments": analytics["no_show_consultations"],
+                "completion_rate": analytics["completion_rate"],
+                "completion_rate_definition": analytics["completion_rate_definition"],
+                "doctor_utilization_rate": analytics["doctor_utilization_rate"],
                 "today_appointments": today_appointments,
-                "total_revenue": net_revenue,
+                "total_revenue": analytics["net_revenue"],
+                "net_revenue": analytics["net_revenue"],
+                "gross_revenue": analytics["gross_revenue"],
+                "refunded_amount": analytics["refunded_amount"],
+                "patient_satisfaction": analytics["patient_satisfaction"],
+                "patient_ratings_count": analytics["patient_ratings_count"],
+                "by_status": analytics["by_status"],
             },
+            "reconciliation": analytics["reconciliation"],
             "alerts": alerts,
             "recent_activity": recent_activity,
         }
@@ -961,49 +1561,145 @@ async def get_appointments(
     request: Request,
     status_filter: str | None = None,
     q: str | None = None,
+    time_range: str = "all",
 ) -> list[dict[str, Any]]:
-    await _verify_admin(request)
+    principal = await _verify_admin(request)
     settings = get_settings()
+    if time_range not in SUPPORTED_TIME_RANGES:
+        raise HTTPException(status_code=422, detail="Unsupported appointment time range")
 
     if settings.mongodb_enabled:
         db = mongo_database.database()
-        query = {"tenant_id": settings.default_tenant_id}
+        tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+        start_at, end_at = _resolve_time_bounds(time_range)
+
+        query: dict[str, Any] = {"tenant_id": tenant_id}
         if status_filter and status_filter != "all":
             query["status"] = status_filter
-        apts = await db["appointments"].find(query).sort("starts_at", -1).to_list(300)
+        apts = await _cursor_to_list(db["appointments"].find(query), 10000)
 
-        docs = {
-            d["id"]: d.get("full_name")
-            for d in await db["doctors"].find().to_list(300)
-        }
-        patients = {
-            p["id"]: p.get("full_name")
-            for p in await db["patients"].find().to_list(300)
-        }
+        raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
+        docs_by_id: dict[str, Any] = {}
+        for d in raw_doctors:
+            for key_field in ("id", "user_id", "user_account_id"):
+                val = _field(d, key_field)
+                if val:
+                    docs_by_id[str(val)] = d
+
+        raw_patients = await _cursor_to_list(db["patients"].find({"tenant_id": tenant_id}), 10000)
+        patients_by_id: dict[str, Any] = {}
+        for p in raw_patients:
+            for key_field in ("id", "user_id", "user_account_id"):
+                val = _field(p, key_field)
+                if val:
+                    patients_by_id[str(val)] = p
+
+        raw_payments = await _cursor_to_list(db["payments"].find({"tenant_id": tenant_id}), 10000)
+        apt_captured_paise: dict[str, int] = {}
+        apt_refunded_paise: dict[str, int] = {}
+        apt_latest_payment: dict[str, dict[str, Any]] = {}
+        in_range_payment_apt_ids: set[str] = set()
+
+        for p in raw_payments:
+            aid_ref = str(_field(p, "appointment_id") or "")
+            if not aid_ref:
+                continue
+            p_status = str(_field(p, "status", "")).lower()
+            amt_paise = max(0, int(_field(p, "amount_paise") or _field(p, "amount") or 0))
+            cap_ts = _parse_dt(_field(p, "verified_at") or _field(p, "created_at"))
+            if p_status in CAPTURED_PAYMENT_STATUSES:
+                apt_captured_paise[aid_ref] = apt_captured_paise.get(aid_ref, 0) + amt_paise
+                if start_at is None or end_at is None or (cap_ts is not None and start_at <= cap_ts <= end_at):
+                    in_range_payment_apt_ids.add(aid_ref)
+            elif p_status == "refunded":
+                apt_refunded_paise[aid_ref] = apt_refunded_paise.get(aid_ref, 0) + amt_paise
+            if aid_ref not in apt_latest_payment:
+                apt_latest_payment[aid_ref] = p
+
+        def _apt_sort_key(item: Any) -> float:
+            dt = _parse_dt(_field(item, "starts_at") or _field(item, "created_at"))
+            return dt.timestamp() if dt else 0.0
+
+        apts.sort(key=_apt_sort_key, reverse=True)
 
         res = []
         for a in apts:
-            doc_name = docs.get(a.get("doctor_id"), "Dr. Clinician")
-            patient_name = patients.get(a.get("patient_id"), "Patient")
+            aid = str(a.get("id") or a.get("_id") or "")
+            if start_at is not None and end_at is not None:
+                starts_dt = _parse_dt(a.get("starts_at"))
+                booked_dt = _parse_dt(a.get("confirmed_at") or a.get("created_at"))
+                in_range = False
+                if starts_dt:
+                    if start_at <= starts_dt <= end_at:
+                        in_range = True
+                    elif starts_dt > end_at and (
+                        (booked_dt is not None and start_at <= booked_dt <= end_at)
+                        or (aid and aid in in_range_payment_apt_ids)
+                    ):
+                        in_range = True
+                elif booked_dt is not None and start_at <= booked_dt <= end_at:
+                    in_range = True
+                elif aid and aid in in_range_payment_apt_ids:
+                    in_range = True
+                if not in_range:
+                    continue
+
+            doc_obj = docs_by_id.get(str(a.get("doctor_id") or ""), {})
+            pat_obj = patients_by_id.get(str(a.get("patient_id") or ""), {})
+            doc_name = _field(doc_obj, "full_name") or a.get("doctor_name") or "Dr. Clinician"
+            patient_name = _field(pat_obj, "full_name") or a.get("patient_name") or "Patient"
+            specialty = _field(doc_obj, "specialty") or a.get("specialty") or "General Teleconsultation"
             if q and q.strip():
                 query_str = q.strip().lower()
                 if (
-                    query_str not in doc_name.lower()
-                    and query_str not in patient_name.lower()
+                    query_str not in str(doc_name).lower()
+                    and query_str not in str(patient_name).lower()
+                    and query_str not in aid.lower()
                 ):
                     continue
+
+            linked_pay = apt_latest_payment.get(aid)
+            captured_paise = apt_captured_paise.get(aid, 0)
+            refunded_paise = apt_refunded_paise.get(aid, 0)
+            net_paid_paise = max(0, captured_paise - refunded_paise)
+            raw_fee_paise = (
+                a.get("total_payable_paise")
+                or a.get("fee_paise")
+                or (round(float(a["fee"]) * 100) if a.get("fee") is not None else None)
+                or (captured_paise if captured_paise > 0 else None)
+                or (int(_field(linked_pay, "amount_paise") or _field(linked_pay, "amount") or 0) if linked_pay else 0)
+            )
+            fee_paise = int(raw_fee_paise or 0)
+            pay_status = (
+                str(_field(linked_pay, "status")).lower()
+                if linked_pay and _field(linked_pay, "status")
+                else str(a.get("payment_status") or ("unpaid" if fee_paise > 0 else "not_applicable")).lower()
+            )
+            if refunded_paise > 0 and net_paid_paise == 0:
+                pay_status = "refunded"
+            elif net_paid_paise > 0 and pay_status not in CAPTURED_PAYMENT_STATUSES:
+                pay_status = "captured"
+
             res.append({
-                "id": a.get("id"),
+                "id": aid,
                 "patient_id": a.get("patient_id"),
                 "patient_name": patient_name,
                 "doctor_id": a.get("doctor_id"),
                 "doctor_name": doc_name,
+                "specialty": specialty,
                 "starts_at": a.get("starts_at"),
+                "checked_in_at": a.get("checked_in_at"),
                 "duration_minutes": a.get("duration_minutes", 30),
                 "status": a.get("status", "confirmed"),
                 "cancel_reason": a.get("cancel_reason"),
                 "type": a.get("type", "Video Consultation"),
-                "fee": a.get("fee", 500),
+                "fee": round(fee_paise / 100.0, 2),
+                "fee_paise": fee_paise,
+                "paid_amount": round(net_paid_paise / 100.0, 2),
+                "captured_amount": round(captured_paise / 100.0, 2),
+                "refunded_amount": round(refunded_paise / 100.0, 2),
+                "payment_status": pay_status,
+                "payment_id": _field(linked_pay, "id") if linked_pay else None,
                 "created_at": a.get("created_at"),
             })
         return res
@@ -1053,42 +1749,159 @@ class RefundPayload(BaseModel):
 async def get_payments(
     request: Request,
     status_filter: str | None = None,
+    time_range: str = "all",
 ) -> list[dict[str, Any]]:
-    await _verify_admin(request)
+    principal = await _verify_admin(request)
     settings = get_settings()
+    if time_range not in SUPPORTED_TIME_RANGES:
+        raise HTTPException(status_code=422, detail="Unsupported payment time range")
 
     if settings.mongodb_enabled:
         db = mongo_database.database()
-        q = {"tenant_id": settings.default_tenant_id}
+        tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+        start_at, end_at = _resolve_time_bounds(time_range)
+
+        q: dict[str, Any] = {"tenant_id": tenant_id}
         if status_filter and status_filter != "all":
-            q["status"] = status_filter
-        records = (
-            await db["payments"]
-            .find(q)
-            .sort("created_at", -1)
-            .to_list(300)
-        )
-        patients = {
-            p["id"]: p.get("full_name")
-            for p in await db["patients"].find().to_list(300)
-        }
-        return [
-            {
-                "id": r.get("id"),
-                "appointment_id": r.get("appointment_id"),
-                "patient_name": patients.get(r.get("patient_id"), "Patient"),
-                "amount": (r.get("amount") or 0) / 100.0,
-                "currency": r.get("currency", "INR"),
+            if status_filter.lower() == "captured":
+                q["status"] = {"$in": ["captured", "success", "paid"]}
+            else:
+                q["status"] = status_filter
+        records = await _cursor_to_list(db["payments"].find(q), 10000)
+
+        raw_patients = await _cursor_to_list(db["patients"].find({"tenant_id": tenant_id}), 10000)
+        patients_by_id: dict[str, str] = {}
+        for p in raw_patients:
+            for key_field in ("id", "user_id", "user_account_id"):
+                val = _field(p, key_field)
+                if val and _field(p, "full_name"):
+                    patients_by_id[str(val)] = str(_field(p, "full_name"))
+
+        raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
+        doctors_by_id: dict[str, str] = {}
+        for d in raw_doctors:
+            for key_field in ("id", "user_id", "user_account_id"):
+                val = _field(d, key_field)
+                if val and _field(d, "full_name"):
+                    doctors_by_id[str(val)] = str(_field(d, "full_name"))
+
+        raw_appointments = await _cursor_to_list(db["appointments"].find({"tenant_id": tenant_id}), 10000)
+        apts_by_id: dict[str, Any] = {}
+        for a in raw_appointments:
+            aid = str(_field(a, "id") or _field(a, "appointment_id") or "")
+            if aid:
+                apts_by_id[aid] = a
+
+        def _pay_sort_key(item: Any) -> float:
+            dt = _parse_dt(_field(item, "verified_at") or _field(item, "created_at"))
+            return dt.timestamp() if dt else 0.0
+
+        records.sort(key=_pay_sort_key, reverse=True)
+
+        result: list[dict[str, Any]] = []
+        for r in records:
+            p_status = str(r.get("status", "captured")).lower()
+            ref_dt = _parse_dt(
+                r.get("refunded_at") if p_status == "refunded" else (r.get("verified_at") or r.get("created_at"))
+            ) or _parse_dt(r.get("created_at"))
+            if start_at is not None and end_at is not None:
+                if ref_dt is None or not (start_at <= ref_dt <= end_at):
+                    continue
+
+            amount_paise = max(0, int(r.get("amount_paise") or r.get("amount") or 0))
+            base_fee_paise = int(r.get("base_fee_paise") or 0)
+            platform_fee_paise = int(r.get("platform_fee_paise") or 0)
+            apt_id = str(r.get("appointment_id") or "") or None
+            linked_apt = apts_by_id.get(apt_id) if apt_id else None
+            apt_status = str(_field(linked_apt, "status", "")).lower() if linked_apt else None
+            doc_id = str(r.get("doctor_id") or (_field(linked_apt, "doctor_id") if linked_apt else "") or "") or None
+            pat_id = str(r.get("patient_id") or (_field(linked_apt, "patient_id") if linked_apt else "") or "") or None
+            currency = str(r.get("currency", "INR"))
+            symbol = "₹" if currency == "INR" else "$" if currency == "USD" else f"{currency} "
+
+            if p_status in CAPTURED_PAYMENT_STATUSES:
+                if not linked_apt:
+                    recon_status = "unlinked_or_orphaned"
+                elif apt_status in COMPLETED_STATUSES:
+                    recon_status = "completed_visit"
+                elif apt_status in BOOKED_ACTIVE_STATUSES:
+                    recon_status = "upcoming_or_active_visit"
+                else:
+                    recon_status = "unrefunded_cancelled_or_expired"
+            elif p_status == "refunded":
+                recon_status = "refunded"
+            else:
+                recon_status = p_status
+
+            result.append({
+                "id": r.get("id") or str(r.get("_id")),
+                "appointment_id": apt_id,
+                "appointment_status": apt_status,
+                "appointment_starts_at": _field(linked_apt, "starts_at") if linked_apt else None,
+                "patient_id": pat_id,
+                "patient_name": patients_by_id.get(pat_id or "", r.get("patient_name") or "Patient"),
+                "doctor_id": doc_id,
+                "doctor_name": doctors_by_id.get(doc_id or "", "Dr. Clinician") if doc_id else None,
+                "amount": round(amount_paise / 100.0, 2),
+                "amount_paise": amount_paise,
+                "formatted_amount": f"{symbol}{(amount_paise / 100.0):.2f}",
+                "base_fee_inr": round(base_fee_paise / 100.0, 2) if base_fee_paise else None,
+                "platform_fee_inr": round(platform_fee_paise / 100.0, 2) if platform_fee_paise else None,
+                "currency": currency,
                 "status": r.get("status", "captured"),
+                "reconciliation_status": recon_status,
                 "provider": r.get("provider", "razorpay"),
                 "provider_transaction_id": r.get("provider_transaction_id"),
                 "razorpay_order_id": r.get("razorpay_order_id"),
                 "refund_reason": r.get("refund_reason"),
+                "refunded_at": r.get("refunded_at"),
+                "verified_at": r.get("verified_at"),
                 "created_at": r.get("created_at"),
-            }
-            for r in records
-        ]
+            })
+        return result
     return []
+
+
+@router.get("/payments/reconciliation")
+async def get_payments_reconciliation(
+    request: Request,
+    time_range: str = "all",
+) -> dict[str, Any]:
+    """Return authoritative payment-to-revenue reconciliation matching Overview and Reports."""
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    if time_range not in SUPPORTED_TIME_RANGES:
+        raise HTTPException(status_code=422, detail="Unsupported reconciliation time range")
+
+    if not settings.mongodb_enabled:
+        return {
+            "time_range": time_range,
+            "captured_payments_count": 0,
+            "captured_payments_total": 0.0,
+            "refunded_payments_count": 0,
+            "refunded_payments_total": 0.0,
+            "net_revenue": 0.0,
+            "completed_consultations_revenue": 0.0,
+            "upcoming_or_active_consultations_revenue": 0.0,
+            "cancelled_or_unfulfilled_unrefunded_revenue": 0.0,
+            "unlinked_or_orphaned_payments_revenue": 0.0,
+            "duplicate_capture_excess_revenue": 0.0,
+            "all_time_captured_payments_count": 0,
+            "all_time_captured_payments_total": 0.0,
+            "outside_selected_period_captured_revenue": 0.0,
+            "discrepancy_count": 0,
+            "discrepancy_items": [],
+        }
+
+    db = mongo_database.database()
+    tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+    analytics = await _compute_clinic_analytics(db, tenant_id, time_range=time_range)
+    return {
+        **analytics["reconciliation"],
+        "total_consultations": analytics["total_consultations"],
+        "completed_consultations": analytics["completed_consultations"],
+        "completion_rate": analytics["completion_rate"],
+    }
 
 
 @router.post("/payments/{payment_id}/refund")
@@ -1204,143 +2017,97 @@ async def get_reports(
     time_range: str = "30d",
     session: Any | None = None,
 ) -> dict[str, Any]:
-    await _verify_admin(request)
+    principal = await _verify_admin(request)
     settings = get_settings()
-    if time_range not in {"7d", "30d", "90d", "ytd"}:
+    if time_range not in SUPPORTED_TIME_RANGES:
         raise HTTPException(status_code=422, detail="Unsupported report time range")
-
-    end_at = datetime.now(UTC)
-    if time_range == "7d":
-        start_at = end_at - timedelta(days=7)
-    elif time_range == "90d":
-        start_at = end_at - timedelta(days=90)
-    elif time_range == "ytd":
-        start_at = datetime(end_at.year, 1, 1, tzinfo=UTC)
-    else:
-        start_at = end_at - timedelta(days=30)
-
-    def parse_datetime(value: Any) -> datetime | None:
-        if isinstance(value, datetime):
-            return value if value.tzinfo else value.replace(tzinfo=UTC)
-        if isinstance(value, str):
-            try:
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-                return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-            except ValueError:
-                return None
-        return None
-
-    def percent(value: int, total: int) -> str | None:
-        return f"{(value / total) * 100:.1f}%" if total else None
 
     if settings.mongodb_enabled:
         db = mongo_database.database()
-        tenant_id = settings.default_tenant_id
-        raw_appointments = await db["appointments"].find({"tenant_id": tenant_id}).to_list(10000)
-        doctors = {
-            str(item.get("id") or item.get("user_id")): item
-            for item in await db["doctors"].find({"tenant_id": tenant_id}).to_list(10000)
-        }
-        raw_payments = await db["payments"].find({
-            "tenant_id": tenant_id,
-            "status": {"$in": ["captured", "success", "paid", "refunded"]},
-        }).to_list(10000)
-        total_slots_count = await db["doctor_availability"].count_documents({
-            "tenant_id": tenant_id,
-        })
+        tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+        analytics = await _compute_clinic_analytics(db, tenant_id, time_range=time_range)
     else:
-        raw_appointments = []
-        doctors = {}
-        raw_payments = []
-        total_slots_count = 0
-
-    appointments = []
-    for appointment in raw_appointments:
-        starts_at = parse_datetime(appointment.get("starts_at") if isinstance(appointment, dict) else appointment.starts_at)
-        if starts_at and start_at <= starts_at <= end_at:
-            appointments.append(appointment)
-
-    def field(item: Any, name: str, default: Any = None) -> Any:
-        return item.get(name, default) if isinstance(item, dict) else getattr(item, name, default)
-
-    # Calculate net revenue (Captured - Refunded) per appointment
-    payment_by_appointment: dict[str, float] = {}
-    for payment in raw_payments:
-        apt_id_key = str(field(payment, "appointment_id"))
-        p_status = str(field(payment, "status", "")).lower()
-        amount_val = int(field(payment, "amount_paise", 0) or field(payment, "amount", 0) or 0) / 100.0
-        p_created = parse_datetime(field(payment, "created_at") or field(payment, "verified_at") or field(payment, "refunded_at"))
-        if p_created and start_at <= p_created <= end_at:
-            if p_status in {"captured", "success", "paid"}:
-                payment_by_appointment[apt_id_key] = payment_by_appointment.get(apt_id_key, 0.0) + amount_val
-            elif p_status == "refunded":
-                payment_by_appointment[apt_id_key] = payment_by_appointment.get(apt_id_key, 0.0) - amount_val
-
-    by_specialty: dict[str, dict[str, Any]] = {}
-    by_month: dict[tuple[int, int], dict[str, Any]] = {}
-    status_counts: dict[str, int] = {}
-    total_minutes = 0
-    completed = cancelled = no_show = 0
-    for appointment in appointments:
-        status_value = str(field(appointment, "status", "unknown")).lower()
-        status_counts[status_value] = status_counts.get(status_value, 0) + 1
-        completed += status_value in {"completed", "confirmed", "checked_in", "in_progress"}
-        cancelled += status_value in {"cancelled"}
-        no_show += status_value in {"no_show", "no-show"}
-
-        starts_at = parse_datetime(field(appointment, "starts_at"))
-        ends_at = parse_datetime(field(appointment, "ends_at"))
-        if starts_at and ends_at:
-            total_minutes += max(0, int((ends_at - starts_at).total_seconds() / 60))
-        elif starts_at:
-            dur = int(field(appointment, "duration_minutes", 30))
-            total_minutes += dur
-
-        doc_id = str(field(appointment, "doctor_id"))
-        doctor = doctors.get(doc_id, {})
-        specialty = doctor.get("specialty") if isinstance(doctor, dict) else getattr(doctor, "specialty", None)
-        if not specialty:
-            specialty = "General Teleconsultation"
-
-        fee_paise = field(appointment, "total_payable_paise") or field(appointment, "fee_paise")
-        if status_value == "refunded":
-            revenue = 0.0
-        elif str(field(appointment, "id")) in payment_by_appointment:
-            revenue = payment_by_appointment[str(field(appointment, "id"))]
-        elif fee_paise is not None:
-            revenue = float(fee_paise) / 100.0
-        else:
-            revenue = 0.0
-
-        row = by_specialty.setdefault(specialty, {"specialty": specialty, "count": 0, "revenue": 0.0})
-        row["count"] += 1
-        row["revenue"] += max(0.0, revenue)
-
-        if starts_at:
-            month_key = (starts_at.year, starts_at.month)
-            month = by_month.setdefault(month_key, {"month": starts_at.strftime("%b %Y"), "revenue": 0.0, "consultations": 0})
-            month["consultations"] += 1
-            month["revenue"] += max(0.0, revenue)
-
-    total = len(appointments)
-    active = total - cancelled
-    booked_slots = len([a for a in appointments if field(a, "status") in {"confirmed", "completed", "checked_in", "in_progress"}])
-    utilization_rate = percent(booked_slots, max(total_slots_count, total)) or (percent(completed, total) if total else "0.0%")
+        start_at, end_at = _resolve_time_bounds(time_range)
+        analytics = {
+            "start_at": start_at,
+            "end_at": end_at,
+            "total_consultations": 0,
+            "completed_consultations": 0,
+            "confirmed_consultations": 0,
+            "checked_in_consultations": 0,
+            "in_progress_consultations": 0,
+            "cancelled_consultations": 0,
+            "no_show_consultations": 0,
+            "booked_slots": 0,
+            "total_slots_in_range": 0,
+            "net_revenue": 0.0,
+            "gross_revenue": 0.0,
+            "refunded_amount": 0.0,
+            "doctor_utilization_rate": "0.0%",
+            "completion_rate": "0.0%",
+            "completion_rate_definition": "completed_consultations / total_consultations (completed_statuses=['completed'])",
+            "cancellation_rate": "0.0%",
+            "no_show_rate": "0.0%",
+            "avg_consultation_duration": None,
+            "patient_satisfaction": "No ratings yet",
+            "patient_satisfaction_score": None,
+            "patient_ratings_count": 0,
+            "reconciliation": {
+                "time_range": time_range,
+                "captured_payments_count": 0,
+                "captured_payments_total": 0.0,
+                "refunded_payments_count": 0,
+                "refunded_payments_total": 0.0,
+                "net_revenue": 0.0,
+                "completed_consultations_revenue": 0.0,
+                "upcoming_or_active_consultations_revenue": 0.0,
+                "cancelled_or_unfulfilled_unrefunded_revenue": 0.0,
+                "unlinked_or_orphaned_payments_revenue": 0.0,
+                "duplicate_capture_excess_revenue": 0.0,
+                "all_time_captured_payments_count": 0,
+                "all_time_captured_payments_total": 0.0,
+                "outside_selected_period_captured_revenue": 0.0,
+                "discrepancy_count": 0,
+                "discrepancy_items": [],
+            },
+            "by_status": {},
+            "by_specialty": [],
+            "monthly_revenue": [],
+        }
 
     return {
         "time_range": time_range,
-        "summary": {
-            "total_consultations": total,
-            "doctor_utilization_rate": utilization_rate,
-            "completion_rate": percent(completed, total) or "0.0%",
-            "cancellation_rate": percent(cancelled, total) or "0.0%",
-            "no_show_rate": percent(no_show, total) or "0.0%",
-            "avg_consultation_duration": f"{round(total_minutes / total)} mins" if total else None,
-            "patient_satisfaction": "4.9 ⭐",
-            "by_status": status_counts,
+        "date_range": {
+            "start_at": analytics["start_at"].isoformat() if analytics["start_at"] else None,
+            "end_at": analytics["end_at"].isoformat() if analytics["end_at"] else None,
         },
-        "by_specialty": sorted(by_specialty.values(), key=lambda item: item["count"], reverse=True),
-        "monthly_revenue": [by_month[key] for key in sorted(by_month)],
+        "summary": {
+            "total_consultations": analytics["total_consultations"],
+            "completed_consultations": analytics["completed_consultations"],
+            "confirmed_consultations": analytics["confirmed_consultations"],
+            "checked_in_consultations": analytics["checked_in_consultations"],
+            "in_progress_consultations": analytics["in_progress_consultations"],
+            "cancelled_consultations": analytics["cancelled_consultations"],
+            "no_show_consultations": analytics["no_show_consultations"],
+            "booked_slots": analytics["booked_slots"],
+            "available_capacity_slots": analytics["total_slots_in_range"],
+            "net_revenue": analytics["net_revenue"],
+            "gross_revenue": analytics["gross_revenue"],
+            "refunded_amount": analytics["refunded_amount"],
+            "doctor_utilization_rate": analytics["doctor_utilization_rate"],
+            "completion_rate": analytics["completion_rate"],
+            "completion_rate_definition": analytics["completion_rate_definition"],
+            "cancellation_rate": analytics["cancellation_rate"],
+            "no_show_rate": analytics["no_show_rate"],
+            "avg_consultation_duration": analytics["avg_consultation_duration"],
+            "patient_satisfaction": analytics["patient_satisfaction"],
+            "patient_satisfaction_score": analytics["patient_satisfaction_score"],
+            "patient_ratings_count": analytics["patient_ratings_count"],
+            "by_status": analytics["by_status"],
+        },
+        "reconciliation": analytics["reconciliation"],
+        "by_specialty": analytics["by_specialty"],
+        "monthly_revenue": analytics["monthly_revenue"],
     }
 
 
@@ -1529,13 +2296,21 @@ async def reassign_appointment_admin(
 
 @router.get("/payout-ledger")
 async def get_clinic_payout_ledger(request: Request):
-    await _verify_admin(request)
+    principal = await _verify_admin(request)
     settings = get_settings()
-    tenant_id = settings.default_tenant_id
+    tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
 
     if not settings.mongodb_enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
+
+    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
+    doctor_names: dict[str, str] = {}
+    for d in raw_doctors:
+        for key_field in ("id", "user_id", "user_account_id"):
+            val = _field(d, key_field)
+            if val and _field(d, "full_name"):
+                doctor_names[str(val)] = str(_field(d, "full_name"))
 
     cursor = db["doctor_payout_ledger"].find({"tenant_id": tenant_id}).sort("created_at", -1)
 
@@ -1555,15 +2330,19 @@ async def get_clinic_payout_ledger(request: Request):
         total_platform_paise += plat
         total_tds_paise += tds
         total_net_paise += net
+        doc_id_str = str(doc.get("doctor_id") or "")
 
         entries.append({
             "id": doc.get("id", str(doc.get("_id"))),
-            "doctor_id": doc.get("doctor_id"),
-            "appointment_id": doc.get("appointment_id"),
+            "doctor_id": doc_id_str,
+            "doctor_name": doctor_names.get(doc_id_str, doc.get("doctor_name") or "Clinician"),
+            "appointment_id": str(doc.get("appointment_id") or ""),
             "payment_id": doc.get("payment_id"),
             "gross_amount_inr": gross / 100.0,
             "platform_commission_inr": plat / 100.0,
+            "platform_fee_inr": plat / 100.0,
             "tds_rate": doc.get("tds_rate", 0.10),
+            "tds_rate_percent": round(float(doc.get("tds_rate", 0.10)) * 100, 1),
             "tds_withheld_inr": tds / 100.0,
             "net_payable_inr": net / 100.0,
             "status": doc.get("status", "recorded"),
@@ -1633,6 +2412,8 @@ async def get_clinic_audit_logs(
 
 class SlaQueueTicketItem(BaseModel):
     ticket_id: str
+    source_type: str = "urgent_care_queue"  # "urgent_care_queue" | "checked_in_appointment"
+    appointment_id: str | None = None
     patient_id: str
     patient_name: str
     chief_complaint: str
@@ -1648,10 +2429,13 @@ class SlaQueueTicketItem(BaseModel):
 
 class SlaSummary(BaseModel):
     total_waiting: int
+    urgent_care_waiting_count: int = 0
+    checked_in_waiting_count: int = 0
     normal_count: int
     warning_count: int
     breached_count: int
     available_doctors_count: int
+    active_clinicians_count: int = 0
     avg_wait_minutes: float
 
 
@@ -1673,11 +2457,31 @@ class NudgeDoctorRequest(BaseModel):
     message: str = "Urgent: Patient wait time approaching clinical SLA limit. Please admit consultation."
 
 
+def _evaluate_sla_wait(wait_mins: float, target_mins: int = 15) -> tuple[str, float, str]:
+    if wait_mins < 10.0:
+        return (
+            "normal",
+            round(min(0.40, (wait_mins / target_mins) * 0.40), 2),
+            "Routine intake: monitoring active queue.",
+        )
+    if wait_mins < 20.0:
+        return (
+            "warning",
+            round(0.50 + ((wait_mins - 10.0) / 10.0) * 0.35, 2),
+            "Priority Nudge: Alert attending doctor to commence consultation within 5 minutes.",
+        )
+    return (
+        "breached",
+        0.95,
+        "CRITICAL BREACH: Immediate re-routing to alternate on-duty clinician required.",
+    )
+
+
 @router.get("/sla/monitor", response_model=SlaMonitorResponse)
 async def get_clinical_sla_monitor(
     request: Request,
 ):
-    """Retrieve real-time waiting queue status, wait durations, and predictive SLA breach likelihood."""
+    """Retrieve real-time waiting queue status across urgent care lobby and checked-in appointments."""
     principal = await _verify_admin(request)
     settings = get_settings()
     tenant_id = str(principal.tenant_id or settings.default_tenant_id)
@@ -1689,67 +2493,92 @@ async def get_clinical_sla_monitor(
     now = datetime.now(UTC)
     now_iso = now.isoformat()
 
-    # 1. Count available on-duty doctors
+    # 1. Count available on-duty doctors & active clinic clinicians dynamically (no hardcoded floor)
     available_docs_count = await db["doctors"].count_documents({
         "tenant_id": tenant_id,
         "active": True,
         "urgent_care_duty": True,
     })
-
-    # 2. Query active waiting queue tickets
-    cursor = db["urgent_care_queue"].find({
+    active_clinicians_count = await db["doctors"].count_documents({
         "tenant_id": tenant_id,
-        "status": {"$in": ["waiting", "claimed"]},
-    }).sort("created_at", 1)
+        "active": True,
+        "approval_status": "approved",
+    })
+
+    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
+    doctors_by_id: dict[str, str] = {}
+    for d in raw_doctors:
+        for key_field in ("id", "user_id", "user_account_id"):
+            val = _field(d, key_field)
+            if val and _field(d, "full_name"):
+                doctors_by_id[str(val)] = str(_field(d, "full_name"))
+
+    raw_patients = await _cursor_to_list(db["patients"].find({"tenant_id": tenant_id}), 10000)
+    patients_by_id: dict[str, str] = {}
+    for p in raw_patients:
+        for key_field in ("id", "user_id", "user_account_id"):
+            val = _field(p, key_field)
+            if val and _field(p, "full_name"):
+                patients_by_id[str(val)] = str(_field(p, "full_name"))
+
+    # 2. Query active urgent_care_queue tickets
+    urgent_docs = await _cursor_to_list(
+        db["urgent_care_queue"].find({
+            "tenant_id": tenant_id,
+            "status": {"$in": ["waiting", "claimed"]},
+        }),
+        1000,
+    )
 
     tickets: list[SlaQueueTicketItem] = []
+    seen_appointment_ids: set[str] = set()
     normal_c = 0
     warning_c = 0
     breached_c = 0
+    urgent_c = 0
+    checked_in_c = 0
     total_wait_mins = 0.0
 
-    async for doc in cursor:
+    for doc in urgent_docs:
         created_at_raw = doc.get("created_at") or now_iso
-        try:
-            if isinstance(created_at_raw, str):
-                created_dt = datetime.fromisoformat(created_at_raw.replace("Z", "+00:00"))
-            elif isinstance(created_at_raw, datetime):
-                created_dt = created_at_raw if created_at_raw.tzinfo else created_at_raw.replace(tzinfo=UTC)
-            else:
-                created_dt = now
-            wait_mins = max(0.0, round((now - created_dt).total_seconds() / 60.0, 1))
-        except Exception:
-            wait_mins = 5.0
-
+        created_dt = _parse_dt(created_at_raw) or now
+        wait_mins = max(0.0, round((now - created_dt).total_seconds() / 60.0, 1))
         target_mins = 15
-        if wait_mins < 10.0:
-            sla_status = "normal"
-            normal_c += 1
-            breach_prob = round(min(0.40, (wait_mins / target_mins) * 0.40), 2)
-            recommended_action = "Routine intake: monitoring active queue."
-        elif wait_mins < 20.0:
-            sla_status = "warning"
-            warning_c += 1
-            breach_prob = round(0.50 + ((wait_mins - 10.0) / 10.0) * 0.35, 2)
-            recommended_action = "Priority Nudge: Alert attending doctor to commence consultation within 5 minutes."
-        else:
-            sla_status = "breached"
-            breached_c += 1
-            breach_prob = 0.95
-            recommended_action = "CRITICAL BREACH: Immediate re-routing to alternate on-duty clinician required."
+        sla_status, breach_prob, recommended_action = _evaluate_sla_wait(wait_mins, target_mins)
 
+        if sla_status == "normal":
+            normal_c += 1
+        elif sla_status == "warning":
+            warning_c += 1
+        else:
+            breached_c += 1
+
+        urgent_c += 1
         total_wait_mins += wait_mins
+        linked_apt_id = str(doc.get("appointment_id") or "") or None
+        if linked_apt_id:
+            seen_appointment_ids.add(linked_apt_id)
+
+        pat_id = str(doc.get("patient_id") or "patient")
+        assigned_doc_id = str(doc.get("claimed_by_doctor_id") or "") or None
+        assigned_doc_name = (
+            str(doc.get("claimed_by_doctor_name") or "")
+            or (doctors_by_id.get(assigned_doc_id, "") if assigned_doc_id else "")
+            or None
+        )
 
         tickets.append(
             SlaQueueTicketItem(
                 ticket_id=str(doc.get("id") or doc.get("_id")),
-                patient_id=str(doc.get("patient_id") or "patient"),
-                patient_name=str(doc.get("patient_name") or "Waiting Patient"),
+                source_type="urgent_care_queue",
+                appointment_id=linked_apt_id,
+                patient_id=pat_id,
+                patient_name=str(doc.get("patient_name") or patients_by_id.get(pat_id) or "Waiting Patient"),
                 chief_complaint=str(doc.get("chief_complaint") or "Teleconsultation Queue"),
                 queued_at=str(created_at_raw),
                 wait_time_minutes=wait_mins,
-                assigned_doctor_id=str(doc.get("claimed_by_doctor_id") or "") or None,
-                assigned_doctor_name=str(doc.get("claimed_by_doctor_name") or "") or None,
+                assigned_doctor_id=assigned_doc_id,
+                assigned_doctor_name=assigned_doc_name,
                 sla_target_minutes=target_mins,
                 sla_status=sla_status,
                 breach_probability=breach_prob,
@@ -1757,16 +2586,98 @@ async def get_clinical_sla_monitor(
             )
         )
 
-    # If queue is empty in dev, supply a clean summary with 0 waiting
+    # 3. Query checked-in scheduled consultation appointments
+    checked_in_apts = await _cursor_to_list(
+        db["appointments"].find({
+            "tenant_id": tenant_id,
+            "status": "checked_in",
+        }),
+        1000,
+    )
+    video_sessions = await _cursor_to_list(
+        db["video_sessions"].find({"tenant_id": tenant_id}),
+        2000,
+    )
+    video_by_apt: dict[str, Any] = {}
+    for vs in video_sessions:
+        v_apt_id = str(_field(vs, "appointment_id") or "")
+        if v_apt_id:
+            video_by_apt[v_apt_id] = vs
+
+    for apt in checked_in_apts:
+        apt_id = str(apt.get("id") or apt.get("_id") or "")
+        if not apt_id or apt_id in seen_appointment_ids:
+            continue
+
+        vs = video_by_apt.get(apt_id)
+        queued_raw = (
+            apt.get("checked_in_at")
+            or (_field(vs, "created_at") if vs else None)
+            or apt.get("starts_at")
+            or apt.get("updated_at")
+            or apt.get("created_at")
+            or now_iso
+        )
+        queued_dt = _parse_dt(queued_raw) or now
+        wait_mins = max(0.0, round((now - queued_dt).total_seconds() / 60.0, 1))
+        target_mins = 15
+        sla_status, breach_prob, recommended_action = _evaluate_sla_wait(wait_mins, target_mins)
+
+        if sla_status == "normal":
+            normal_c += 1
+        elif sla_status == "warning":
+            warning_c += 1
+        else:
+            breached_c += 1
+
+        checked_in_c += 1
+        total_wait_mins += wait_mins
+
+        pat_id = str(apt.get("patient_id") or "patient")
+        doc_id = str(apt.get("doctor_id") or "") or None
+        pat_name = patients_by_id.get(pat_id) or str(apt.get("patient_name") or "Checked-In Patient")
+        doc_name = doctors_by_id.get(doc_id or "") or str(apt.get("doctor_name") or "") or None
+        complaint = str(
+            apt.get("visit_reason")
+            or apt.get("chief_complaint")
+            or apt.get("reason")
+            or apt.get("type")
+            or "Checked-in Video Consultation"
+        )
+
+        tickets.append(
+            SlaQueueTicketItem(
+                ticket_id=apt_id,
+                source_type="checked_in_appointment",
+                appointment_id=apt_id,
+                patient_id=pat_id,
+                patient_name=pat_name,
+                chief_complaint=complaint,
+                queued_at=str(queued_raw),
+                wait_time_minutes=wait_mins,
+                assigned_doctor_id=doc_id,
+                assigned_doctor_name=doc_name,
+                sla_target_minutes=target_mins,
+                sla_status=sla_status,
+                breach_probability=breach_prob,
+                recommended_action=recommended_action,
+            )
+        )
+
+    tickets.sort(key=lambda t: t.wait_time_minutes, reverse=True)
+
     total_waiting = len(tickets)
     avg_wait = round(total_wait_mins / total_waiting, 1) if total_waiting > 0 else 0.0
 
     summary = SlaSummary(
         total_waiting=total_waiting,
+        urgent_care_waiting_count=urgent_c,
+        checked_in_waiting_count=checked_in_c,
         normal_count=normal_c,
         warning_count=warning_c,
         breached_count=breached_c,
-        available_doctors_count=max(1, available_docs_count),
+        available_doctors_count=available_docs_count,
+        active_clinicians_count=active_clinicians_count,
         avg_wait_minutes=avg_wait,
     )
 
@@ -1782,7 +2693,7 @@ async def reassign_queue_ticket(
     payload: ReassignTicketRequest,
     request: Request,
 ):
-    """Reassign a delayed or breach-risk queue ticket to an available on-duty doctor."""
+    """Reassign a delayed urgent-care ticket or checked-in appointment to an alternate doctor."""
     principal = await _verify_admin(request)
     settings = get_settings()
     tenant_id = str(principal.tenant_id or settings.default_tenant_id)
@@ -1793,9 +2704,14 @@ async def reassign_queue_ticket(
 
     target_doctor = await db["doctors"].find_one({
         "tenant_id": tenant_id,
-        "$or": [{"id": payload.target_doctor_id}, {"user_id": payload.target_doctor_id}],
+        "$or": [
+            {"id": payload.target_doctor_id},
+            {"user_id": payload.target_doctor_id},
+            {"user_account_id": payload.target_doctor_id},
+        ],
     })
     target_doc_name = target_doctor.get("full_name") if target_doctor else f"Dr. {payload.target_doctor_id}"
+    resolved_doc_id = str(target_doctor.get("id") or payload.target_doctor_id) if target_doctor else payload.target_doctor_id
 
     update_res = await db["urgent_care_queue"].update_one(
         {
@@ -1804,7 +2720,7 @@ async def reassign_queue_ticket(
         },
         {
             "$set": {
-                "claimed_by_doctor_id": payload.target_doctor_id,
+                "claimed_by_doctor_id": resolved_doc_id,
                 "claimed_by_doctor_name": target_doc_name,
                 "status": "claimed",
                 "reassigned_at": datetime.now(UTC).isoformat(),
@@ -1813,14 +2729,33 @@ async def reassign_queue_ticket(
         },
     )
 
+    resource_type = "urgent_care_ticket"
     if update_res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Queue ticket not found")
+        apt_doc = await db["appointments"].find_one({
+            "tenant_id": tenant_id,
+            "$or": [{"id": payload.ticket_id}, {"_id": payload.ticket_id}],
+        })
+        if not apt_doc or str(apt_doc.get("status", "")).lower() != "checked_in":
+            raise HTTPException(status_code=404, detail="Queue ticket or checked-in appointment not found")
+        await db["appointments"].update_one(
+            {"tenant_id": tenant_id, "id": str(apt_doc.get("id") or payload.ticket_id)},
+            {
+                "$set": {
+                    "doctor_id": resolved_doc_id,
+                    "reassigned_from": apt_doc.get("doctor_id"),
+                    "reassigned_at": datetime.now(UTC).isoformat(),
+                    "reassignment_reason": payload.reason,
+                    "reassigned_by": str(principal.user_id),
+                }
+            },
+        )
+        resource_type = "checked_in_appointment"
 
     # Send high-priority nudge notification to target doctor
     await db["notifications"].insert_one({
         "id": f"notif-{secrets.token_hex(8)}",
         "tenant_id": tenant_id,
-        "recipient_id": payload.target_doctor_id,
+        "recipient_id": resolved_doc_id,
         "recipient_role": "doctor",
         "title": "URGENT: Patient Queue Reassigned (SLA Priority)",
         "message": f"Patient ticket #{payload.ticket_id[:8]} reassigned to you. Reason: {payload.reason}.",
@@ -1832,14 +2767,15 @@ async def reassign_queue_ticket(
     await _audit_log(
         principal=principal,
         action="sla.ticket_reassign",
-        resource_type="urgent_care_ticket",
+        resource_type=resource_type,
         resource_id=payload.ticket_id,
-        metadata={"target_doctor_id": payload.target_doctor_id, "reason": payload.reason},
+        metadata={"target_doctor_id": resolved_doc_id, "reason": payload.reason},
     )
 
     return {
         "status": "reassigned",
         "ticket_id": payload.ticket_id,
+        "source_type": resource_type,
         "assigned_to": target_doc_name,
         "reason": payload.reason,
     }
@@ -1871,6 +2807,14 @@ async def nudge_queue_doctor(
         "created_at": datetime.now(UTC).isoformat(),
     })
 
+    await _audit_log(
+        principal=principal,
+        action="sla.nudge_doctor",
+        resource_type="sla_ticket",
+        resource_id=payload.ticket_id,
+        metadata={"doctor_id": payload.doctor_id},
+    )
+
     return {
         "status": "nudged",
         "doctor_id": payload.doctor_id,
@@ -1890,8 +2834,8 @@ class DoctorTierOverviewItem(BaseModel):
     tier: str  # "Platinum" | "Gold" | "Silver" | "Standard"
     multiplier: float
     bonus_percentage: float
-    punctuality_rate: float
-    avg_rating: float
+    punctuality_rate: float | None = None
+    avg_rating: float | None = None
     completed_consultations: int
     total_payout_inr: float
     performance_bonus_inr: float
@@ -1928,11 +2872,12 @@ async def get_clinic_doctor_performance_tiers(
         specialty = str(doc.get("specialty") or "General Practice")
 
         # Compute completed consultations & payout totals
-        completed_count = await db["appointments"].count_documents({
+        completed_apts = await _cursor_to_list(db["appointments"].find({
             "tenant_id": tenant_id,
             "doctor_id": doc_id,
             "status": "completed",
-        })
+        }), 1000)
+        completed_count = len(completed_apts)
 
         # Calculate base payout from ledger
         payouts_cursor = db["doctor_payout_ledger"].find({
@@ -1944,20 +2889,28 @@ async def get_clinic_doctor_performance_tiers(
             base_net_paise += p.get("net_payable_paise", 0)
         base_net_inr = base_net_paise / 100.0
 
-        # Punctuality and CSAT computation (defaults for active clinicians)
-        punctuality_rate = float(doc.get("punctuality_rate") or 0.96 if completed_count > 0 else 1.0)
-        avg_rating = float(doc.get("avg_rating") or 4.85 if completed_count > 0 else 5.0)
+        # Real punctuality & rating calculation (no hardcoded fallback ratings)
+        raw_punctuality = doc.get("punctuality_rate")
+        punctuality_rate: float | None = float(raw_punctuality) if raw_punctuality is not None else None
+
+        real_ratings = await _collect_real_ratings(db, tenant_id, completed_apts, None, None, doctor_id=doc_id)
+        if real_ratings:
+            avg_rating: float | None = sum(real_ratings) / len(real_ratings)
+        elif doc.get("avg_rating") is not None:
+            avg_rating = float(doc["avg_rating"])
+        else:
+            avg_rating = None
 
         # Dynamic Tiering Logic
-        if punctuality_rate >= 0.95 and avg_rating >= 4.8:
+        if punctuality_rate is not None and avg_rating is not None and punctuality_rate >= 0.95 and avg_rating >= 4.8:
             tier = "Platinum"
             multiplier = 1.20
             bonus_pct = 20.0
-        elif punctuality_rate >= 0.88 and avg_rating >= 4.5:
+        elif punctuality_rate is not None and avg_rating is not None and punctuality_rate >= 0.88 and avg_rating >= 4.5:
             tier = "Gold"
             multiplier = 1.10
             bonus_pct = 10.0
-        elif punctuality_rate >= 0.80 or avg_rating >= 4.0:
+        elif (punctuality_rate is not None and punctuality_rate >= 0.80) or (avg_rating is not None and avg_rating >= 4.0):
             tier = "Silver"
             multiplier = 1.05
             bonus_pct = 5.0
@@ -1979,8 +2932,8 @@ async def get_clinic_doctor_performance_tiers(
                 tier=tier,
                 multiplier=multiplier,
                 bonus_percentage=bonus_pct,
-                punctuality_rate=round(punctuality_rate * 100, 1),
-                avg_rating=round(avg_rating, 2),
+                punctuality_rate=round(punctuality_rate * 100, 1) if punctuality_rate is not None else None,
+                avg_rating=round(avg_rating, 2) if avg_rating is not None else None,
                 completed_consultations=completed_count,
                 total_payout_inr=total_payout,
                 performance_bonus_inr=bonus_inr,

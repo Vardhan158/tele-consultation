@@ -4,6 +4,7 @@ import { adminApi } from "../../../lib/api";
 export default function ClinicOverviewTab({ onSelectTab }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [timeRange, setTimeRange] = useState("all");
 
   // Phase 3 (F-07): Clinical SLA Monitor & Queue Escalation State
   const [slaData, setSlaData] = useState(null);
@@ -23,20 +24,30 @@ export default function ClinicOverviewTab({ onSelectTab }) {
   };
 
   useEffect(() => {
+    setLoading(true);
     adminApi
-      .overview()
+      .overview(timeRange)
       .then((res) => setData(res))
       .catch(() => {})
       .finally(() => setLoading(false));
+  }, [timeRange]);
 
+  useEffect(() => {
     loadSlaData();
   }, []);
 
   const handleNudge = async (ticketId, doctorId) => {
+    if (!doctorId) {
+      setActionMessage(
+        "No clinician is assigned to this queue item yet. Use Reassign to route it to an on-duty doctor.",
+      );
+      setTimeout(() => setActionMessage(""), 4000);
+      return;
+    }
     try {
       await adminApi.nudgeSlaDoctor({
         ticket_id: ticketId,
-        doctor_id: doctorId || "doc-urgent",
+        doctor_id: doctorId,
         message:
           "Urgent SLA Alert: Patient wait time approaching clinical threshold. Please admit consultation.",
       });
@@ -100,10 +111,22 @@ export default function ClinicOverviewTab({ onSelectTab }) {
               consultations, and net revenue.
             </p>
           </div>
-          <div className="flex gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              aria-label="Overview Time Range"
+              value={timeRange}
+              onChange={(e) => setTimeRange(e.target.value)}
+              className="rounded-xl bg-white/15 border border-white/25 px-3 py-2.5 text-xs font-semibold text-white outline-none cursor-pointer [&>option]:text-[#162623]"
+            >
+              <option value="all">All Time</option>
+              <option value="7d">Last 7 Days</option>
+              <option value="30d">Last 30 Days</option>
+              <option value="90d">Last 90 Days</option>
+              <option value="ytd">Year to Date</option>
+            </select>
             <button
               onClick={() => onSelectTab("doctors")}
-              className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#25836F] shadow transition hover:bg-[#F0F5F7]"
+              className="rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#25836F] shadow transition hover:bg-[#F0F5F7] cursor-pointer"
             >
               Verify Doctors ({kpis.pending_approvals || 0})
             </button>
@@ -163,7 +186,7 @@ export default function ClinicOverviewTab({ onSelectTab }) {
         </div>
         <div className="care-card p-4 text-center min-w-0">
           <div className="text-2xl font-bold text-[#25836F] truncate">
-            ₹{(kpis.total_revenue || 0).toLocaleString("en-IN")}
+            ₹{(kpis.total_revenue || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
           </div>
           <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
             Net Revenue
@@ -305,7 +328,20 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                     className="hover:bg-slate-50/60 transition"
                   >
                     <td className="p-3 font-medium text-[#162623]">
-                      <div className="font-bold">{t.patient_name}</div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold">{t.patient_name}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                            t.source_type === "checked_in_appointment"
+                              ? "bg-teal-100 text-[#185A4D]"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {t.source_type === "checked_in_appointment"
+                            ? "Checked-In"
+                            : "Urgent Queue"}
+                        </span>
+                      </div>
                       <div className="text-[11px] text-[#577877]">
                         {t.chief_complaint}
                       </div>

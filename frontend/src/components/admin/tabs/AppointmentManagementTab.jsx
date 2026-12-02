@@ -9,6 +9,7 @@ export default function AppointmentManagementTab() {
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
+  const [timeRange, setTimeRange] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedApt, setSelectedApt] = useState(null);
@@ -69,7 +70,7 @@ export default function AppointmentManagementTab() {
   const loadAppointments = () => {
     setLoading(true);
     adminApi
-      .appointments(filter, searchQuery)
+      .appointments(filter, searchQuery, timeRange)
       .then((res) => setAppointments(Array.isArray(res) ? res : []))
       .catch((err) => {
         showToast(err.message || "Failed to load appointments.", "error");
@@ -82,11 +83,58 @@ export default function AppointmentManagementTab() {
       loadAppointments();
     }, 300);
     return () => clearTimeout(timer);
-  }, [filter, searchQuery]);
+  }, [filter, searchQuery, timeRange]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filter, searchQuery]);
+  }, [filter, searchQuery, timeRange]);
+
+  const handleExportCSV = () => {
+    if (!appointments.length) return;
+    const escapeCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const csvRows = [
+      [
+        "Appointment ID",
+        "Scheduled Date/Time",
+        "Patient Name",
+        "Doctor Name",
+        "Specialty",
+        "Type",
+        "Status",
+        "Fee (INR)",
+        "Paid Amount (INR)",
+        "Payment Status",
+      ],
+      ...appointments.map((apt) => [
+        apt.id,
+        apt.starts_at ? new Date(apt.starts_at).toLocaleString("en-IN") : "",
+        apt.patient_name,
+        apt.doctor_name,
+        apt.specialty || "",
+        apt.type || "Video Consultation",
+        apt.status,
+        Number(apt.fee ?? 0).toFixed(2),
+        Number(apt.paid_amount ?? 0).toFixed(2),
+        apt.payment_status || "",
+      ]),
+    ];
+    const csvString = csvRows.map((row) => row.map(escapeCell).join(",")).join("\n");
+    const blob = new Blob(["\uFEFF" + csvString], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute(
+      "download",
+      `kaizentrix_appointments_${timeRange}_${Date.now()}.csv`,
+    );
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast("Appointments ledger exported as CSV successfully.", "success");
+  };
 
   const handleConfirmCancel = async () => {
     if (!cancelModal) return;
@@ -126,28 +174,52 @@ export default function AppointmentManagementTab() {
           </p>
         </div>
 
-        {/* Status Filters */}
-        <div className="flex flex-wrap gap-1.5 rounded-xl bg-[#F0F5F7] p-1 border border-[#577877]/15">
-          {[
-            "all",
-            "confirmed",
-            "checked_in",
-            "in_progress",
-            "completed",
-            "cancelled",
-          ].map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
-                filter === f
-                  ? "bg-white text-[#25836F] shadow-sm"
-                  : "text-[#577877]"
-              }`}
-            >
-              {f.replace("_", " ")}
-            </button>
-          ))}
+        {/* Status Filters, Time Range & Export */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1.5 rounded-xl bg-[#F0F5F7] p-1 border border-[#577877]/15">
+            {[
+              "all",
+              "confirmed",
+              "checked_in",
+              "in_progress",
+              "completed",
+              "cancelled",
+            ].map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition ${
+                  filter === f
+                    ? "bg-white text-[#25836F] shadow-sm"
+                    : "text-[#577877]"
+                }`}
+              >
+                {f.replace("_", " ")}
+              </button>
+            ))}
+          </div>
+
+          <select
+            aria-label="Appointments Time Range"
+            value={timeRange}
+            onChange={(e) => setTimeRange(e.target.value)}
+            className="rounded-xl border border-[#577877]/25 bg-white px-3 py-1.5 text-xs font-semibold text-[#162623] outline-none cursor-pointer"
+          >
+            <option value="all">All Time</option>
+            <option value="7d">Last 7 Days</option>
+            <option value="30d">Last 30 Days</option>
+            <option value="90d">Last 90 Days</option>
+            <option value="ytd">Year to Date</option>
+          </select>
+
+          <button
+            onClick={handleExportCSV}
+            disabled={appointments.length === 0}
+            className="rounded-xl border border-[#577877]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          >
+            <span className="material-symbols-outlined text-sm">download</span>
+            Export CSV
+          </button>
         </div>
       </div>
 
@@ -201,6 +273,21 @@ export default function AppointmentManagementTab() {
               <div>
                 <strong>Consultation Type:</strong>{" "}
                 {selectedApt.type || "Video Consultation"}
+              </div>
+              <div>
+                <strong>Consultation Fee:</strong> ₹
+                {Number(selectedApt.fee ?? 0).toLocaleString("en-IN", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{" "}
+                <span className="text-[#577877]">
+                  (Paid: ₹
+                  {Number(selectedApt.paid_amount ?? 0).toLocaleString("en-IN", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  • {selectedApt.payment_status || "unpaid"})
+                </span>
               </div>
               <div>
                 <strong>Status:</strong>{" "}
@@ -402,7 +489,7 @@ export default function AppointmentManagementTab() {
                   <th className="p-3">Date / Time</th>
                   <th className="p-3">Patient</th>
                   <th className="p-3">Doctor</th>
-                  <th className="p-3">Type</th>
+                  <th className="p-3">Type &amp; Fee</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Actions</th>
                 </tr>
@@ -431,7 +518,15 @@ export default function AppointmentManagementTab() {
                       {apt.doctor_name}
                     </td>
                     <td className="p-3 text-[#577877]">
-                      {apt.type || "Video Call"}
+                      <div>{apt.type || "Video Call"}</div>
+                      <div className="text-[11px] font-semibold text-[#162623]">
+                        ₹{Number(apt.fee ?? 0).toLocaleString("en-IN")}
+                        {apt.payment_status ? (
+                          <span className="ml-1 text-[10px] font-normal text-[#577877]">
+                            ({apt.payment_status})
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="p-3">
                       <span
@@ -440,7 +535,11 @@ export default function AppointmentManagementTab() {
                             ? "bg-teal-100 text-[#25836F]"
                             : apt.status === "completed"
                               ? "bg-emerald-100 text-emerald-800"
-                              : "bg-red-100 text-red-800"
+                              : apt.status === "checked_in"
+                                ? "bg-amber-100 text-amber-800"
+                                : apt.status === "in_progress"
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-red-100 text-red-800"
                         }`}
                       >
                         {apt.status}
@@ -454,9 +553,12 @@ export default function AppointmentManagementTab() {
                         Details
                       </button>
 
-                      {["confirmed", "requested", "rescheduled"].includes(
-                        apt.status,
-                      ) && (
+                      {[
+                        "confirmed",
+                        "checked_in",
+                        "requested",
+                        "rescheduled",
+                      ].includes(apt.status) && (
                         <button
                           onClick={() => openReassignModal(apt)}
                           className="rounded-lg border border-[#25836F]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] hover:bg-[#EEF6F3]"
@@ -465,9 +567,12 @@ export default function AppointmentManagementTab() {
                         </button>
                       )}
 
-                      {["confirmed", "requested", "rescheduled"].includes(
-                        apt.status,
-                      ) && (
+                      {[
+                        "confirmed",
+                        "checked_in",
+                        "requested",
+                        "rescheduled",
+                      ].includes(apt.status) && (
                         <button
                           onClick={() => setCancelModal(apt.id)}
                           className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50"

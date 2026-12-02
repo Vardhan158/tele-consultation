@@ -1028,8 +1028,8 @@ class DoctorPerformanceTierResponse(BaseModel):
     tier: str  # "Platinum" | "Gold" | "Silver" | "Standard"
     multiplier: float
     bonus_percentage: float
-    punctuality_rate: float
-    avg_rating: float
+    punctuality_rate: float | None = None
+    avg_rating: float | None = None
     completed_consultations: int
     base_net_payout_inr: float
     earned_performance_bonus_inr: float
@@ -1050,12 +1050,15 @@ async def get_doctor_performance_tier(
     doc_id = str(doctor["id"])
     tenant_id = str(principal.tenant_id)
 
+    from teleconsult.modules.admin.routes import _collect_real_ratings, _cursor_to_list
+
     # 1. Fetch completed consultation metrics
-    completed_count = await db["appointments"].count_documents({
+    completed_apts = await _cursor_to_list(db["appointments"].find({
         "tenant_id": tenant_id,
         "doctor_id": doc_id,
         "status": "completed",
-    })
+    }), 1000)
+    completed_count = len(completed_apts)
 
     # 2. Fetch base payout ledger totals
     payouts_cursor = db["doctor_payout_ledger"].find({
@@ -1067,11 +1070,21 @@ async def get_doctor_performance_tier(
         base_net_paise += p.get("net_payable_paise", 0)
     base_net_inr = base_net_paise / 100.0
 
-    # 3. Dynamic KPI evaluations
-    punctuality_rate = float(doctor.get("punctuality_rate") or 0.96 if completed_count > 0 else 1.0)
-    avg_rating = float(doctor.get("avg_rating") or 4.88 if completed_count > 0 else 5.0)
+    # 3. Dynamic KPI evaluations from real records (no hardcoded fallback ratings)
+    raw_punctuality = doctor.get("punctuality_rate")
+    punctuality_rate: float | None = float(raw_punctuality) if raw_punctuality is not None else None
 
-    if punctuality_rate >= 0.95 and avg_rating >= 4.8:
+    from teleconsult.modules.admin.routes import _collect_real_ratings
+
+    real_ratings = await _collect_real_ratings(db, tenant_id, completed_apts, None, None, doctor_id=doc_id)
+    if real_ratings:
+        avg_rating: float | None = sum(real_ratings) / len(real_ratings)
+    elif doctor.get("avg_rating") is not None:
+        avg_rating = float(doctor["avg_rating"])
+    else:
+        avg_rating = None
+
+    if punctuality_rate is not None and avg_rating is not None and punctuality_rate >= 0.95 and avg_rating >= 4.8:
         tier = "Platinum"
         multiplier = 1.20
         bonus_pct = 20.0
@@ -1087,7 +1100,7 @@ async def get_doctor_performance_tier(
             "required_punctuality": None,
             "required_rating": None,
         }
-    elif punctuality_rate >= 0.88 and avg_rating >= 4.5:
+    elif punctuality_rate is not None and avg_rating is not None and punctuality_rate >= 0.88 and avg_rating >= 4.5:
         tier = "Gold"
         multiplier = 1.10
         bonus_pct = 10.0
@@ -1103,7 +1116,7 @@ async def get_doctor_performance_tier(
             "required_punctuality": "≥ 95% on-time starts",
             "required_rating": "≥ 4.80 / 5.0 patient CSAT",
         }
-    elif punctuality_rate >= 0.80 or avg_rating >= 4.0:
+    elif (punctuality_rate is not None and punctuality_rate >= 0.80) or (avg_rating is not None and avg_rating >= 4.0):
         tier = "Silver"
         multiplier = 1.05
         bonus_pct = 5.0
@@ -1145,8 +1158,8 @@ async def get_doctor_performance_tier(
         tier=tier,
         multiplier=multiplier,
         bonus_percentage=bonus_pct,
-        punctuality_rate=round(punctuality_rate * 100, 1),
-        avg_rating=round(avg_rating, 2),
+        punctuality_rate=round(punctuality_rate * 100, 1) if punctuality_rate is not None else None,
+        avg_rating=round(avg_rating, 2) if avg_rating is not None else None,
         completed_consultations=completed_count,
         base_net_payout_inr=round(base_net_inr, 2),
         earned_performance_bonus_inr=bonus_inr,
