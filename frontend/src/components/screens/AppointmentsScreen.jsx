@@ -3342,7 +3342,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               </div>
 
                               {/* ======================================================= */}
-                              {/* PHASE 1 (F-01): PRE-FLIGHT CLAIM HEALTH CHECKER         */}
+                              {/* INTERNAL DOCUMENT READINESS CHECKER                     */}
                               {/* ======================================================= */}
                               <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
                                 <div className="flex items-center justify-between">
@@ -3352,20 +3352,20 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                     </span>
                                     <div>
                                       <h6 className="font-bold text-xs text-teal-900 uppercase tracking-wider">
-                                        Pre-Flight Claim Health &amp; Audit
-                                        Readiness
+                                        Internal Document Readiness Check
                                       </h6>
                                       <p className="text-[11px] text-teal-700">
-                                        Pre-submission compliance check
-                                        validating documentation, fee, and
-                                        coverage window.
+                                        Internal compliance check validating
+                                        documentation, fee, and coverage window.
+                                        Final eligibility is decided by your
+                                        insurer.
                                       </p>
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-2">
                                     {preflightLoading ? (
                                       <span className="text-[11px] text-teal-700 animate-pulse font-medium">
-                                        Checking health...
+                                        Checking readiness...
                                       </span>
                                     ) : preflightData ? (
                                       <span
@@ -3379,7 +3379,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                         }`}
                                       >
                                         {preflightData.readiness_score}%
-                                        Readiness
+                                        Internal Docs Ready
                                       </span>
                                     ) : null}
                                     <button
@@ -3392,7 +3392,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                         )
                                       }
                                       className="p-1 rounded hover:bg-teal-100 text-teal-800 cursor-pointer"
-                                      title="Re-run health check"
+                                      title="Re-run readiness check"
                                     >
                                       <span className="material-symbols-outlined text-base">
                                         refresh
@@ -3422,6 +3422,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                     <p className="text-[11px] text-zinc-700 font-medium">
                                       {preflightData.summary_message}
                                     </p>
+                                    {preflightData.insurer_eligibility_note && (
+                                      <p className="text-[11px] text-teal-900 bg-white/80 border border-teal-200/70 rounded-lg px-2.5 py-1.5">
+                                        <strong>Insurer Notice: </strong>
+                                        {preflightData.insurer_eligibility_note}
+                                      </p>
+                                    )}
                                   </div>
                                 )}
 

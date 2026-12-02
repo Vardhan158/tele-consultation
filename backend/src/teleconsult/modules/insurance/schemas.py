@@ -458,12 +458,26 @@ class InsuranceClaimItemResponse(BaseModel):
     updated_at: str
     notes: str | None = None
     insurer_claim_reference: str | None = None
+    submission_method: str | None = None
+    submission_method_label: str | None = None
     submitted_to_insurer_at: str | None = None
     approved_amount: str | None = None
+    settlement_reference: str | None = None
+    co_pay_or_deduction_reason: str | None = None
+    rejection_reason: str | None = None
+    requested_documents_reason: str | None = None
+    adjudication_notes: str | None = None
+    current_stage_label: str | None = None
+    lifecycle_message: str | None = None
     reimbursement_status: str | None = None
     reimbursement_status_label: str | None = None
+    reimbursement_status_message: str | None = None
     reimbursed_amount: str | None = None
     pending_reimbursement_amount: str | None = None
+    internal_readiness_status: str | None = None
+    internal_readiness_label: str | None = None
+    insurer_eligibility_status: str | None = None
+    insurer_eligibility_label: str | None = None
 
 
 class InsuranceClaimDetailResponse(BaseModel):
@@ -509,8 +523,10 @@ class InsuranceClaimDetailResponse(BaseModel):
     is_draft: bool = False
     insurer_claim_reference: str | None = None
     submission_method: str | None = None
+    submission_method_label: str | None = None
     submitted_to_insurer_at: str | None = None
     acknowledgment_document: str | None = None
+    submission_notes: str | None = None
     insurer_portal_url: str | None = None
     insurer_submission_email: str | None = None
     insurer_contact_number: str | None = None
@@ -520,9 +536,23 @@ class InsuranceClaimDetailResponse(BaseModel):
     co_pay_or_deduction_reason: str | None = None
     settlement_reference: str | None = None
     requested_documents_reason: str | None = None
+    adjudication_notes: str | None = None
     evidence_document: str | None = None
+    payment_status_label: str | None = None
+    insurer_reference_label: str | None = None
+    current_stage_label: str | None = None
+    lifecycle_message: str | None = None
+    internal_readiness_status: str | None = None
+    internal_readiness_label: str | None = None
+    insurer_eligibility_status: str | None = None
+    insurer_eligibility_label: str | None = None
+    insurer_eligibility_message: str | None = None
+    prescription_available: bool = False
+    prescription_status: str | None = None
+    prescription_availability_label: str | None = None
     reimbursement_status: str | None = None
     reimbursement_status_label: str | None = None
+    reimbursement_status_message: str | None = None
     reimbursed_amount: str | None = None
     reimbursed_amount_paise: int | None = None
     pending_reimbursement_amount: str | None = None
@@ -891,6 +921,10 @@ class PreflightClaimValidationResponse(BaseModel):
     is_submission_ready: bool
     checks: list[PreflightCheckItem] = Field(default_factory=list)
     summary_message: str
+    internal_readiness_label: str | None = None
+    insurer_eligibility_status: str | None = None
+    insurer_eligibility_label: str | None = None
+    insurer_eligibility_note: str | None = None
 
 
 

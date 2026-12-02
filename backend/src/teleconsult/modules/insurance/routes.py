@@ -1140,15 +1140,15 @@ async def _fetch_claim_appointment_context(
     summary_finalized = summary is not None and str(summary.get("status", "")).lower() in {"released", "finalized"}
     summary_id = str(summary.get("id")) if summary else None
 
-    # Prescription lookup (optional, if issued it must be released)
-    prescription = await db["prescriptions"].find_one({
-        "tenant_id": tenant_id,
-        "appointment_id": appointment_id,
-    })
+    # Prescription lookup (optional unless explicitly marked required; prefers released/finalized record)
+    prescription = await _find_best_prescription_record(db, tenant_id, appointment_id)
     has_prescription = prescription is not None
     prescription_status = prescription.get("status") if prescription else None
-    prescription_id = str(prescription.get("id")) if prescription else None
-    prescription_verified = not has_prescription or str(prescription_status).lower() in {"released", "finalized"}
+    prescription_id = str(prescription.get("id") or prescription.get("_id")) if prescription else None
+    if has_prescription:
+        prescription_verified = str(prescription_status or "").lower() in {"released", "finalized"}
+    else:
+        prescription_verified = not bool(apt.get("prescription_required"))
 
     # Existing active claim lookup
     existing_claim = await db["insurance_claims"].find_one({
@@ -1235,7 +1235,15 @@ async def check_appointment_claim_eligibility(
             key="prescription",
             title="Prescription Availability",
             passed=ctx["prescription_verified"],
-            message="Prescription finalized & released" if (ctx["has_prescription"] and ctx["prescription_verified"]) else "No prescription medically required for this visit" if not ctx["has_prescription"] else "Prescription pending release by clinician",
+            message=(
+                "Prescription finalized & released"
+                if (ctx["has_prescription"] and ctx["prescription_verified"])
+                else "No prescription issued in clinical records for this consultation (not medically required)"
+                if (not ctx["has_prescription"] and ctx["prescription_verified"])
+                else "Prescription marked required, but no released prescription exists in clinical records"
+                if not ctx["has_prescription"]
+                else f"Prescription pending release by clinician ({ctx['prescription_status'] or 'draft'})"
+            ),
             details=f"Prescription ID: {ctx['prescription_id']}" if ctx["prescription_id"] else "Not required / none issued",
         ),
         ClaimPrerequisiteItem(
@@ -1897,10 +1905,7 @@ async def get_appointment_claim_dossier(
         )
 
     # 4. Doctor-Issued Prescription
-    rx_doc = await db["prescriptions"].find_one({
-        "tenant_id": principal.tenant_id,
-        "appointment_id": appointment_id,
-    })
+    rx_doc = await _find_best_prescription_record(db, principal.tenant_id, appointment_id)
     if rx_doc:
         rx_id = str(rx_doc.get("id") or rx_doc.get("_id"))
         rx_status = rx_doc.get("status", "")
@@ -2928,6 +2933,279 @@ PAYMENT_METHOD_LABELS = {
     "other": "Other Settlement",
 }
 
+SUBMISSION_METHOD_LABELS = {
+    "portal": "Insurer Portal",
+    "email": "Official Email",
+    "physical_dispatch": "Physical Dispatch",
+    "tpa_portal": "TPA Portal",
+    "other": "Other Channel",
+}
+
+
+async def _find_best_prescription_record(
+    db: Any,
+    tenant_id: str,
+    appointment_id: str | None,
+) -> dict[str, Any] | None:
+    """Resolve actual clinical prescription record from MongoDB for an appointment."""
+    if not appointment_id:
+        return None
+    cursor = db["prescriptions"].find({
+        "tenant_id": tenant_id,
+        "$or": [
+            {"appointment_id": appointment_id},
+            {"consultation_id": appointment_id},
+        ],
+    })
+    first_rx: dict[str, Any] | None = None
+    async for rx in cursor:
+        if first_rx is None:
+            first_rx = rx
+        if str(rx.get("status", "")).lower() in {"released", "finalized"}:
+            return rx
+    return first_rx
+
+
+async def _resolve_claim_prescription_state(
+    db: Any,
+    tenant_id: str,
+    claim: dict[str, Any],
+) -> dict[str, Any]:
+    """Inspect clinical prescriptions and appointment records to report accurate prescription availability."""
+    appointment_id = claim.get("appointment_id")
+    rx_doc = await _find_best_prescription_record(db, tenant_id, appointment_id)
+    if rx_doc:
+        rx_status = str(rx_doc.get("status") or "draft")
+        is_released = rx_status.lower() in {"released", "finalized"}
+        return {
+            "prescription_available": is_released,
+            "prescription_status": rx_status,
+            "prescription_availability_label": (
+                "Digital Prescription Released"
+                if is_released
+                else f"Pending Clinician Release ({rx_status})"
+            ),
+        }
+
+    apt_doc = (
+        await db["appointments"].find_one({"tenant_id": tenant_id, "id": appointment_id})
+        if appointment_id
+        else None
+    )
+    if apt_doc and apt_doc.get("prescription_required") is True:
+        return {
+            "prescription_available": False,
+            "prescription_status": "required_missing",
+            "prescription_availability_label": "Prescription Required (Not Yet Issued)",
+        }
+
+    return {
+        "prescription_available": False,
+        "prescription_status": "not_issued",
+        "prescription_availability_label": "No Prescription Issued in Clinical Records",
+    }
+
+
+def _build_patient_claim_lifecycle_metadata(
+    claim: dict[str, Any],
+    reimb_summary: dict[str, Any] | None = None,
+    prescription_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute dynamic patient-facing lifecycle, readiness, eligibility, and payment labels from claim records."""
+    status = str(claim.get("status") or "pending_document_verification")
+    provider_name = claim.get("provider_name") or "Insurance Provider"
+    sub_method = claim.get("submission_method")
+    sub_method_label = (
+        SUBMISSION_METHOD_LABELS.get(sub_method, sub_method.replace("_", " ").title())
+        if sub_method
+        else None
+    )
+    insurer_ref = claim.get("insurer_claim_reference")
+    payment_status_raw = str(claim.get("payment_status") or "").strip().lower()
+    payment_id = claim.get("payment_id")
+
+    if payment_status_raw in {"captured", "success", "paid"}:
+        payment_status_label = "Verified (Razorpay)" if payment_id else "Payment Verified"
+    elif payment_status_raw:
+        payment_status_label = payment_status_raw.replace("_", " ").title()
+    else:
+        payment_status_label = "Verification Unavailable"
+
+    if insurer_ref:
+        insurer_reference_label = str(insurer_ref)
+    elif status == "draft":
+        insurer_reference_label = "Draft (Not Submitted)"
+    elif status == "correction_required":
+        insurer_reference_label = "Awaiting Patient Corrections"
+    elif status == "ready_for_submission":
+        insurer_reference_label = "Ready for Insurer Transmission"
+    elif status == "pending_document_verification":
+        insurer_reference_label = "Pending Clinic Verification"
+    else:
+        insurer_reference_label = "Not Assigned"
+
+    if status == "draft":
+        internal_readiness_status = "draft"
+        internal_readiness_label = "Draft Not Submitted for Clinic Check"
+    elif status == "pending_document_verification":
+        internal_readiness_status = "under_clinic_review"
+        internal_readiness_label = "Pending Clinic Document Verification"
+    elif status == "correction_required":
+        internal_readiness_status = "action_required"
+        internal_readiness_label = "Correction Required Before Transmission"
+    elif status == "ready_for_submission":
+        internal_readiness_status = "internally_verified"
+        internal_readiness_label = "Internally Verified (Dossier Complete)"
+    else:
+        internal_readiness_status = "internally_verified"
+        internal_readiness_label = "Internally Verified & Transmitted"
+
+    if status == "approved":
+        insurer_eligibility_status = "confirmed_eligible"
+        insurer_eligibility_label = "Confirmed Eligible (Approved)"
+        insurer_eligibility_message = (
+            f"{provider_name} confirmed eligibility and approved this claim for reimbursement."
+        )
+    elif status == "partially_approved":
+        insurer_eligibility_status = "partially_eligible"
+        insurer_eligibility_label = "Partially Eligible (Deduction Applied)"
+        insurer_eligibility_message = (
+            f"{provider_name} confirmed partial eligibility subject to policy co-pay or deductions."
+        )
+    elif status == "rejected":
+        insurer_eligibility_status = "not_eligible"
+        insurer_eligibility_label = "Declined by Insurer"
+        insurer_eligibility_message = (
+            claim.get("rejection_reason") or f"{provider_name} declined coverage for this claim."
+        )
+    elif status == "additional_documents_required":
+        insurer_eligibility_status = "pending_additional_info"
+        insurer_eligibility_label = "Pending Additional Info (Insurer)"
+        insurer_eligibility_message = (
+            f"{provider_name} requested additional documents before confirming coverage eligibility."
+        )
+    elif status in {"submitted_to_insurer", "under_insurer_review"}:
+        insurer_eligibility_status = "under_insurer_review"
+        insurer_eligibility_label = "Pending Insurer Adjudication"
+        insurer_eligibility_message = (
+            f"Submitted to {provider_name}; final policy coverage and eligibility are under insurer review."
+        )
+    else:
+        insurer_eligibility_status = "not_confirmed"
+        insurer_eligibility_label = "Not Confirmed by Insurer"
+        insurer_eligibility_message = (
+            "Internal clinic document readiness does not constitute insurer approval. "
+            "Final eligibility is confirmed only by your insurer after submission."
+        )
+
+    reimb_label = (reimb_summary or {}).get("reimbursement_status_label")
+    reimb_status = (reimb_summary or {}).get("reimbursement_status")
+    pending_amt = (reimb_summary or {}).get("pending_reimbursement_amount")
+
+    stage_map = {
+        "draft": "Patient Draft",
+        "pending_document_verification": "Clinic Admin Review",
+        "correction_required": "Patient Correction",
+        "ready_for_submission": "Insurer Dispatch Queue",
+        "submitted_to_insurer": "Submitted to Insurer",
+        "under_insurer_review": "Insurer Adjudication",
+        "additional_documents_required": "Insurer Query / Docs Pending",
+        "rejected": "Adjudication Closed",
+    }
+    if status in {"approved", "partially_approved"}:
+        current_stage_label = reimb_label or "Insurer Adjudicated"
+    else:
+        current_stage_label = stage_map.get(
+            status,
+            CLAIM_STATUS_LABELS.get(status, status.replace("_", " ").title()),
+        )
+
+    if status == "draft":
+        lifecycle_message = "Claim saved as draft. Complete data sharing consent and submit when ready."
+    elif status == "pending_document_verification":
+        lifecycle_message = (
+            "Your claim dossier is queued for Clinic Admin document verification before insurer transmission."
+        )
+    elif status == "correction_required":
+        lifecycle_message = (
+            claim.get("verification_remarks")
+            or "Clinic Admin requested document or detail corrections before insurer transmission."
+        )
+    elif status == "ready_for_submission":
+        lifecycle_message = (
+            "All supporting documents passed internal Clinic Admin verification and are queued for transmission to your insurer."
+        )
+    elif status == "submitted_to_insurer":
+        via_part = f" via {sub_method_label}" if sub_method_label else ""
+        ref_part = f" (Ref: {insurer_ref})" if insurer_ref else ""
+        lifecycle_message = f"Transmitted to {provider_name}{via_part}{ref_part}. Awaiting insurer review."
+    elif status == "under_insurer_review":
+        ref_part = f" (Ref: {insurer_ref})" if insurer_ref else ""
+        lifecycle_message = f"Claim is actively under coverage review by {provider_name}{ref_part}."
+    elif status == "additional_documents_required":
+        lifecycle_message = (
+            claim.get("requested_documents_reason")
+            or f"{provider_name} requested additional supporting documents to continue adjudication."
+        )
+    elif status == "approved":
+        lifecycle_message = (
+            f"Approved by {provider_name}. {reimb_label}."
+            if reimb_label
+            else f"Approved by {provider_name}."
+        )
+    elif status == "partially_approved":
+        lifecycle_message = (
+            f"Partially approved by {provider_name}. {reimb_label}."
+            if reimb_label
+            else f"Partially approved by {provider_name}."
+        )
+    elif status == "rejected":
+        reason = claim.get("rejection_reason")
+        lifecycle_message = (
+            f"Claim rejected by {provider_name}. Reason: {reason}"
+            if reason
+            else f"Claim rejected by {provider_name}."
+        )
+    else:
+        lifecycle_message = CLAIM_STATUS_LABELS.get(status, status.replace("_", " ").title())
+
+    if reimb_status == "fully_reimbursed":
+        reimbursement_status_message = (
+            f"Full approved reimbursement has been settled directly by {provider_name}."
+        )
+    elif reimb_status == "partially_reimbursed":
+        reimbursement_status_message = (
+            f"Partial reimbursement recorded. Pending balance of ₹{pending_amt or '0.00'} remains due from {provider_name}."
+        )
+    elif status in {"approved", "partially_approved"}:
+        reimbursement_status_message = (
+            f"Claim adjudicated by {provider_name}. No reimbursement settlement transactions have been recorded yet."
+        )
+    else:
+        reimbursement_status_message = (
+            f"Reimbursement tracking activates once {provider_name} approves this claim."
+        )
+
+    rx = prescription_info or {}
+    return {
+        "submission_method_label": sub_method_label,
+        "adjudication_notes": claim.get("adjudication_notes"),
+        "submission_notes": claim.get("submission_notes"),
+        "payment_status_label": payment_status_label,
+        "insurer_reference_label": insurer_reference_label,
+        "current_stage_label": current_stage_label,
+        "lifecycle_message": lifecycle_message,
+        "reimbursement_status_message": reimbursement_status_message,
+        "internal_readiness_status": internal_readiness_status,
+        "internal_readiness_label": internal_readiness_label,
+        "insurer_eligibility_status": insurer_eligibility_status,
+        "insurer_eligibility_label": insurer_eligibility_label,
+        "insurer_eligibility_message": insurer_eligibility_message,
+        "prescription_available": bool(rx.get("prescription_available", False)),
+        "prescription_status": rx.get("prescription_status"),
+        "prescription_availability_label": rx.get("prescription_availability_label"),
+    }
+
 
 def mask_transaction_reference(raw_ref: str) -> str:
     """Mask reimbursement transaction references, keeping only the final 4 characters."""
@@ -3473,6 +3751,10 @@ async def list_patient_insurance_claims(
     for c in claim_docs:
         status_raw = c.get("status", "pending_document_verification")
         live_reimb = reimb_map.get(c.get("id"), {})
+        lifecycle_meta = _build_patient_claim_lifecycle_metadata(c, live_reimb)
+        currency = c.get("currency", "INR")
+        curr_sym = "₹" if str(currency).upper() in {"INR", ""} else f"{currency} "
+        default_fee = f"{curr_sym}{(c.get('fee_paise', 0) / 100):.2f}"
         results.append({
             "id": c.get("id"),
             "claim_reference": c.get("claim_reference") or c.get("id"),
@@ -3487,9 +3769,9 @@ async def list_patient_insurance_claims(
             "provider_id": c.get("provider_id", ""),
             "provider_name": c.get("provider_name", "Insurance Provider"),
             "policy_number_masked": c.get("policy_number_masked", ""),
-            "consultation_fee": c.get("consultation_fee", "INR 0.00"),
+            "consultation_fee": c.get("consultation_fee") or default_fee,
             "fee_paise": c.get("fee_paise", 0),
-            "currency": c.get("currency", "INR"),
+            "currency": currency,
             "status": status_raw,
             "status_label": c.get("status_label") or CLAIM_STATUS_LABELS.get(status_raw, status_raw.replace("_", " ").title()),
             "submitted_at": c.get("submitted_at"),
@@ -3497,12 +3779,26 @@ async def list_patient_insurance_claims(
             "updated_at": c.get("updated_at", datetime.now(UTC).isoformat()),
             "notes": c.get("notes"),
             "insurer_claim_reference": c.get("insurer_claim_reference"),
+            "submission_method": c.get("submission_method"),
+            "submission_method_label": lifecycle_meta["submission_method_label"],
             "submitted_to_insurer_at": c.get("submitted_to_insurer_at"),
             "approved_amount": c.get("approved_amount"),
+            "settlement_reference": c.get("settlement_reference"),
+            "co_pay_or_deduction_reason": c.get("co_pay_or_deduction_reason"),
+            "rejection_reason": c.get("rejection_reason"),
+            "requested_documents_reason": c.get("requested_documents_reason"),
+            "adjudication_notes": lifecycle_meta["adjudication_notes"],
+            "current_stage_label": lifecycle_meta["current_stage_label"],
+            "lifecycle_message": lifecycle_meta["lifecycle_message"],
             "reimbursement_status": live_reimb.get("reimbursement_status"),
             "reimbursement_status_label": live_reimb.get("reimbursement_status_label"),
+            "reimbursement_status_message": lifecycle_meta["reimbursement_status_message"],
             "reimbursed_amount": live_reimb.get("reimbursed_amount"),
             "pending_reimbursement_amount": live_reimb.get("pending_reimbursement_amount"),
+            "internal_readiness_status": lifecycle_meta["internal_readiness_status"],
+            "internal_readiness_label": lifecycle_meta["internal_readiness_label"],
+            "insurer_eligibility_status": lifecycle_meta["insurer_eligibility_status"],
+            "insurer_eligibility_label": lifecycle_meta["insurer_eligibility_label"],
         })
 
     return results
@@ -3579,6 +3875,15 @@ async def get_patient_insurance_claim_detail(
     reimb_summary = await _compute_claim_reimbursement_summary(db, claim, mask_ref_for_patient=True)
 
     has_reimb_scope = status_raw in {"approved", "partially_approved"} or reimb_summary["reimbursements_count"] > 0
+    prescription_info = await _resolve_claim_prescription_state(db, principal.tenant_id, claim)
+    lifecycle_meta = _build_patient_claim_lifecycle_metadata(
+        claim,
+        reimb_summary if has_reimb_scope else None,
+        prescription_info,
+    )
+    currency = claim.get("currency", "INR")
+    curr_sym = "₹" if str(currency).upper() in {"INR", ""} else f"{currency} "
+    default_fee = f"{curr_sym}{(claim.get('fee_paise', 0) / 100):.2f}"
 
     return {
         "id": claim.get("id"),
@@ -3600,11 +3905,11 @@ async def get_patient_insurance_claim_detail(
         "policy_holder_name": claim.get("policy_holder_name", claim.get("patient_name", "Patient")),
         "relationship": claim.get("relationship", "Self"),
         "member_id": claim.get("member_id"),
-        "consultation_fee": claim.get("consultation_fee", "INR 0.00"),
+        "consultation_fee": claim.get("consultation_fee") or default_fee,
         "fee_paise": claim.get("fee_paise", 0),
-        "currency": claim.get("currency", "INR"),
+        "currency": currency,
         "payment_id": claim.get("payment_id"),
-        "payment_status": claim.get("payment_status", "captured"),
+        "payment_status": claim.get("payment_status"),
         "consent_id": claim.get("consent_id", "N/A"),
         "consent_version": claim.get("consent_version", "1.0"),
         "consent_accepted_at": claim.get("consent_accepted_at", claim.get("created_at", "")),
@@ -3623,8 +3928,10 @@ async def get_patient_insurance_claim_detail(
         "is_draft": claim.get("is_draft", False),
         "insurer_claim_reference": claim.get("insurer_claim_reference"),
         "submission_method": claim.get("submission_method"),
+        "submission_method_label": lifecycle_meta["submission_method_label"],
         "submitted_to_insurer_at": claim.get("submitted_to_insurer_at"),
         "acknowledgment_document": claim.get("acknowledgment_document"),
+        "submission_notes": lifecycle_meta["submission_notes"],
         "insurer_portal_url": claim.get("insurer_portal_url"),
         "insurer_submission_email": claim.get("insurer_submission_email"),
         "insurer_contact_number": claim.get("insurer_contact_number"),
@@ -3634,9 +3941,23 @@ async def get_patient_insurance_claim_detail(
         "co_pay_or_deduction_reason": claim.get("co_pay_or_deduction_reason"),
         "settlement_reference": claim.get("settlement_reference"),
         "requested_documents_reason": claim.get("requested_documents_reason"),
+        "adjudication_notes": lifecycle_meta["adjudication_notes"],
         "evidence_document": claim.get("evidence_document"),
+        "payment_status_label": lifecycle_meta["payment_status_label"],
+        "insurer_reference_label": lifecycle_meta["insurer_reference_label"],
+        "current_stage_label": lifecycle_meta["current_stage_label"],
+        "lifecycle_message": lifecycle_meta["lifecycle_message"],
+        "internal_readiness_status": lifecycle_meta["internal_readiness_status"],
+        "internal_readiness_label": lifecycle_meta["internal_readiness_label"],
+        "insurer_eligibility_status": lifecycle_meta["insurer_eligibility_status"],
+        "insurer_eligibility_label": lifecycle_meta["insurer_eligibility_label"],
+        "insurer_eligibility_message": lifecycle_meta["insurer_eligibility_message"],
+        "prescription_available": lifecycle_meta["prescription_available"],
+        "prescription_status": lifecycle_meta["prescription_status"],
+        "prescription_availability_label": lifecycle_meta["prescription_availability_label"],
         "reimbursement_status": reimb_summary["reimbursement_status"] if has_reimb_scope else None,
         "reimbursement_status_label": reimb_summary["reimbursement_status_label"] if has_reimb_scope else None,
+        "reimbursement_status_message": lifecycle_meta["reimbursement_status_message"],
         "reimbursed_amount": reimb_summary["reimbursed_amount"] if has_reimb_scope else None,
         "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"] if has_reimb_scope else None,
         "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"] if has_reimb_scope else None,
@@ -5163,6 +5484,7 @@ async def update_insurer_claim_status(
         raise HTTPException(status_code=400, detail=f"Unsupported status update: '{target_status}'")
 
     if payload.notes and payload.notes.strip():
+        update_fields["adjudication_notes"] = payload.notes.strip()
         update_fields["notes"] = payload.notes.strip()
 
     timeline_entry = {
@@ -5995,6 +6317,10 @@ async def preflight_validate_claim(
                 )
             ],
             "summary_message": f"Appointment could not be verified: {e.detail}",
+            "internal_readiness_label": "Internal Dossier Incomplete (0%)",
+            "insurer_eligibility_status": "not_confirmed",
+            "insurer_eligibility_label": "Not Confirmed by Insurer",
+            "insurer_eligibility_note": "Appointment verification failed; insurer eligibility cannot be evaluated.",
         }
 
     checks: list[PreflightCheckItem] = []
@@ -6032,15 +6358,35 @@ async def preflight_validate_claim(
         action_hint=None if summary_finalized else "Doctor must finalize notes before insurance claims can proceed",
     ))
 
-    # Check 4: Prescription Released
+    # Check 4: Prescription Clinical Record Status (never report released if no clinical prescription exists)
+    has_prescription = ctx.get("has_prescription", False)
     prescription_verified = ctx.get("prescription_verified", False)
+    prescription_status = ctx.get("prescription_status")
+    prescription_id = ctx.get("prescription_id")
+    if has_prescription and prescription_verified:
+        rx_title = "Digital Prescription Released"
+        rx_message = f"Verified digital prescription released ({prescription_id})."
+        rx_hint = None
+    elif has_prescription and not prescription_verified:
+        rx_title = "Digital Prescription Pending Release"
+        rx_message = f"Prescription ({prescription_id}) status is '{prescription_status or 'draft'}' and has not been released by the clinician."
+        rx_hint = "Doctor must finalize and release the prescription before submission"
+    elif not has_prescription and prescription_verified:
+        rx_title = "Prescription Clinical Record"
+        rx_message = "No prescription issued in clinical records for this consultation (not medically required)."
+        rx_hint = None
+    else:
+        rx_title = "Prescription Clinical Record"
+        rx_message = "Prescription marked medically required, but no released prescription exists in clinical records."
+        rx_hint = "Contact your clinician to issue and release the required prescription"
+
     checks.append(PreflightCheckItem(
         key="prescription_released",
-        title="Digital Prescription Released",
+        title=rx_title,
         passed=prescription_verified,
         severity="error" if not prescription_verified else "info",
-        message="Verified digital prescription released" if prescription_verified else "Prescription has not been released yet",
-        action_hint=None if prescription_verified else "Prescription is required as part of mandatory claim package",
+        message=rx_message,
+        action_hint=rx_hint,
     ))
 
     # Check 5: Policy Selection & Validity
@@ -6153,11 +6499,42 @@ async def preflight_validate_claim(
     is_ready = readiness_score == 100
 
     if is_ready:
-        summary_message = "Your claim meets 100% of reimbursement criteria and is ready for submission."
+        summary_message = "Internal document readiness is 100% complete for submission. Final reimbursement eligibility is confirmed only by your insurer."
+        internal_readiness_label = f"Internal Dossier Complete ({readiness_score}%)"
     elif readiness_score >= 70:
-        summary_message = f"Your claim is {readiness_score}% ready. Please resolve outstanding items before submitting."
+        summary_message = f"Internal document readiness is {readiness_score}%. Please resolve outstanding items before submitting."
+        internal_readiness_label = f"Internal Dossier Incomplete ({readiness_score}%)"
     else:
-        summary_message = f"Claim prerequisites incomplete ({readiness_score}%). Consultation must be finalized and an active policy attached."
+        summary_message = f"Internal document prerequisites incomplete ({readiness_score}%). Clinical records must be finalized and an active policy attached."
+        internal_readiness_label = f"Internal Dossier Incomplete ({readiness_score}%)"
+
+    existing_claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "appointment_id": appointment_id,
+        "status": {"$nin": ["cancelled", "withdrawn"]},
+    })
+    existing_status = (existing_claim or {}).get("status", "")
+    existing_provider = (existing_claim or {}).get("provider_name") or "your insurer"
+    if existing_status == "approved":
+        insurer_eligibility_status = "confirmed_eligible"
+        insurer_eligibility_label = "Confirmed Eligible (Insurer Approved)"
+        insurer_eligibility_note = f"{existing_provider} confirmed eligibility and approved settlement for this claim."
+    elif existing_status == "partially_approved":
+        insurer_eligibility_status = "partially_eligible"
+        insurer_eligibility_label = "Partially Eligible (Insurer Adjudicated)"
+        insurer_eligibility_note = f"{existing_provider} approved partial reimbursement subject to policy deductions."
+    elif existing_status == "rejected":
+        insurer_eligibility_status = "not_eligible"
+        insurer_eligibility_label = "Declined by Insurer"
+        insurer_eligibility_note = existing_claim.get("rejection_reason") or f"{existing_provider} declined coverage for this claim."
+    elif existing_status in {"submitted_to_insurer", "under_insurer_review", "additional_documents_required"}:
+        insurer_eligibility_status = "under_insurer_review"
+        insurer_eligibility_label = "Pending Insurer Adjudication"
+        insurer_eligibility_note = f"Claim is with {existing_provider}; final policy coverage and reimbursement eligibility are decided by the insurer."
+    else:
+        insurer_eligibility_status = "not_confirmed"
+        insurer_eligibility_label = "Not Confirmed by Insurer"
+        insurer_eligibility_note = "Internal clinic document readiness does not guarantee insurance payout. Final eligibility is determined solely by your insurer."
 
     return {
         "appointment_id": appointment_id,
@@ -6166,6 +6543,10 @@ async def preflight_validate_claim(
         "is_submission_ready": is_ready,
         "checks": checks,
         "summary_message": summary_message,
+        "internal_readiness_label": internal_readiness_label,
+        "insurer_eligibility_status": insurer_eligibility_status,
+        "insurer_eligibility_label": insurer_eligibility_label,
+        "insurer_eligibility_note": insurer_eligibility_note,
     }
 
 
