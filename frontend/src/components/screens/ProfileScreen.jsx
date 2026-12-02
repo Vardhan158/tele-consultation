@@ -31,10 +31,10 @@ export function validateProfileField(field, value) {
       const digitsOnly = clean.startsWith("+91")
         ? clean.slice(3)
         : clean.startsWith("0")
-        ? clean.slice(1)
-        : clean.startsWith("+")
-        ? clean.slice(1)
-        : clean;
+          ? clean.slice(1)
+          : clean.startsWith("+")
+            ? clean.slice(1)
+            : clean;
       if (!/^\d{10}$/.test(digitsOnly)) {
         return "Mobile number must be exactly 10 digits (e.g. 9876543210 or +91 9876543210).";
       }
@@ -95,7 +95,11 @@ export function formatDobAndAge(dobStr) {
     }
   } else if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
     const [year, month, day] = str.slice(0, 10).split("-");
-    dob = new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
+    dob = new Date(
+      parseInt(year, 10),
+      parseInt(month, 10) - 1,
+      parseInt(day, 10),
+    );
   } else {
     dob = new Date(str);
   }
@@ -171,7 +175,10 @@ export default function ProfileScreen({
       }
     } catch (err) {
       setIsErrorToast(true);
-      setSaveMessage(err?.message || "Failed to upload photo. Please check Cloudinary configuration.");
+      setSaveMessage(
+        err?.message ||
+          "Failed to upload photo. Please check Cloudinary configuration.",
+      );
       setTimeout(() => setSaveMessage(""), 5000);
     } finally {
       setIsUploadingPhoto(false);
@@ -210,7 +217,10 @@ export default function ProfileScreen({
           let state = p.state || "";
           let zipCode = p.zip_code || "";
           if (!streetAddress && !city && !state && !zipCode && p.address) {
-            const parts = p.address.split(",").map((s) => s.trim()).filter(Boolean);
+            const parts = p.address
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
             if (parts.length >= 1) streetAddress = parts[0];
             if (parts.length >= 2) city = parts[1];
             if (parts.length >= 3) {
@@ -248,19 +258,16 @@ export default function ProfileScreen({
             zip_code: zipCode || prev.zip_code || "",
             age_display: formatDobAndAge(dob || prev.date_of_birth),
             primary_care_provider:
-              p.primary_care_provider ||
-              prev.primary_care_provider ||
-              "",
-            member_since: formatMemberSince(createdAt || p.member_since || prev.member_since),
+              p.primary_care_provider || prev.primary_care_provider || "",
+            member_since: formatMemberSince(
+              createdAt || p.member_since || prev.member_since,
+            ),
             allergies: p.allergies || prev.allergies || "",
             preferred_language:
               p.preferred_language || prev.preferred_language || "English (US)",
             emergency_contact:
-              p.emergency_contact ||
-              prev.emergency_contact ||
-              "",
-            last_reviewed:
-              p.last_reviewed || prev.last_reviewed || "Recently",
+              p.emergency_contact || prev.emergency_contact || "",
+            last_reviewed: p.last_reviewed || prev.last_reviewed || "Recently",
           }));
         }
         if (c) setConsents(c);
@@ -363,8 +370,12 @@ export default function ProfileScreen({
         setProfile((prev) => ({
           ...prev,
           ...updated,
-          age_display: formatDobAndAge(updated.date_of_birth || profile.date_of_birth),
-          member_since: formatMemberSince(updated.created_at || prev.member_since),
+          age_display: formatDobAndAge(
+            updated.date_of_birth || profile.date_of_birth,
+          ),
+          member_since: formatMemberSince(
+            updated.created_at || prev.member_since,
+          ),
         }));
       }
       setIsSaved(true);
@@ -457,7 +468,9 @@ export default function ProfileScreen({
         res.message || "OTP dispatched successfully (Sandbox OTP: 123456).",
       );
     } catch (err) {
-      setAbdmActionError(err?.message || "Failed to initiate ABHA verification.");
+      setAbdmActionError(
+        err?.message || "Failed to initiate ABHA verification.",
+      );
     } finally {
       setAbdmActionLoading(false);
     }
@@ -858,7 +871,10 @@ export default function ProfileScreen({
                   {/* Gender */}
                   <div className="space-y-1.5">
                     <label className="font-medium text-[#162623] block">
-                      Gender <span className="text-xs text-[#577877] font-normal">(optional)</span>
+                      Gender{" "}
+                      <span className="text-xs text-[#577877] font-normal">
+                        (optional)
+                      </span>
                     </label>
                     <select
                       value={profile.gender || ""}
@@ -869,7 +885,9 @@ export default function ProfileScreen({
                       <option value="Male">Male</option>
                       <option value="Female">Female</option>
                       <option value="Other">Other</option>
-                      <option value="Prefer not to say">Prefer not to say</option>
+                      <option value="Prefer not to say">
+                        Prefer not to say
+                      </option>
                     </select>
                   </div>
 
@@ -1031,9 +1049,8 @@ export default function ProfileScreen({
                 Clinical Health Profile & Baseline
               </h3>
               <p className="text-xs text-[#577877] mt-1">
-                Monitored by{" "}
-                {profile.primary_care_provider || "your care team"} and
-                verified clinical staff.
+                Monitored by {profile.primary_care_provider || "your care team"}{" "}
+                and verified clinical staff.
               </p>
             </div>
 
@@ -1148,7 +1165,8 @@ export default function ProfileScreen({
                   Consent &amp; Privacy Directives
                 </h3>
                 <p className="text-xs text-[#577877] mt-1">
-                  Control authorizations for video teleconsultations, health data processing, and optional medical record sharing.
+                  Control authorizations for video teleconsultations, health
+                  data processing, and optional medical record sharing.
                 </p>
               </div>
               <button
@@ -1157,7 +1175,9 @@ export default function ProfileScreen({
                 className="text-xs font-semibold text-[#25836F] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <span>Full consent directives &amp; history</span>
-                <span className="material-symbols-outlined text-xs">arrow_forward</span>
+                <span className="material-symbols-outlined text-xs">
+                  arrow_forward
+                </span>
               </button>
             </div>
 
@@ -1188,9 +1208,13 @@ export default function ProfileScreen({
                 const current = consents.find(
                   (c) =>
                     (c.consent_type === item.type ||
-                      (item.type === "teleconsultation" && (c.consent_type === "telehealth" || c.consent_type === "treatment")) ||
-                      (item.type === "health_data_privacy" && c.consent_type === "privacy_notice") ||
-                      (item.type === "medical_record_sharing" && c.consent_type === "optional_data_processing")) &&
+                      (item.type === "teleconsultation" &&
+                        (c.consent_type === "telehealth" ||
+                          c.consent_type === "treatment")) ||
+                      (item.type === "health_data_privacy" &&
+                        c.consent_type === "privacy_notice") ||
+                      (item.type === "medical_record_sharing" &&
+                        c.consent_type === "optional_data_processing")) &&
                     (c.status === "granted" || c.status === "active"),
                 );
                 return (
@@ -1273,7 +1297,9 @@ export default function ProfileScreen({
                   onClick={() => setAbdmActionSuccess("")}
                   className="text-emerald-600 hover:text-emerald-800"
                 >
-                  <span className="material-symbols-outlined text-sm">close</span>
+                  <span className="material-symbols-outlined text-sm">
+                    close
+                  </span>
                 </button>
               </div>
             )}
@@ -1291,7 +1317,9 @@ export default function ProfileScreen({
                   onClick={() => setAbdmActionError("")}
                   className="text-red-600 hover:text-red-800"
                 >
-                  <span className="material-symbols-outlined text-sm">close</span>
+                  <span className="material-symbols-outlined text-sm">
+                    close
+                  </span>
                 </button>
               </div>
             )}
@@ -1301,7 +1329,9 @@ export default function ProfileScreen({
                 <span className="material-symbols-outlined animate-spin text-3xl text-[#25836F]">
                   progress_activity
                 </span>
-                <span>Connecting to National Health Authority (ABDM) Gateway...</span>
+                <span>
+                  Connecting to National Health Authority (ABDM) Gateway...
+                </span>
               </div>
             ) : abhaProfile?.linked ? (
               /* Linked View: Official ABHA Card + ABDM Consents */
@@ -1315,7 +1345,9 @@ export default function ProfileScreen({
                           Govt of India · ABDM M1
                         </span>
                         <span className="px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 text-[10px] font-bold flex items-center gap-1">
-                          <span className="material-symbols-outlined text-xs">verified</span>
+                          <span className="material-symbols-outlined text-xs">
+                            verified
+                          </span>
                           KYC VERIFIED
                         </span>
                       </div>
@@ -1323,7 +1355,8 @@ export default function ProfileScreen({
                         Ayushman Bharat Health Account (ABHA)
                       </h3>
                       <p className="text-xs text-white/75">
-                        National Health Authority (NHA) · Health Information Exchange
+                        National Health Authority (NHA) · Health Information
+                        Exchange
                       </p>
                     </div>
 
@@ -1364,7 +1397,9 @@ export default function ProfileScreen({
                             Full Name
                           </span>
                           <span className="text-sm font-semibold text-white">
-                            {abhaProfile.full_name || profile.full_name || "Patient"}
+                            {abhaProfile.full_name ||
+                              profile.full_name ||
+                              "Patient"}
                           </span>
                         </div>
                         <div>
@@ -1372,7 +1407,8 @@ export default function ProfileScreen({
                             Gender / DOB
                           </span>
                           <span className="text-xs text-white/90">
-                            {abhaProfile.gender || "Unspecified"} · {abhaProfile.date_of_birth || "1995-01-01"}
+                            {abhaProfile.gender || "Unspecified"} ·{" "}
+                            {abhaProfile.date_of_birth || "1995-01-01"}
                           </span>
                         </div>
                         <div>
@@ -1380,7 +1416,9 @@ export default function ProfileScreen({
                             Linked Mobile
                           </span>
                           <span className="text-xs text-white/90 font-mono">
-                            {abhaProfile.mobile ? `+91 ${abhaProfile.mobile}` : "+91 98765 43210"}
+                            {abhaProfile.mobile
+                              ? `+91 ${abhaProfile.mobile}`
+                              : "+91 98765 43210"}
                           </span>
                         </div>
                       </div>
@@ -1393,7 +1431,9 @@ export default function ProfileScreen({
                         </span>
                       </div>
                       <span className="text-[10px] font-mono tracking-tight text-white/80">
-                        {abhaProfile.qr_code_data ? "SCAN FOR EHR LINK" : "ABDM SECURE QR"}
+                        {abhaProfile.qr_code_data
+                          ? "SCAN FOR EHR LINK"
+                          : "ABDM SECURE QR"}
                       </span>
                     </div>
                   </div>
@@ -1410,11 +1450,16 @@ export default function ProfileScreen({
                         ABDM Data Consent Artifacts (HIU / HIP)
                       </h3>
                       <p className="text-xs text-[#577877] mt-1">
-                        Active consent directives governed by National Health Authority standards (EHR Standards 2016).
+                        Active consent directives governed by National Health
+                        Authority standards (EHR Standards 2016).
                       </p>
                     </div>
                     <span className="px-3 py-1 rounded-full bg-[#25836F]/10 text-[#25836F] text-xs font-bold shrink-0 self-start sm:self-auto">
-                      {abdmConsents.filter((c) => c.status !== "REVOKED").length} Active Directives
+                      {
+                        abdmConsents.filter((c) => c.status !== "REVOKED")
+                          .length
+                      }{" "}
+                      Active Directives
                     </span>
                   </div>
 
@@ -1438,7 +1483,8 @@ export default function ProfileScreen({
                             <div className="space-y-1 text-xs">
                               <div className="flex items-center gap-2">
                                 <span className="font-bold text-[#162623]">
-                                  {c.requester || "Kaizen Care Telehealth Center"}
+                                  {c.requester ||
+                                    "Kaizen Care Telehealth Center"}
                                 </span>
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -1451,21 +1497,37 @@ export default function ProfileScreen({
                                 </span>
                               </div>
                               <p className="text-[#577877]">
-                                <span className="font-medium text-[#162623]">Purpose:</span> {c.purpose}
+                                <span className="font-medium text-[#162623]">
+                                  Purpose:
+                                </span>{" "}
+                                {c.purpose}
                               </p>
                               <p className="text-[#577877]">
-                                <span className="font-medium text-[#162623]">Data Types:</span>{" "}
-                                {Array.isArray(c.hi_types) ? c.hi_types.join(", ") : c.hi_types}
+                                <span className="font-medium text-[#162623]">
+                                  Data Types:
+                                </span>{" "}
+                                {Array.isArray(c.hi_types)
+                                  ? c.hi_types.join(", ")
+                                  : c.hi_types}
                               </p>
                               <p className="text-[11px] text-[#577877]/80">
-                                Granted: {c.granted_at ? new Date(c.granted_at).toLocaleDateString() : "Recent"} · Expires: {c.expires_at ? new Date(c.expires_at).toLocaleDateString() : "30 days"}
+                                Granted:{" "}
+                                {c.granted_at
+                                  ? new Date(c.granted_at).toLocaleDateString()
+                                  : "Recent"}{" "}
+                                · Expires:{" "}
+                                {c.expires_at
+                                  ? new Date(c.expires_at).toLocaleDateString()
+                                  : "30 days"}
                               </p>
                             </div>
 
                             {!isRevoked && (
                               <button
                                 type="button"
-                                onClick={() => handleRevokeAbdmConsent(c.consent_id)}
+                                onClick={() =>
+                                  handleRevokeAbdmConsent(c.consent_id)
+                                }
                                 className="px-3.5 py-1.5 rounded-xl border border-red-300 text-red-700 hover:bg-red-50 text-xs font-semibold transition cursor-pointer self-start sm:self-auto shrink-0"
                               >
                                 Revoke Access
@@ -1484,14 +1546,18 @@ export default function ProfileScreen({
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-[#577877]/20">
                   <div className="space-y-2 max-w-xl">
                     <span className="px-2.5 py-1 rounded-full bg-[#25836F]/10 text-[#25836F] text-xs font-bold tracking-wide uppercase inline-flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">hub</span>
+                      <span className="material-symbols-outlined text-sm">
+                        hub
+                      </span>
                       Ayushman Bharat Digital Mission (ABDM)
                     </span>
                     <h3 className="text-xl sm:text-2xl font-black text-[#162623]">
                       Link Your 14-Digit ABHA Health ID
                     </h3>
                     <p className="text-xs sm:text-sm text-[#577877] leading-relaxed">
-                      Connect your Ayushman Bharat Health Account to securely share prescriptions, lab reports, and consultation histories across all hospitals and clinics in India.
+                      Connect your Ayushman Bharat Health Account to securely
+                      share prescriptions, lab reports, and consultation
+                      histories across all hospitals and clinics in India.
                     </p>
                   </div>
 
@@ -1516,9 +1582,12 @@ export default function ProfileScreen({
                     <span className="material-symbols-outlined text-[#25836F] text-2xl">
                       sync_saved_locally
                     </span>
-                    <h4 className="text-sm font-bold text-[#162623]">Interoperable EHR</h4>
+                    <h4 className="text-sm font-bold text-[#162623]">
+                      Interoperable EHR
+                    </h4>
                     <p className="text-xs text-[#577877] leading-relaxed">
-                      Seamlessly exchange teleconsultation notes and digital prescriptions with any ABDM-certified healthcare provider.
+                      Seamlessly exchange teleconsultation notes and digital
+                      prescriptions with any ABDM-certified healthcare provider.
                     </p>
                   </div>
 
@@ -1526,9 +1595,12 @@ export default function ProfileScreen({
                     <span className="material-symbols-outlined text-[#25836F] text-2xl">
                       security
                     </span>
-                    <h4 className="text-sm font-bold text-[#162623]">Consent-Driven Control</h4>
+                    <h4 className="text-sm font-bold text-[#162623]">
+                      Consent-Driven Control
+                    </h4>
                     <p className="text-xs text-[#577877] leading-relaxed">
-                      You are in full control of your records. Grant or revoke healthcare provider access anytime with 1 click.
+                      You are in full control of your records. Grant or revoke
+                      healthcare provider access anytime with 1 click.
                     </p>
                   </div>
 
@@ -1536,9 +1608,12 @@ export default function ProfileScreen({
                     <span className="material-symbols-outlined text-[#25836F] text-2xl">
                       verified
                     </span>
-                    <h4 className="text-sm font-bold text-[#162623]">Aadhaar / Mobile KYC</h4>
+                    <h4 className="text-sm font-bold text-[#162623]">
+                      Aadhaar / Mobile KYC
+                    </h4>
                     <p className="text-xs text-[#577877] leading-relaxed">
-                      Instant zero-paperwork OTP verification compliant with ABDM M1 National Identity milestones.
+                      Instant zero-paperwork OTP verification compliant with
+                      ABDM M1 National Identity milestones.
                     </p>
                   </div>
                 </div>
@@ -1563,7 +1638,9 @@ export default function ProfileScreen({
                       onClick={() => setShowLinkAbhaModal(false)}
                       className="text-[#577877] hover:text-[#162623]"
                     >
-                      <span className="material-symbols-outlined text-lg">close</span>
+                      <span className="material-symbols-outlined text-lg">
+                        close
+                      </span>
                     </button>
                   </div>
 
@@ -1580,7 +1657,10 @@ export default function ProfileScreen({
 
                   {!abhaOtpSent ? (
                     /* Step 1: Identifier Entry */
-                    <form onSubmit={handleGenerateAbhaOtp} className="space-y-4 text-xs">
+                    <form
+                      onSubmit={handleGenerateAbhaOtp}
+                      className="space-y-4 text-xs"
+                    >
                       <div className="flex items-center gap-3 p-1 rounded-xl bg-[#577877]/10">
                         <button
                           type="button"
@@ -1631,7 +1711,8 @@ export default function ProfileScreen({
                           required
                         />
                         <p className="text-[11px] text-[#577877]">
-                          An authentication OTP will be sent via UIDAI / ABDM sandbox.
+                          An authentication OTP will be sent via UIDAI / ABDM
+                          sandbox.
                         </p>
                       </div>
 
@@ -1648,13 +1729,18 @@ export default function ProfileScreen({
                           disabled={abdmActionLoading}
                           className="btn-primary !px-5 !py-2 rounded-xl text-xs font-bold cursor-pointer"
                         >
-                          {abdmActionLoading ? "Sending OTP..." : "Generate OTP"}
+                          {abdmActionLoading
+                            ? "Sending OTP..."
+                            : "Generate OTP"}
                         </button>
                       </div>
                     </form>
                   ) : (
                     /* Step 2: OTP Verification */
-                    <form onSubmit={handleVerifyAbhaOtp} className="space-y-4 text-xs">
+                    <form
+                      onSubmit={handleVerifyAbhaOtp}
+                      className="space-y-4 text-xs"
+                    >
                       <div className="space-y-1.5">
                         <label className="font-bold text-[#162623] block">
                           Enter 6-Digit Verification OTP
@@ -1669,7 +1755,8 @@ export default function ProfileScreen({
                           required
                         />
                         <p className="text-[11px] text-[#577877]">
-                          (Sandbox test OTP: <strong className="text-[#25836F]">123456</strong>)
+                          (Sandbox test OTP:{" "}
+                          <strong className="text-[#25836F]">123456</strong>)
                         </p>
                       </div>
 
@@ -1681,7 +1768,9 @@ export default function ProfileScreen({
                           <input
                             type="text"
                             value={abhaPreferredAddress}
-                            onChange={(e) => setAbhaPreferredAddress(e.target.value)}
+                            onChange={(e) =>
+                              setAbhaPreferredAddress(e.target.value)
+                            }
                             placeholder="e.g. emma.mitchell"
                             className="w-full rounded-l-xl border border-r-0 border-[#577877]/30 px-3.5 py-2 text-xs text-[#162623] focus:border-[#25836F] focus:outline-none"
                           />
@@ -1712,7 +1801,9 @@ export default function ProfileScreen({
                             disabled={abdmActionLoading}
                             className="btn-primary !px-5 !py-2 rounded-xl text-xs font-bold cursor-pointer"
                           >
-                            {abdmActionLoading ? "Verifying..." : "Verify & Link"}
+                            {abdmActionLoading
+                              ? "Verifying..."
+                              : "Verify & Link"}
                           </button>
                         </div>
                       </div>

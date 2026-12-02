@@ -37,9 +37,12 @@ export default function ClinicOverviewTab({ onSelectTab }) {
       await adminApi.nudgeSlaDoctor({
         ticket_id: ticketId,
         doctor_id: doctorId || "doc-urgent",
-        message: "Urgent SLA Alert: Patient wait time approaching clinical threshold. Please admit consultation.",
+        message:
+          "Urgent SLA Alert: Patient wait time approaching clinical threshold. Please admit consultation.",
       });
-      setActionMessage(`Priority clinical nudge sent for ticket #${ticketId.slice(0, 8)}`);
+      setActionMessage(
+        `Priority clinical nudge sent for ticket #${ticketId.slice(0, 8)}`,
+      );
       setTimeout(() => setActionMessage(""), 4000);
     } catch (err) {
       setActionMessage(err.message || "Failed to dispatch nudge.");
@@ -55,7 +58,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
         target_doctor_id: targetDoctorId.trim(),
         reason: reassignReason,
       });
-      setActionMessage(`Ticket #${reassignModalTicket.ticket_id.slice(0, 8)} reassigned to Dr. ${targetDoctorId}.`);
+      setActionMessage(
+        `Ticket #${reassignModalTicket.ticket_id.slice(0, 8)} reassigned to Dr. ${targetDoctorId}.`,
+      );
       setReassignModalTicket(null);
       loadSlaData();
       setTimeout(() => setActionMessage(""), 4000);
@@ -67,7 +72,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center text-[#577877]">
-        <span className="material-symbols-outlined animate-spin text-3xl">sync</span>
+        <span className="material-symbols-outlined animate-spin text-3xl">
+          sync
+        </span>
       </div>
     );
   }
@@ -89,7 +96,8 @@ export default function ClinicOverviewTab({ onSelectTab }) {
               Clinic Operations & Key Performance Indicators
             </h1>
             <p className="mt-1 text-xs text-white/80 sm:text-sm">
-              Real-time snapshot of clinician credentialing, daily bookings, consultations, and net revenue.
+              Real-time snapshot of clinician credentialing, daily bookings,
+              consultations, and net revenue.
             </p>
           </div>
           <div className="flex gap-2 shrink-0">
@@ -106,34 +114,60 @@ export default function ClinicOverviewTab({ onSelectTab }) {
       {/* KPI Grid - Responsive 7 cards layout wrapping cleanly without overflow */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
         <div className="care-card p-4 text-center min-w-0">
-          <div className="text-2xl font-bold text-[#25836F] truncate">{kpis.total_doctors || 0}</div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Total Doctors</div>
+          <div className="text-2xl font-bold text-[#25836F] truncate">
+            {kpis.total_doctors || 0}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Total Doctors
+          </div>
         </div>
         <div className="care-card p-4 text-center min-w-0">
-          <div className="text-2xl font-bold text-amber-600 truncate">{kpis.pending_approvals || 0}</div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Pending Approvals</div>
+          <div className="text-2xl font-bold text-amber-600 truncate">
+            {kpis.pending_approvals || 0}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Pending Approvals
+          </div>
         </div>
         <div className="care-card p-4 text-center min-w-0">
-          <div className="text-2xl font-bold text-teal-600 truncate">{kpis.active_doctors || 0}</div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Active Clinicians</div>
+          <div className="text-2xl font-bold text-teal-600 truncate">
+            {kpis.active_doctors || 0}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Active Clinicians
+          </div>
         </div>
         <div className="care-card p-4 text-center min-w-0">
-          <div className="text-2xl font-bold text-blue-600 truncate">{kpis.today_appointments || 0}</div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Appointments Today</div>
+          <div className="text-2xl font-bold text-blue-600 truncate">
+            {kpis.today_appointments || 0}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Appointments Today
+          </div>
         </div>
         <div className="care-card p-4 text-center min-w-0">
-          <div className="text-2xl font-bold text-emerald-600 truncate">{kpis.completed_consultations || 0}</div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Completed Visits</div>
+          <div className="text-2xl font-bold text-emerald-600 truncate">
+            {kpis.completed_consultations || 0}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Completed Visits
+          </div>
         </div>
         <div className="care-card p-4 text-center min-w-0">
-          <div className="text-2xl font-bold text-[#162623] truncate">{kpis.total_appointments || 0}</div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Total Bookings</div>
+          <div className="text-2xl font-bold text-[#162623] truncate">
+            {kpis.total_appointments || 0}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Total Bookings
+          </div>
         </div>
         <div className="care-card p-4 text-center min-w-0">
           <div className="text-2xl font-bold text-[#25836F] truncate">
             ₹{(kpis.total_revenue || 0).toLocaleString("en-IN")}
           </div>
-          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">Net Revenue</div>
+          <div className="mt-1 text-[11px] font-medium text-[#577877] truncate">
+            Net Revenue
+          </div>
         </div>
       </div>
 
@@ -141,10 +175,18 @@ export default function ClinicOverviewTab({ onSelectTab }) {
       {actionMessage && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center justify-between">
           <span className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-base">check_circle</span>
+            <span className="material-symbols-outlined text-base">
+              check_circle
+            </span>
             {actionMessage}
           </span>
-          <button type="button" onClick={() => setActionMessage("")} className="cursor-pointer">✕</button>
+          <button
+            type="button"
+            onClick={() => setActionMessage("")}
+            className="cursor-pointer"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -163,7 +205,8 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                 </span>
               </h2>
               <p className="text-xs text-[#577877] mt-0.5">
-                Proactive wait time surveillance across urgent care lobby and checked-in consultations
+                Proactive wait time surveillance across urgent care lobby and
+                checked-in consultations
               </p>
             </div>
           </div>
@@ -175,7 +218,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
               disabled={loadingSla}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#577877]/20 bg-white text-xs font-semibold text-[#577877] hover:bg-[#F0F5F7] transition cursor-pointer"
             >
-              <span className={`material-symbols-outlined text-sm ${loadingSla ? "animate-spin" : ""}`}>
+              <span
+                className={`material-symbols-outlined text-sm ${loadingSla ? "animate-spin" : ""}`}
+              >
                 sync
               </span>
               <span>Refresh SLA</span>
@@ -186,31 +231,45 @@ export default function ClinicOverviewTab({ onSelectTab }) {
         {/* SLA Status Metrics Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 space-y-1">
-            <span className="text-[#577877] block font-medium">Patients Waiting</span>
+            <span className="text-[#577877] block font-medium">
+              Patients Waiting
+            </span>
             <span className="text-xl font-bold text-[#162623] block">
               {slaData?.summary?.total_waiting || 0}
             </span>
-            <span className="text-[10px] text-[#577877]">In queue or lobby</span>
+            <span className="text-[10px] text-[#577877]">
+              In queue or lobby
+            </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
-            <span className="text-emerald-800 block font-medium">Normal (&lt;10m)</span>
+            <span className="text-emerald-800 block font-medium">
+              Normal (&lt;10m)
+            </span>
             <span className="text-xl font-bold text-emerald-900 block">
               {slaData?.summary?.normal_count || 0}
             </span>
-            <span className="text-[10px] text-emerald-700">Within standard SLA</span>
+            <span className="text-[10px] text-emerald-700">
+              Within standard SLA
+            </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
-            <span className="text-amber-800 block font-medium">Warning (10-20m)</span>
+            <span className="text-amber-800 block font-medium">
+              Warning (10-20m)
+            </span>
             <span className="text-xl font-bold text-amber-900 block">
               {slaData?.summary?.warning_count || 0}
             </span>
-            <span className="text-[10px] text-amber-700">Approaching threshold</span>
+            <span className="text-[10px] text-amber-700">
+              Approaching threshold
+            </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 space-y-1">
-            <span className="text-rose-800 block font-bold">Breach Risk (&gt;20m)</span>
+            <span className="text-rose-800 block font-bold">
+              Breach Risk (&gt;20m)
+            </span>
             <span className="text-xl font-bold text-rose-900 block">
               {slaData?.summary?.breached_count || 0}
             </span>
@@ -221,7 +280,8 @@ export default function ClinicOverviewTab({ onSelectTab }) {
         {/* Live Tickets Table */}
         {!slaData?.tickets || slaData.tickets.length === 0 ? (
           <div className="p-6 text-center text-xs text-[#577877] bg-[#F8FAFB] rounded-xl border border-dashed border-[#577877]/20">
-            No patients currently waiting in urgent lobby. All active consultations are within standard SLA targets.
+            No patients currently waiting in urgent lobby. All active
+            consultations are within standard SLA targets.
           </div>
         ) : (
           <div className="overflow-x-auto border border-[#577877]/15 rounded-xl">
@@ -233,15 +293,22 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                   <th className="p-3 font-semibold">SLA Status</th>
                   <th className="p-3 font-semibold">Breach Probability</th>
                   <th className="p-3 font-semibold">Attending / Queue</th>
-                  <th className="p-3 font-semibold text-right">Escalation Actions</th>
+                  <th className="p-3 font-semibold text-right">
+                    Escalation Actions
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#577877]/10">
                 {slaData.tickets.map((t) => (
-                  <tr key={t.ticket_id} className="hover:bg-slate-50/60 transition">
+                  <tr
+                    key={t.ticket_id}
+                    className="hover:bg-slate-50/60 transition"
+                  >
                     <td className="p-3 font-medium text-[#162623]">
                       <div className="font-bold">{t.patient_name}</div>
-                      <div className="text-[11px] text-[#577877]">{t.chief_complaint}</div>
+                      <div className="text-[11px] text-[#577877]">
+                        {t.chief_complaint}
+                      </div>
                     </td>
                     <td className="p-3 font-mono font-semibold text-slate-800">
                       {t.wait_time_minutes} min
@@ -252,8 +319,8 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                           t.sla_status === "breached"
                             ? "bg-rose-100 text-rose-800"
                             : t.sla_status === "warning"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-emerald-100 text-emerald-800"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-emerald-100 text-emerald-800"
                         }`}
                       >
                         {t.sla_status}
@@ -267,10 +334,12 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                               t.breach_probability >= 0.75
                                 ? "bg-rose-500"
                                 : t.breach_probability >= 0.45
-                                ? "bg-amber-500"
-                                : "bg-emerald-500"
+                                  ? "bg-amber-500"
+                                  : "bg-emerald-500"
                             }`}
-                            style={{ width: `${Math.round(t.breach_probability * 100)}%` }}
+                            style={{
+                              width: `${Math.round(t.breach_probability * 100)}%`,
+                            }}
                           />
                         </div>
                         <span className="text-[11px] font-mono text-[#577877]">
@@ -284,7 +353,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                     <td className="p-3 text-right space-x-1.5">
                       <button
                         type="button"
-                        onClick={() => handleNudge(t.ticket_id, t.assigned_doctor_id)}
+                        onClick={() =>
+                          handleNudge(t.ticket_id, t.assigned_doctor_id)
+                        }
                         className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold transition cursor-pointer"
                         title="Send high-priority clinical nudge to doctor"
                       >
@@ -313,17 +384,30 @@ export default function ClinicOverviewTab({ onSelectTab }) {
           <div className="w-full max-w-md rounded-2xl bg-white border border-[#577877]/20 p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-[#577877]/15 pb-2">
               <h3 className="font-bold text-sm text-[#162623] flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[#25836F] text-lg">swap_horiz</span>
+                <span className="material-symbols-outlined text-[#25836F] text-lg">
+                  swap_horiz
+                </span>
                 <span>Reassign Delayed Queue Ticket</span>
               </h3>
-              <button type="button" onClick={() => setReassignModalTicket(null)} className="cursor-pointer">✕</button>
+              <button
+                type="button"
+                onClick={() => setReassignModalTicket(null)}
+                className="cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
             <p className="text-xs text-[#577877]">
-              Reassign patient <strong>{reassignModalTicket.patient_name}</strong> (waiting {reassignModalTicket.wait_time_minutes}m) to another on-duty clinician to mitigate SLA breach.
+              Reassign patient{" "}
+              <strong>{reassignModalTicket.patient_name}</strong> (waiting{" "}
+              {reassignModalTicket.wait_time_minutes}m) to another on-duty
+              clinician to mitigate SLA breach.
             </p>
             <form onSubmit={handleReassign} className="space-y-3 text-xs">
               <div>
-                <label className="font-semibold block mb-1">Target Doctor User / Clinician ID *</label>
+                <label className="font-semibold block mb-1">
+                  Target Doctor User / Clinician ID *
+                </label>
                 <input
                   type="text"
                   required
@@ -334,7 +418,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                 />
               </div>
               <div>
-                <label className="font-semibold block mb-1">Reassignment Reason</label>
+                <label className="font-semibold block mb-1">
+                  Reassignment Reason
+                </label>
                 <input
                   type="text"
                   value={reassignReason}
@@ -343,10 +429,17 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                 />
               </div>
               <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={() => setReassignModalTicket(null)} className="btn-secondary text-xs !py-1.5 !px-3 cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => setReassignModalTicket(null)}
+                  className="btn-secondary text-xs !py-1.5 !px-3 cursor-pointer"
+                >
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary text-xs !py-1.5 !px-4 cursor-pointer">
+                <button
+                  type="submit"
+                  className="btn-primary text-xs !py-1.5 !px-4 cursor-pointer"
+                >
                   Confirm Reassignment
                 </button>
               </div>
@@ -361,7 +454,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
         <div className="care-card p-6 space-y-4 min-w-0">
           <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
             <h2 className="text-base font-bold text-[#162623] flex items-center gap-2">
-              <span className="material-symbols-outlined text-amber-500">warning</span>
+              <span className="material-symbols-outlined text-amber-500">
+                warning
+              </span>
               Operational Alerts ({alerts.length})
             </h2>
             <span className="text-xs text-[#577877]">Live feed</span>
@@ -395,7 +490,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
         <div className="care-card p-6 space-y-4 min-w-0">
           <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
             <h2 className="text-base font-bold text-[#162623] flex items-center gap-2">
-              <span className="material-symbols-outlined text-[#25836F]">history</span>
+              <span className="material-symbols-outlined text-[#25836F]">
+                history
+              </span>
               Recent Activity Log
             </h2>
             <span className="text-xs text-[#577877]">Today</span>
@@ -412,7 +509,9 @@ export default function ClinicOverviewTab({ onSelectTab }) {
                   className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-[#F0F5F7]"
                 >
                   <span className="font-medium text-[#162623]">{act.text}</span>
-                  <span className="text-[11px] font-semibold text-[#577877]">{act.timestamp}</span>
+                  <span className="text-[11px] font-semibold text-[#577877]">
+                    {act.timestamp}
+                  </span>
                 </div>
               ))
             )}

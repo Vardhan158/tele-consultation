@@ -80,6 +80,41 @@ class AptObj:
 
 
 async def _load_context(environ: dict[str, Any], data: dict[str, Any]) -> tuple[Any, Any, str, str]:
+    mobile_token = (data or {}).get("mobileRoomToken")
+    if mobile_token is not None:
+        if not isinstance(mobile_token, str) or len(mobile_token) != 43:
+            raise ValueError("Mobile consultation credential is invalid")
+        appointment_id = (data or {}).get("appointmentId")
+        if not isinstance(appointment_id, str) or not appointment_id:
+            raise ValueError("Appointment is required")
+        if not mongo_database.enabled:
+            raise ValueError("Database unavailable")
+        db = mongo_database.database()
+        video = await db["video_sessions"].find_one({
+            "appointment_id": appointment_id,
+            "mobile_room_token_hash": hashlib.sha256(mobile_token.encode()).hexdigest(),
+            "mobile_room_token_expires_at": {"$gt": datetime.now(UTC).isoformat()},
+            "status": "in_progress",
+        })
+        if not video:
+            raise ValueError("Mobile consultation credential is invalid or expired")
+        tenant_id = video["tenant_id"]
+        patient_id = video["patient_id"]
+        appointment = await db["appointments"].find_one({
+            "id": appointment_id,
+            "tenant_id": tenant_id,
+            "patient_id": video["mobile_room_appointment_patient_id"],
+            "status": {"$in": ["confirmed", "checked_in", "in_progress"]},
+        })
+        if not appointment:
+            raise ValueError("Patient is not assigned to this appointment")
+        return (
+            SessionObj(video["id"], appointment_id, tenant_id),
+            AptObj(appointment_id, appointment.get("status", "confirmed")),
+            "patient",
+            patient_id,
+        )
+
     token = (data or {}).get("consultationToken") or (data or {}).get("sessionId")
     if not token:
         raise ValueError("Consultation token is required")

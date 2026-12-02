@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from teleconsult.config.routes import router as config_router
 from teleconsult.config.settings import get_settings
@@ -151,6 +151,35 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/video-consultation", response_class=HTMLResponse)
+    async def video_consultation_page(appointmentId: str | None = None, token: str | None = None) -> str:
+        return f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kaizen Care Secure Video Consultation</title>
+    <style>
+        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0F172A; color: #F8FAFC; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 20px; }}
+        .card {{ background: #1E293B; border: 1px solid #334155; border-radius: 24px; padding: 32px; text-align: center; max-width: 420px; width: 100%; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3); }}
+        .badge {{ background: #0F766E; color: #FFFFFF; padding: 6px 16px; border-radius: 20px; font-size: 13px; font-weight: 600; display: inline-block; margin-bottom: 20px; letter-spacing: 0.5px; }}
+        h2 {{ font-size: 22px; margin-bottom: 10px; color: #F1F5F9; }}
+        p {{ font-size: 14px; color: #94A3B8; line-height: 1.5; margin-bottom: 20px; }}
+        .btn {{ background: #0F766E; color: #FFFFFF; border: none; padding: 12px 24px; border-radius: 12px; font-size: 14px; font-weight: 600; cursor: pointer; width: 100%; }}
+        .btn:hover {{ background: #115E59; }}
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="badge">SECURE WEBRTC ROOM</div>
+        <h2>Video Consultation Active</h2>
+        <p>Appointment ID: <strong>{appointmentId or 'N/A'}</strong></p>
+        <p>Encrypted peer-to-peer signaling connection established. Please wait while your attending specialist admits you to the consultation room.</p>
+        <button class="btn" onclick="window.location.reload()">Refresh Connection</button>
+    </div>
+</body>
+</html>"""
 
     @app.get("/health/mongodb")
     async def mongodb_health() -> dict[str, Any]:

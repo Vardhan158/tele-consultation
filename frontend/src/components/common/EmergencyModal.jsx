@@ -33,7 +33,7 @@ export default function EmergencyModal({ isOpen, onClose }) {
         () => {
           setLocating(false);
         },
-        { timeout: 8000 }
+        { timeout: 8000 },
       );
     }
   }, [isOpen]);
@@ -44,12 +44,12 @@ export default function EmergencyModal({ isOpen, onClose }) {
     if (userCoords) {
       window.open(
         `https://www.google.com/maps/search/emergency+hospital+emergency+room/@${userCoords.lat},${userCoords.lng},14z`,
-        "_blank"
+        "_blank",
       );
     } else {
       window.open(
         "https://www.google.com/maps/search/nearest+emergency+hospital+emergency+room",
-        "_blank"
+        "_blank",
       );
     }
   };
@@ -65,14 +65,18 @@ export default function EmergencyModal({ isOpen, onClose }) {
         <div className="bg-red-700 text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-white shrink-0">
-              <span className="material-symbols-outlined text-2xl">medical_services</span>
+              <span className="material-symbols-outlined text-2xl">
+                medical_services
+              </span>
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded text-white">
                   First Responder &amp; Paramedic Card
                 </span>
-                <span className="text-[11px] font-semibold text-red-200">24/7 Rapid Access</span>
+                <span className="text-[11px] font-semibold text-red-200">
+                  24/7 Rapid Access
+                </span>
               </div>
               <h3 className="text-lg font-bold text-white mt-0.5">
                 Emergency Medical &amp; Hospital Locator
@@ -94,18 +98,24 @@ export default function EmergencyModal({ isOpen, onClose }) {
           {loading ? (
             <div className="py-12 flex flex-col items-center justify-center text-zinc-500 space-y-2">
               <div className="w-8 h-8 border-3 border-red-600 border-t-transparent rounded-full animate-spin" />
-              <p className="text-xs font-medium">Loading Paramedic Emergency Card...</p>
+              <p className="text-xs font-medium">
+                Loading Paramedic Emergency Card...
+              </p>
             </div>
           ) : error ? (
             <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs space-y-2">
-              <p className="font-semibold">Unable to load emergency card details.</p>
+              <p className="font-semibold">
+                Unable to load emergency card details.
+              </p>
               <p className="text-[11px]">{error}</p>
               <div className="pt-2">
                 <a
                   href="tel:112"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold text-xs"
                 >
-                  <span className="material-symbols-outlined text-sm">call</span>
+                  <span className="material-symbols-outlined text-sm">
+                    call
+                  </span>
                   Call 112 National Emergency
                 </a>
               </div>
@@ -118,9 +128,12 @@ export default function EmergencyModal({ isOpen, onClose }) {
                   <span className="text-[10px] uppercase font-bold tracking-wider text-red-800">
                     Patient Full Legal Name
                   </span>
-                  <h4 className="text-xl font-black text-zinc-900">{data.full_name}</h4>
+                  <h4 className="text-xl font-black text-zinc-900">
+                    {data.full_name}
+                  </h4>
                   <p className="text-xs text-zinc-600">
-                    {data.gender || "Gender N/A"} &bull; DOB: {data.date_of_birth || "N/A"}
+                    {data.gender || "Gender N/A"} &bull; DOB:{" "}
+                    {data.date_of_birth || "N/A"}
                   </p>
                 </div>
 
@@ -128,14 +141,18 @@ export default function EmergencyModal({ isOpen, onClose }) {
                   <span className="text-[10px] uppercase font-bold tracking-wider block opacity-90">
                     Blood Group
                   </span>
-                  <span className="text-2xl font-black tracking-tight">{data.blood_group}</span>
+                  <span className="text-2xl font-black tracking-tight">
+                    {data.blood_group}
+                  </span>
                 </div>
               </div>
 
               {/* CRITICAL ALLERGIES & ALERTS */}
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-amber-700 text-lg">warning</span>
+                  <span className="material-symbols-outlined text-amber-700 text-lg">
+                    warning
+                  </span>
                   <h5 className="font-bold text-xs text-amber-950 uppercase tracking-wider">
                     Known Drug Allergies &amp; Severe Reactions
                   </h5>
@@ -147,7 +164,9 @@ export default function EmergencyModal({ isOpen, onClose }) {
                         key={idx}
                         className="px-3 py-1 rounded-lg text-xs font-bold bg-amber-200/80 text-amber-950 border border-amber-400 flex items-center gap-1"
                       >
-                        <span className="material-symbols-outlined text-xs text-amber-800">do_not_disturb</span>
+                        <span className="material-symbols-outlined text-xs text-amber-800">
+                          do_not_disturb
+                        </span>
                         {allergy}
                       </span>
                     ))}
@@ -164,44 +183,58 @@ export default function EmergencyModal({ isOpen, onClose }) {
                 {/* Active Rx */}
                 <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
                   <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-teal-700 text-base">medication</span>
+                    <span className="material-symbols-outlined text-teal-700 text-base">
+                      medication
+                    </span>
                     <h6 className="font-bold text-xs text-zinc-800 uppercase tracking-wider">
                       Current Active Medications
                     </h6>
                   </div>
-                  {data.active_medications && data.active_medications.length > 0 ? (
+                  {data.active_medications &&
+                  data.active_medications.length > 0 ? (
                     <ul className="text-xs space-y-1 text-zinc-700 font-medium">
                       {data.active_medications.map((med, idx) => (
                         <li key={idx} className="flex items-start gap-1.5">
-                          <span className="material-symbols-outlined text-xs text-teal-600 mt-0.5">check</span>
+                          <span className="material-symbols-outlined text-xs text-teal-600 mt-0.5">
+                            check
+                          </span>
                           <span>{med}</span>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-xs text-zinc-500 italic">No recent active prescriptions on chart.</p>
+                    <p className="text-xs text-zinc-500 italic">
+                      No recent active prescriptions on chart.
+                    </p>
                   )}
                 </div>
 
                 {/* Chronic Conditions */}
                 <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
                   <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-sky-700 text-base">history</span>
+                    <span className="material-symbols-outlined text-sky-700 text-base">
+                      history
+                    </span>
                     <h6 className="font-bold text-xs text-zinc-800 uppercase tracking-wider">
                       Underlying Chronic Conditions
                     </h6>
                   </div>
-                  {data.chronic_conditions && data.chronic_conditions.length > 0 ? (
+                  {data.chronic_conditions &&
+                  data.chronic_conditions.length > 0 ? (
                     <ul className="text-xs space-y-1 text-zinc-700 font-medium">
                       {data.chronic_conditions.map((cond, idx) => (
                         <li key={idx} className="flex items-start gap-1.5">
-                          <span className="material-symbols-outlined text-xs text-sky-600 mt-0.5">fiber_manual_record</span>
+                          <span className="material-symbols-outlined text-xs text-sky-600 mt-0.5">
+                            fiber_manual_record
+                          </span>
                           <span>{cond}</span>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-xs text-zinc-500 italic">No chronic medical history recorded.</p>
+                    <p className="text-xs text-zinc-500 italic">
+                      No chronic medical history recorded.
+                    </p>
                   )}
                 </div>
               </div>
@@ -219,7 +252,8 @@ export default function EmergencyModal({ isOpen, onClose }) {
                     </span>
                   </div>
                   <div className="text-xs font-mono text-zinc-700 font-semibold">
-                    {data.emergency_contact?.phone || "No phone number available"}
+                    {data.emergency_contact?.phone ||
+                      "No phone number available"}
                   </div>
                 </div>
 
@@ -228,7 +262,9 @@ export default function EmergencyModal({ isOpen, onClose }) {
                     href={`tel:${data.emergency_contact.phone}`}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition"
                   >
-                    <span className="material-symbols-outlined text-base">call</span>
+                    <span className="material-symbols-outlined text-base">
+                      call
+                    </span>
                     Call Emergency Contact
                   </a>
                 )}
@@ -238,7 +274,9 @@ export default function EmergencyModal({ isOpen, onClose }) {
               <div className="p-4 rounded-xl bg-teal-50 border border-teal-200 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-teal-700 text-lg">near_me</span>
+                    <span className="material-symbols-outlined text-teal-700 text-lg">
+                      near_me
+                    </span>
                     <div>
                       <h5 className="font-bold text-xs text-teal-950 uppercase tracking-wider">
                         Nearest 24/7 Emergency Hospital Locator (GPS)
@@ -247,8 +285,8 @@ export default function EmergencyModal({ isOpen, onClose }) {
                         {userCoords
                           ? `GPS Active: Lat ${userCoords.lat.toFixed(4)}, Lng ${userCoords.lng.toFixed(4)}`
                           : locating
-                          ? "Detecting nearest hospitals via GPS..."
-                          : "Tap below to find the closest 24/7 emergency room & trauma center"}
+                            ? "Detecting nearest hospitals via GPS..."
+                            : "Tap below to find the closest 24/7 emergency room & trauma center"}
                       </p>
                     </div>
                   </div>
@@ -258,7 +296,9 @@ export default function EmergencyModal({ isOpen, onClose }) {
                     onClick={handleOpenMaps}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-xs shadow-sm transition cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-base">map</span>
+                    <span className="material-symbols-outlined text-base">
+                      map
+                    </span>
                     Open in Google Maps
                   </button>
                 </div>

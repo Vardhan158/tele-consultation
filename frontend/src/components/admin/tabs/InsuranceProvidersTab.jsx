@@ -10,7 +10,13 @@ export default function InsuranceProvidersTab() {
   const [providers, setProviders] = useState([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, insurance_company: 0, tpa: 0 });
+  const [stats, setStats] = useState({
+    total: 0,
+    active: 0,
+    inactive: 0,
+    insurance_company: 0,
+    tpa: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -147,7 +153,8 @@ export default function InsuranceProvidersTab() {
         contact_number: formData.contact_number?.trim() || null,
         official_website: formData.official_website?.trim() || null,
         claim_submission_email: formData.claim_submission_email?.trim() || null,
-        claim_submission_portal_url: formData.claim_submission_portal_url?.trim() || null,
+        claim_submission_portal_url:
+          formData.claim_submission_portal_url?.trim() || null,
       });
       addToast("Insurance provider added successfully!", "success");
       setShowAddModal(false);
@@ -201,7 +208,8 @@ export default function InsuranceProvidersTab() {
         contact_number: formData.contact_number?.trim() || null,
         official_website: formData.official_website?.trim() || null,
         claim_submission_email: formData.claim_submission_email?.trim() || null,
-        claim_submission_portal_url: formData.claim_submission_portal_url?.trim() || null,
+        claim_submission_portal_url:
+          formData.claim_submission_portal_url?.trim() || null,
       });
       addToast("Insurance provider updated successfully!", "success");
       setShowEditModal(false);
@@ -227,7 +235,10 @@ export default function InsuranceProvidersTab() {
 
     try {
       await insuranceApi.toggleStatus(provider.id, newStatus);
-      addToast(`Provider "${provider.provider_name}" is now ${newStatus}`, "success");
+      addToast(
+        `Provider "${provider.provider_name}" is now ${newStatus}`,
+        "success",
+      );
       fetchProviders(currentPage);
     } catch (err) {
       addToast(err.message || "Failed to update provider status", "error");
@@ -244,11 +255,15 @@ export default function InsuranceProvidersTab() {
             Insurance Management Module
           </div>
           <h2 className="text-2xl font-bold text-zinc-900 tracking-tight flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#185A4D] text-3xl">health_and_safety</span>
+            <span className="material-symbols-outlined text-[#185A4D] text-3xl">
+              health_and_safety
+            </span>
             Insurance Providers
           </h2>
           <p className="text-sm text-zinc-500 mt-1 max-w-2xl">
-            Configure health insurance companies, Third-Party Administrators (TPAs), direct billing parameters, and electronic claim submission endpoints.
+            Configure health insurance companies, Third-Party Administrators
+            (TPAs), direct billing parameters, and electronic claim submission
+            endpoints.
           </p>
         </div>
         <button
@@ -268,34 +283,52 @@ export default function InsuranceProvidersTab() {
             <span className="material-symbols-outlined text-2xl">domain</span>
           </div>
           <div>
-            <div className="text-2xl font-bold text-zinc-900">{stats.total}</div>
-            <div className="text-xs font-medium text-zinc-500">Total Providers</div>
+            <div className="text-2xl font-bold text-zinc-900">
+              {stats.total}
+            </div>
+            <div className="text-xs font-medium text-zinc-500">
+              Total Providers
+            </div>
           </div>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-xs flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-2xl">check_circle</span>
+            <span className="material-symbols-outlined text-2xl">
+              check_circle
+            </span>
           </div>
           <div>
-            <div className="text-2xl font-bold text-zinc-900">{stats.active}</div>
-            <div className="text-xs font-medium text-zinc-500">Active Providers</div>
+            <div className="text-2xl font-bold text-zinc-900">
+              {stats.active}
+            </div>
+            <div className="text-xs font-medium text-zinc-500">
+              Active Providers
+            </div>
           </div>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-xs flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-2xl">shield_with_heart</span>
+            <span className="material-symbols-outlined text-2xl">
+              shield_with_heart
+            </span>
           </div>
           <div>
-            <div className="text-2xl font-bold text-zinc-900">{stats.insurance_company}</div>
-            <div className="text-xs font-medium text-zinc-500">Insurance Companies</div>
+            <div className="text-2xl font-bold text-zinc-900">
+              {stats.insurance_company}
+            </div>
+            <div className="text-xs font-medium text-zinc-500">
+              Insurance Companies
+            </div>
           </div>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-xs flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-2xl">corporate_fare</span>
+            <span className="material-symbols-outlined text-2xl">
+              corporate_fare
+            </span>
           </div>
           <div>
             <div className="text-2xl font-bold text-zinc-900">{stats.tpa}</div>
@@ -306,7 +339,10 @@ export default function InsuranceProvidersTab() {
 
       {/* Search & Filters Bar */}
       <div className="bg-white p-4 rounded-2xl border border-zinc-200/80 shadow-xs space-y-3">
-        <form onSubmit={handleSearchSubmit} className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+        <form
+          onSubmit={handleSearchSubmit}
+          className="flex flex-col md:flex-row items-stretch md:items-center gap-3"
+        >
           <div className="relative flex-1">
             <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-lg">
               search
@@ -358,7 +394,9 @@ export default function InsuranceProvidersTab() {
               Search
             </button>
 
-            {(searchTerm || selectedStatus !== "all" || selectedType !== "all") && (
+            {(searchTerm ||
+              selectedStatus !== "all" ||
+              selectedType !== "all") && (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -376,11 +414,15 @@ export default function InsuranceProvidersTab() {
         {loading ? (
           <div className="p-12 text-center space-y-3">
             <div className="w-10 h-10 border-3 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-            <p className="text-sm font-medium text-zinc-600">Loading insurance providers...</p>
+            <p className="text-sm font-medium text-zinc-600">
+              Loading insurance providers...
+            </p>
           </div>
         ) : error ? (
           <div className="p-8 text-center space-y-3">
-            <span className="material-symbols-outlined text-red-500 text-4xl">error</span>
+            <span className="material-symbols-outlined text-red-500 text-4xl">
+              error
+            </span>
             <p className="text-sm text-red-600 font-medium">{error}</p>
             <button
               onClick={() => fetchProviders(currentPage)}
@@ -392,12 +434,18 @@ export default function InsuranceProvidersTab() {
         ) : providers.length === 0 ? (
           <div className="p-12 text-center space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-zinc-100 text-zinc-400 flex items-center justify-center mx-auto">
-              <span className="material-symbols-outlined text-3xl">health_and_safety</span>
+              <span className="material-symbols-outlined text-3xl">
+                health_and_safety
+              </span>
             </div>
             <div>
-              <h3 className="text-base font-semibold text-zinc-800">No insurance providers found</h3>
+              <h3 className="text-base font-semibold text-zinc-800">
+                No insurance providers found
+              </h3>
               <p className="text-sm text-zinc-500 mt-1 max-w-sm mx-auto">
-                {searchTerm || selectedStatus !== "all" || selectedType !== "all"
+                {searchTerm ||
+                selectedStatus !== "all" ||
+                selectedType !== "all"
                   ? "No providers match your search filters. Try adjusting your criteria or resetting filters."
                   : "Get started by adding your clinic's recognized insurance companies or TPAs."}
               </p>
@@ -407,7 +455,9 @@ export default function InsuranceProvidersTab() {
                 onClick={handleOpenAddModal}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#185A4D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#13493E] transition shadow-xs cursor-pointer"
               >
-                <span className="material-symbols-outlined text-base">add_circle</span>
+                <span className="material-symbols-outlined text-base">
+                  add_circle
+                </span>
                 <span>Add Insurance Provider</span>
               </button>
             </div>
@@ -429,14 +479,19 @@ export default function InsuranceProvidersTab() {
                 </thead>
                 <tbody className="divide-y divide-zinc-100 text-zinc-700">
                   {providers.map((p) => (
-                    <tr key={p.id} className="hover:bg-zinc-50/60 transition group">
+                    <tr
+                      key={p.id}
+                      className="hover:bg-zinc-50/60 transition group"
+                    >
                       <td className="py-3.5 px-4 font-mono font-bold text-xs text-zinc-900">
                         <span className="inline-block bg-zinc-100 px-2 py-1 rounded-md text-zinc-800 border border-zinc-200">
                           {p.provider_code}
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-zinc-900">{p.provider_name}</div>
+                        <div className="font-semibold text-zinc-900">
+                          {p.provider_name}
+                        </div>
                         <div className="flex items-center gap-1.5 mt-0.5">
                           <span
                             className={`inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-full ${
@@ -451,34 +506,51 @@ export default function InsuranceProvidersTab() {
                       </td>
                       <td className="py-3.5 px-4 text-zinc-600">
                         <span className="inline-flex items-center gap-1">
-                          <span className="material-symbols-outlined text-sm text-zinc-400">public</span>
+                          <span className="material-symbols-outlined text-sm text-zinc-400">
+                            public
+                          </span>
                           {p.country}
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
-                        {p.contact_person || p.contact_email || p.contact_number ? (
+                        {p.contact_person ||
+                        p.contact_email ||
+                        p.contact_number ? (
                           <div className="text-xs space-y-0.5">
                             {p.contact_person && (
-                              <div className="font-medium text-zinc-800">{p.contact_person}</div>
+                              <div className="font-medium text-zinc-800">
+                                {p.contact_person}
+                              </div>
                             )}
                             {p.contact_email && (
-                              <div className="text-zinc-500 truncate max-w-[160px]">{p.contact_email}</div>
+                              <div className="text-zinc-500 truncate max-w-[160px]">
+                                {p.contact_email}
+                              </div>
                             )}
                             {p.contact_number && (
-                              <div className="text-zinc-500">{p.contact_number}</div>
+                              <div className="text-zinc-500">
+                                {p.contact_number}
+                              </div>
                             )}
                           </div>
                         ) : (
-                          <span className="text-xs text-zinc-400 italic">Not provided</span>
+                          <span className="text-xs text-zinc-400 italic">
+                            Not provided
+                          </span>
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        {p.claim_submission_email || p.claim_submission_portal_url ? (
+                        {p.claim_submission_email ||
+                        p.claim_submission_portal_url ? (
                           <div className="text-xs space-y-0.5">
                             {p.claim_submission_email && (
                               <div className="flex items-center gap-1 text-zinc-600">
-                                <span className="material-symbols-outlined text-xs text-zinc-400">mail</span>
-                                <span className="truncate max-w-[150px]">{p.claim_submission_email}</span>
+                                <span className="material-symbols-outlined text-xs text-zinc-400">
+                                  mail
+                                </span>
+                                <span className="truncate max-w-[150px]">
+                                  {p.claim_submission_email}
+                                </span>
                               </div>
                             )}
                             {p.claim_submission_portal_url && (
@@ -488,13 +560,17 @@ export default function InsuranceProvidersTab() {
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-xs text-[#185A4D] hover:underline font-medium"
                               >
-                                <span className="material-symbols-outlined text-xs">open_in_new</span>
+                                <span className="material-symbols-outlined text-xs">
+                                  open_in_new
+                                </span>
                                 Claims Portal
                               </a>
                             )}
                           </div>
                         ) : (
-                          <span className="text-xs text-zinc-400 italic">Direct / Manual</span>
+                          <span className="text-xs text-zinc-400 italic">
+                            Direct / Manual
+                          </span>
                         )}
                       </td>
                       <td className="py-3.5 px-4">
@@ -510,7 +586,9 @@ export default function InsuranceProvidersTab() {
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              p.status === "Active" ? "bg-emerald-500" : "bg-zinc-400"
+                              p.status === "Active"
+                                ? "bg-emerald-500"
+                                : "bg-zinc-400"
                             }`}
                           />
                           {p.status}
@@ -524,7 +602,9 @@ export default function InsuranceProvidersTab() {
                             title="View details"
                             className="p-1.5 text-zinc-500 hover:text-[#185A4D] hover:bg-[#F0F5F7] rounded-lg transition cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-lg">visibility</span>
+                            <span className="material-symbols-outlined text-lg">
+                              visibility
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -532,7 +612,9 @@ export default function InsuranceProvidersTab() {
                             title="Edit provider"
                             className="p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-lg">edit</span>
+                            <span className="material-symbols-outlined text-lg">
+                              edit
+                            </span>
                           </button>
                         </div>
                       </td>
@@ -545,9 +627,16 @@ export default function InsuranceProvidersTab() {
             {/* Pagination Controls */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 bg-zinc-50/60 border-t border-zinc-200 text-xs text-zinc-500">
               <div>
-                Showing <span className="font-semibold text-zinc-800">{(currentPage - 1) * pageSize + 1}</span> to{" "}
-                <span className="font-semibold text-zinc-800">{Math.min(currentPage * pageSize, total)}</span> of{" "}
-                <span className="font-semibold text-zinc-800">{total}</span> providers
+                Showing{" "}
+                <span className="font-semibold text-zinc-800">
+                  {(currentPage - 1) * pageSize + 1}
+                </span>{" "}
+                to{" "}
+                <span className="font-semibold text-zinc-800">
+                  {Math.min(currentPage * pageSize, total)}
+                </span>{" "}
+                of <span className="font-semibold text-zinc-800">{total}</span>{" "}
+                providers
               </div>
               <div className="inline-flex items-center gap-1.5">
                 <button
@@ -564,7 +653,9 @@ export default function InsuranceProvidersTab() {
                 <button
                   type="button"
                   disabled={currentPage >= totalPages}
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
                   className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
                 >
                   Next
@@ -582,9 +673,13 @@ export default function InsuranceProvidersTab() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/50">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center">
-                  <span className="material-symbols-outlined text-lg">add_circle</span>
+                  <span className="material-symbols-outlined text-lg">
+                    add_circle
+                  </span>
                 </div>
-                <h3 className="text-lg font-bold text-zinc-900">Add Insurance Provider</h3>
+                <h3 className="text-lg font-bold text-zinc-900">
+                  Add Insurance Provider
+                </h3>
               </div>
               <button
                 type="button"
@@ -600,40 +695,60 @@ export default function InsuranceProvidersTab() {
                 {/* Provider Name* */}
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Insurance Provider Name <span className="text-red-500">*</span>
+                    Insurance Provider Name{" "}
+                    <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={formData.provider_name}
-                    onChange={(e) => setFormData({ ...formData, provider_name: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        provider_name: e.target.value,
+                      })
+                    }
                     placeholder="e.g. Star Health and Allied Insurance"
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.provider_name ? "border-red-400" : "border-zinc-200"
+                      formErrors.provider_name
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.provider_name && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.provider_name}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.provider_name}
+                    </p>
                   )}
                 </div>
 
                 {/* Provider Code* */}
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Provider Code (Unique) <span className="text-red-500">*</span>
+                    Provider Code (Unique){" "}
+                    <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={formData.provider_code}
-                    onChange={(e) => setFormData({ ...formData, provider_code: e.target.value.toUpperCase() })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        provider_code: e.target.value.toUpperCase(),
+                      })
+                    }
                     placeholder="e.g. STAR-HEALTH"
                     className={`w-full px-3.5 py-2 text-sm font-mono uppercase bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.provider_code ? "border-red-400" : "border-zinc-200"
+                      formErrors.provider_code
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.provider_code && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.provider_code}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.provider_code}
+                    </p>
                   )}
                 </div>
 
@@ -644,7 +759,12 @@ export default function InsuranceProvidersTab() {
                   </label>
                   <select
                     value={formData.provider_type}
-                    onChange={(e) => setFormData({ ...formData, provider_type: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        provider_type: e.target.value,
+                      })
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   >
                     <option value="Insurance Company">Insurance Company</option>
@@ -661,24 +781,35 @@ export default function InsuranceProvidersTab() {
                     type="text"
                     required
                     value={formData.country}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, country: e.target.value })
+                    }
                     placeholder="e.g. India"
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
                       formErrors.country ? "border-red-400" : "border-zinc-200"
                     }`}
                   />
                   {formErrors.country && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.country}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.country}
+                    </p>
                   )}
                 </div>
 
                 {/* Contact Person */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Contact Person</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Contact Person
+                  </label>
                   <input
                     type="text"
                     value={formData.contact_person}
-                    onChange={(e) => setFormData({ ...formData, contact_person: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        contact_person: e.target.value,
+                      })
+                    }
                     placeholder="e.g. Rajesh Kumar"
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
@@ -686,11 +817,18 @@ export default function InsuranceProvidersTab() {
 
                 {/* Contact Number */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Contact Number</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Contact Number
+                  </label>
                   <input
                     type="text"
                     value={formData.contact_number}
-                    onChange={(e) => setFormData({ ...formData, contact_number: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        contact_number: e.target.value,
+                      })
+                    }
                     placeholder="e.g. +91 98765 43210"
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
@@ -698,28 +836,46 @@ export default function InsuranceProvidersTab() {
 
                 {/* Contact Email */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Contact Email</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Contact Email
+                  </label>
                   <input
                     type="email"
                     value={formData.contact_email}
-                    onChange={(e) => setFormData({ ...formData, contact_email: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        contact_email: e.target.value,
+                      })
+                    }
                     placeholder="e.g. contact@starhealth.in"
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.contact_email ? "border-red-400" : "border-zinc-200"
+                      formErrors.contact_email
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.contact_email && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.contact_email}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.contact_email}
+                    </p>
                   )}
                 </div>
 
                 {/* Official Website */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Official Website</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Official Website
+                  </label>
                   <input
                     type="text"
                     value={formData.official_website}
-                    onChange={(e) => setFormData({ ...formData, official_website: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        official_website: e.target.value,
+                      })
+                    }
                     placeholder="e.g. https://www.starhealth.in"
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
@@ -727,28 +883,46 @@ export default function InsuranceProvidersTab() {
 
                 {/* Claim Submission Email */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Claim Submission Email</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Claim Submission Email
+                  </label>
                   <input
                     type="email"
                     value={formData.claim_submission_email}
-                    onChange={(e) => setFormData({ ...formData, claim_submission_email: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        claim_submission_email: e.target.value,
+                      })
+                    }
                     placeholder="e.g. claims@starhealth.in"
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.claim_submission_email ? "border-red-400" : "border-zinc-200"
+                      formErrors.claim_submission_email
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.claim_submission_email && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.claim_submission_email}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.claim_submission_email}
+                    </p>
                   )}
                 </div>
 
                 {/* Claim Submission Portal URL */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Claim Portal URL</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Claim Portal URL
+                  </label>
                   <input
                     type="text"
                     value={formData.claim_submission_portal_url}
-                    onChange={(e) => setFormData({ ...formData, claim_submission_portal_url: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        claim_submission_portal_url: e.target.value,
+                      })
+                    }
                     placeholder="e.g. https://portal.starhealth.in/claims"
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
@@ -756,7 +930,9 @@ export default function InsuranceProvidersTab() {
 
                 {/* Status */}
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Initial Status</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Initial Status
+                  </label>
                   <div className="flex items-center gap-4 mt-1">
                     <label className="inline-flex items-center gap-2 cursor-pointer">
                       <input
@@ -764,10 +940,14 @@ export default function InsuranceProvidersTab() {
                         name="status"
                         value="Active"
                         checked={formData.status === "Active"}
-                        onChange={() => setFormData({ ...formData, status: "Active" })}
+                        onChange={() =>
+                          setFormData({ ...formData, status: "Active" })
+                        }
                         className="text-[#185A4D] focus:ring-[#185A4D]"
                       />
-                      <span className="text-sm font-medium text-emerald-700">Active</span>
+                      <span className="text-sm font-medium text-emerald-700">
+                        Active
+                      </span>
                     </label>
                     <label className="inline-flex items-center gap-2 cursor-pointer">
                       <input
@@ -775,10 +955,14 @@ export default function InsuranceProvidersTab() {
                         name="status"
                         value="Inactive"
                         checked={formData.status === "Inactive"}
-                        onChange={() => setFormData({ ...formData, status: "Inactive" })}
+                        onChange={() =>
+                          setFormData({ ...formData, status: "Inactive" })
+                        }
                         className="text-zinc-600 focus:ring-zinc-500"
                       />
-                      <span className="text-sm font-medium text-zinc-600">Inactive</span>
+                      <span className="text-sm font-medium text-zinc-600">
+                        Inactive
+                      </span>
                     </label>
                   </div>
                 </div>
@@ -815,11 +999,17 @@ export default function InsuranceProvidersTab() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/50">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-zinc-100 text-zinc-700 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-lg">edit</span>
+                  <span className="material-symbols-outlined text-lg">
+                    edit
+                  </span>
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-zinc-900">Edit Insurance Provider</h3>
-                  <p className="text-xs text-zinc-500">{selectedProvider.provider_code}</p>
+                  <h3 className="text-lg font-bold text-zinc-900">
+                    Edit Insurance Provider
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    {selectedProvider.provider_code}
+                  </p>
                 </div>
               </div>
               <button
@@ -836,38 +1026,58 @@ export default function InsuranceProvidersTab() {
                 {/* Provider Name* */}
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Insurance Provider Name <span className="text-red-500">*</span>
+                    Insurance Provider Name{" "}
+                    <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={formData.provider_name}
-                    onChange={(e) => setFormData({ ...formData, provider_name: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        provider_name: e.target.value,
+                      })
+                    }
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.provider_name ? "border-red-400" : "border-zinc-200"
+                      formErrors.provider_name
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.provider_name && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.provider_name}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.provider_name}
+                    </p>
                   )}
                 </div>
 
                 {/* Provider Code* */}
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Provider Code (Unique) <span className="text-red-500">*</span>
+                    Provider Code (Unique){" "}
+                    <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={formData.provider_code}
-                    onChange={(e) => setFormData({ ...formData, provider_code: e.target.value.toUpperCase() })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        provider_code: e.target.value.toUpperCase(),
+                      })
+                    }
                     className={`w-full px-3.5 py-2 text-sm font-mono uppercase bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.provider_code ? "border-red-400" : "border-zinc-200"
+                      formErrors.provider_code
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.provider_code && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.provider_code}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.provider_code}
+                    </p>
                   )}
                 </div>
 
@@ -878,7 +1088,12 @@ export default function InsuranceProvidersTab() {
                   </label>
                   <select
                     value={formData.provider_type}
-                    onChange={(e) => setFormData({ ...formData, provider_type: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        provider_type: e.target.value,
+                      })
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   >
                     <option value="Insurance Company">Insurance Company</option>
@@ -895,7 +1110,9 @@ export default function InsuranceProvidersTab() {
                     type="text"
                     required
                     value={formData.country}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({ ...formData, country: e.target.value })
+                    }
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
                       formErrors.country ? "border-red-400" : "border-zinc-200"
                     }`}
@@ -904,83 +1121,135 @@ export default function InsuranceProvidersTab() {
 
                 {/* Contact Person */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Contact Person</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Contact Person
+                  </label>
                   <input
                     type="text"
                     value={formData.contact_person}
-                    onChange={(e) => setFormData({ ...formData, contact_person: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        contact_person: e.target.value,
+                      })
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
                 </div>
 
                 {/* Contact Number */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Contact Number</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Contact Number
+                  </label>
                   <input
                     type="text"
                     value={formData.contact_number}
-                    onChange={(e) => setFormData({ ...formData, contact_number: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        contact_number: e.target.value,
+                      })
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
                 </div>
 
                 {/* Contact Email */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Contact Email</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Contact Email
+                  </label>
                   <input
                     type="email"
                     value={formData.contact_email}
-                    onChange={(e) => setFormData({ ...formData, contact_email: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        contact_email: e.target.value,
+                      })
+                    }
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.contact_email ? "border-red-400" : "border-zinc-200"
+                      formErrors.contact_email
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.contact_email && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.contact_email}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.contact_email}
+                    </p>
                   )}
                 </div>
 
                 {/* Official Website */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Official Website</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Official Website
+                  </label>
                   <input
                     type="text"
                     value={formData.official_website}
-                    onChange={(e) => setFormData({ ...formData, official_website: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        official_website: e.target.value,
+                      })
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
                 </div>
 
                 {/* Claim Submission Email */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Claim Submission Email</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Claim Submission Email
+                  </label>
                   <input
                     type="email"
                     value={formData.claim_submission_email}
-                    onChange={(e) => setFormData({ ...formData, claim_submission_email: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        claim_submission_email: e.target.value,
+                      })
+                    }
                     className={`w-full px-3.5 py-2 text-sm bg-zinc-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition ${
-                      formErrors.claim_submission_email ? "border-red-400" : "border-zinc-200"
+                      formErrors.claim_submission_email
+                        ? "border-red-400"
+                        : "border-zinc-200"
                     }`}
                   />
                   {formErrors.claim_submission_email && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.claim_submission_email}</p>
+                    <p className="text-xs text-red-500 mt-1">
+                      {formErrors.claim_submission_email}
+                    </p>
                   )}
                 </div>
 
                 {/* Claim Submission Portal URL */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Claim Portal URL</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Claim Portal URL
+                  </label>
                   <input
                     type="text"
                     value={formData.claim_submission_portal_url}
-                    onChange={(e) => setFormData({ ...formData, claim_submission_portal_url: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        claim_submission_portal_url: e.target.value,
+                      })
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#185A4D] focus:bg-white transition"
                   />
                 </div>
 
                 {/* Status */}
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Status</label>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Status
+                  </label>
                   <div className="flex items-center gap-4 mt-1">
                     <label className="inline-flex items-center gap-2 cursor-pointer">
                       <input
@@ -988,10 +1257,14 @@ export default function InsuranceProvidersTab() {
                         name="edit_status"
                         value="Active"
                         checked={formData.status === "Active"}
-                        onChange={() => setFormData({ ...formData, status: "Active" })}
+                        onChange={() =>
+                          setFormData({ ...formData, status: "Active" })
+                        }
                         className="text-[#185A4D] focus:ring-[#185A4D]"
                       />
-                      <span className="text-sm font-medium text-emerald-700">Active</span>
+                      <span className="text-sm font-medium text-emerald-700">
+                        Active
+                      </span>
                     </label>
                     <label className="inline-flex items-center gap-2 cursor-pointer">
                       <input
@@ -999,10 +1272,14 @@ export default function InsuranceProvidersTab() {
                         name="edit_status"
                         value="Inactive"
                         checked={formData.status === "Inactive"}
-                        onChange={() => setFormData({ ...formData, status: "Inactive" })}
+                        onChange={() =>
+                          setFormData({ ...formData, status: "Inactive" })
+                        }
                         className="text-zinc-600 focus:ring-zinc-500"
                       />
-                      <span className="text-sm font-medium text-zinc-600">Inactive</span>
+                      <span className="text-sm font-medium text-zinc-600">
+                        Inactive
+                      </span>
                     </label>
                   </div>
                 </div>
@@ -1039,10 +1316,14 @@ export default function InsuranceProvidersTab() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/50">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] flex items-center justify-center font-bold">
-                  <span className="material-symbols-outlined text-2xl">health_and_safety</span>
+                  <span className="material-symbols-outlined text-2xl">
+                    health_and_safety
+                  </span>
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-zinc-900">{selectedProvider.provider_name}</h3>
+                  <h3 className="text-lg font-bold text-zinc-900">
+                    {selectedProvider.provider_name}
+                  </h3>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className="font-mono text-xs font-semibold px-2 py-0.5 bg-zinc-100 rounded text-zinc-700">
                       {selectedProvider.provider_code}
@@ -1071,26 +1352,45 @@ export default function InsuranceProvidersTab() {
             <div className="p-6 space-y-5 text-sm">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">Provider Type</span>
-                  <span className="font-medium text-zinc-800">{selectedProvider.provider_type}</span>
+                  <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">
+                    Provider Type
+                  </span>
+                  <span className="font-medium text-zinc-800">
+                    {selectedProvider.provider_type}
+                  </span>
                 </div>
                 <div>
-                  <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">Country</span>
-                  <span className="font-medium text-zinc-800">{selectedProvider.country}</span>
+                  <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">
+                    Country
+                  </span>
+                  <span className="font-medium text-zinc-800">
+                    {selectedProvider.country}
+                  </span>
                 </div>
               </div>
 
               <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-3">
-                <h4 className="text-xs font-bold text-zinc-900 uppercase tracking-wider">Contact Details</h4>
+                <h4 className="text-xs font-bold text-zinc-900 uppercase tracking-wider">
+                  Contact Details
+                </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <span className="text-xs text-zinc-500 block">Contact Person</span>
-                    <span className="font-medium text-zinc-800">{selectedProvider.contact_person || "—"}</span>
+                    <span className="text-xs text-zinc-500 block">
+                      Contact Person
+                    </span>
+                    <span className="font-medium text-zinc-800">
+                      {selectedProvider.contact_person || "—"}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-xs text-zinc-500 block">Phone Number</span>
+                    <span className="text-xs text-zinc-500 block">
+                      Phone Number
+                    </span>
                     {selectedProvider.contact_number ? (
-                      <a href={`tel:${selectedProvider.contact_number}`} className="text-[#185A4D] hover:underline font-medium">
+                      <a
+                        href={`tel:${selectedProvider.contact_number}`}
+                        className="text-[#185A4D] hover:underline font-medium"
+                      >
                         {selectedProvider.contact_number}
                       </a>
                     ) : (
@@ -1098,9 +1398,14 @@ export default function InsuranceProvidersTab() {
                     )}
                   </div>
                   <div className="sm:col-span-2">
-                    <span className="text-xs text-zinc-500 block">Contact Email</span>
+                    <span className="text-xs text-zinc-500 block">
+                      Contact Email
+                    </span>
                     {selectedProvider.contact_email ? (
-                      <a href={`mailto:${selectedProvider.contact_email}`} className="text-[#185A4D] hover:underline font-medium">
+                      <a
+                        href={`mailto:${selectedProvider.contact_email}`}
+                        className="text-[#185A4D] hover:underline font-medium"
+                      >
                         {selectedProvider.contact_email}
                       </a>
                     ) : (
@@ -1109,14 +1414,18 @@ export default function InsuranceProvidersTab() {
                   </div>
                   {selectedProvider.official_website && (
                     <div className="sm:col-span-2">
-                      <span className="text-xs text-zinc-500 block">Official Website</span>
+                      <span className="text-xs text-zinc-500 block">
+                        Official Website
+                      </span>
                       <a
                         href={selectedProvider.official_website}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-[#185A4D] hover:underline font-medium"
                       >
-                        <span className="material-symbols-outlined text-xs">link</span>
+                        <span className="material-symbols-outlined text-xs">
+                          link
+                        </span>
                         {selectedProvider.official_website}
                       </a>
                     </div>
@@ -1125,12 +1434,19 @@ export default function InsuranceProvidersTab() {
               </div>
 
               <div className="p-4 bg-emerald-50/50 rounded-xl border border-emerald-100/80 space-y-3">
-                <h4 className="text-xs font-bold text-[#185A4D] uppercase tracking-wider">Claim Submission Endpoints</h4>
+                <h4 className="text-xs font-bold text-[#185A4D] uppercase tracking-wider">
+                  Claim Submission Endpoints
+                </h4>
                 <div className="space-y-2">
                   <div>
-                    <span className="text-xs text-zinc-500 block">Claim Submission Email</span>
+                    <span className="text-xs text-zinc-500 block">
+                      Claim Submission Email
+                    </span>
                     {selectedProvider.claim_submission_email ? (
-                      <a href={`mailto:${selectedProvider.claim_submission_email}`} className="text-[#185A4D] hover:underline font-medium">
+                      <a
+                        href={`mailto:${selectedProvider.claim_submission_email}`}
+                        className="text-[#185A4D] hover:underline font-medium"
+                      >
                         {selectedProvider.claim_submission_email}
                       </a>
                     ) : (
@@ -1138,7 +1454,9 @@ export default function InsuranceProvidersTab() {
                     )}
                   </div>
                   <div>
-                    <span className="text-xs text-zinc-500 block">Claims Processing Portal</span>
+                    <span className="text-xs text-zinc-500 block">
+                      Claims Processing Portal
+                    </span>
                     {selectedProvider.claim_submission_portal_url ? (
                       <a
                         href={selectedProvider.claim_submission_portal_url}
@@ -1146,7 +1464,9 @@ export default function InsuranceProvidersTab() {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-[#185A4D] hover:underline font-medium break-all"
                       >
-                        <span className="material-symbols-outlined text-xs">open_in_new</span>
+                        <span className="material-symbols-outlined text-xs">
+                          open_in_new
+                        </span>
                         {selectedProvider.claim_submission_portal_url}
                       </a>
                     ) : (
@@ -1157,9 +1477,15 @@ export default function InsuranceProvidersTab() {
               </div>
 
               <div className="pt-2 text-xs text-zinc-400 flex items-center justify-between border-t border-zinc-100">
-                <span>Created: {new Date(selectedProvider.created_at).toLocaleDateString()}</span>
+                <span>
+                  Created:{" "}
+                  {new Date(selectedProvider.created_at).toLocaleDateString()}
+                </span>
                 {selectedProvider.updated_at && (
-                  <span>Updated: {new Date(selectedProvider.updated_at).toLocaleDateString()}</span>
+                  <span>
+                    Updated:{" "}
+                    {new Date(selectedProvider.updated_at).toLocaleDateString()}
+                  </span>
                 )}
               </div>
             </div>

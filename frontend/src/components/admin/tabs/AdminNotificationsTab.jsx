@@ -63,7 +63,11 @@ export default function AdminNotificationsTab({ onNavigate }) {
       try {
         await adminNotificationApi.markRead(item.id);
         setNotifications((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, read_at: new Date().toISOString(), status: "read" } : n))
+          prev.map((n) =>
+            n.id === item.id
+              ? { ...n, read_at: new Date().toISOString(), status: "read" }
+              : n,
+          ),
         );
         setUnreadCount((c) => Math.max(0, c - 1));
       } catch {
@@ -80,7 +84,7 @@ export default function AdminNotificationsTab({ onNavigate }) {
       await adminNotificationApi.markAllRead();
       const nowIso = new Date().toISOString();
       setNotifications((prev) =>
-        prev.map((n) => ({ ...n, read_at: nowIso, status: "read" }))
+        prev.map((n) => ({ ...n, read_at: nowIso, status: "read" })),
       );
       setUnreadCount(0);
       showToast("All notifications marked as read.", "success");
@@ -97,11 +101,18 @@ export default function AdminNotificationsTab({ onNavigate }) {
       setNotifications((prev) =>
         prev.map((n) =>
           n.id === item.id
-            ? { ...n, email_delivery_status: res.status, email_retries: res.retries }
-            : n
-        )
+            ? {
+                ...n,
+                email_delivery_status: res.status,
+                email_retries: res.retries,
+              }
+            : n,
+        ),
       );
-      showToast(`Email status: ${res.status}.`, res.status === "failed" ? "error" : "success");
+      showToast(
+        `Email status: ${res.status}.`,
+        res.status === "failed" ? "error" : "success",
+      );
     } catch (err) {
       showToast(err.message || "Retry failed.", "error");
     } finally {
@@ -115,7 +126,10 @@ export default function AdminNotificationsTab({ onNavigate }) {
       setConfigSaving(true);
       const updated = await adminNotificationApi.updateConfig(config);
       setConfig(updated);
-      showToast("Notification and reminder preferences saved successfully.", "success");
+      showToast(
+        "Notification and reminder preferences saved successfully.",
+        "success",
+      );
     } catch (err) {
       showToast(err.message || "Failed to save configuration.", "error");
     } finally {
@@ -129,11 +143,14 @@ export default function AdminNotificationsTab({ onNavigate }) {
       const res = await adminNotificationApi.checkExpiringPolicies();
       showToast(
         `Policy expiry scan complete. ${res.reminders_dispatched || 0} reminder(s) dispatched.`,
-        "info"
+        "info",
       );
       fetchNotifications();
     } catch (err) {
-      showToast(err.message || "Failed to trigger policy expiry scan.", "error");
+      showToast(
+        err.message || "Failed to trigger policy expiry scan.",
+        "error",
+      );
     } finally {
       setScanningPolicies(false);
     }
@@ -145,11 +162,14 @@ export default function AdminNotificationsTab({ onNavigate }) {
       const res = await adminNotificationApi.checkPendingClaims();
       showToast(
         `Pending verification scan complete. ${res.reminders_dispatched || 0} alert(s) dispatched.`,
-        "info"
+        "info",
       );
       fetchNotifications();
     } catch (err) {
-      showToast(err.message || "Failed to trigger pending claims scan.", "error");
+      showToast(
+        err.message || "Failed to trigger pending claims scan.",
+        "error",
+      );
     } finally {
       setScanningClaims(false);
     }
@@ -162,7 +182,11 @@ export default function AdminNotificationsTab({ onNavigate }) {
     if (eventType.includes("pending_verification")) return "hourglass_top";
     if (eventType.includes("pending_submission")) return "send";
     if (eventType.includes("additional_doc")) return "upload_file";
-    if (eventType.includes("awaiting_reimbursement") || eventType.includes("reimbursement")) return "payments";
+    if (
+      eventType.includes("awaiting_reimbursement") ||
+      eventType.includes("reimbursement")
+    )
+      return "payments";
     if (eventType.includes("policy")) return "health_and_safety";
     return "notifications";
   };
@@ -170,8 +194,14 @@ export default function AdminNotificationsTab({ onNavigate }) {
   const filteredNotifications = notifications.filter((n) => {
     const isUnread = !n.read_at && n.status !== "read";
     if (activeFilter === "unread") return isUnread;
-    if (activeFilter === "claims") return n.claim_id || n.event_type?.includes("claim");
-    if (activeFilter === "reminders") return n.event_type?.includes("reminder") || n.event_type?.includes("pending") || n.event_type?.includes("policy");
+    if (activeFilter === "claims")
+      return n.claim_id || n.event_type?.includes("claim");
+    if (activeFilter === "reminders")
+      return (
+        n.event_type?.includes("reminder") ||
+        n.event_type?.includes("pending") ||
+        n.event_type?.includes("policy")
+      );
     return true;
   });
 
@@ -188,7 +218,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
             Insurance Claims &amp; Verification Alerts
           </h1>
           <p className="text-xs sm:text-sm text-[#F0F5F7]/90 max-w-2xl leading-relaxed">
-            Real-time notifications for incoming insurance claims, patient corrections, insurer adjudication decisions, and pending document reminders.
+            Real-time notifications for incoming insurance claims, patient
+            corrections, insurer adjudication decisions, and pending document
+            reminders.
           </p>
         </div>
 
@@ -255,7 +287,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
                   : "text-[#577877] hover:text-[#162623]"
               }`}
             >
-              <span className="material-symbols-outlined text-base">fact_check</span>
+              <span className="material-symbols-outlined text-base">
+                fact_check
+              </span>
               <span>Insurance Claims</span>
             </button>
 
@@ -268,7 +302,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
                   : "text-[#577877] hover:text-[#162623]"
               }`}
             >
-              <span className="material-symbols-outlined text-base">hourglass_top</span>
+              <span className="material-symbols-outlined text-base">
+                hourglass_top
+              </span>
               <span>Reminders &amp; Expiry</span>
             </button>
           </div>
@@ -286,7 +322,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
               <span className="material-symbols-outlined text-4xl text-[#577877]/40">
                 notifications_off
               </span>
-              <p className="text-sm font-semibold text-[#162623]">No alerts found</p>
+              <p className="text-sm font-semibold text-[#162623]">
+                No alerts found
+              </p>
               <p className="text-xs">No notifications matching this filter.</p>
             </div>
           ) : (
@@ -360,18 +398,20 @@ export default function AdminNotificationsTab({ onNavigate }) {
                                   item.email_delivery_status === "sent"
                                     ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                     : item.email_delivery_status === "sandboxed"
-                                    ? "bg-blue-50 text-blue-700 border border-blue-200"
-                                    : "bg-rose-50 text-rose-700 border border-rose-200"
+                                      ? "bg-blue-50 text-blue-700 border border-blue-200"
+                                      : "bg-rose-50 text-rose-700 border border-rose-200"
                                 }`}
                               >
                                 <span className="material-symbols-outlined text-[12px]">
                                   {item.email_delivery_status === "sent"
                                     ? "mail"
                                     : item.email_delivery_status === "sandboxed"
-                                    ? "mark_email_read"
-                                    : "error"}
+                                      ? "mark_email_read"
+                                      : "error"}
                                 </span>
-                                <span className="capitalize">Email: {item.email_delivery_status}</span>
+                                <span className="capitalize">
+                                  Email: {item.email_delivery_status}
+                                </span>
                               </span>
                             )}
 
@@ -382,7 +422,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
                                 disabled={retryingId === item.id}
                                 className="text-[11px] font-semibold text-rose-600 hover:text-rose-800 underline cursor-pointer inline-flex items-center gap-1"
                               >
-                                {retryingId === item.id ? "Retrying..." : "Retry Email"}
+                                {retryingId === item.id
+                                  ? "Retrying..."
+                                  : "Retry Email"}
                               </button>
                             )}
                           </div>
@@ -416,7 +458,8 @@ export default function AdminNotificationsTab({ onNavigate }) {
             </div>
 
             <p className="text-xs text-[#577877] leading-relaxed">
-              Configure alert frequency, deduplication cooldown windows, and threshold hours for clinic actions.
+              Configure alert frequency, deduplication cooldown windows, and
+              threshold hours for clinic actions.
             </p>
 
             {configLoading ? (
@@ -433,12 +476,17 @@ export default function AdminNotificationsTab({ onNavigate }) {
                     max="90"
                     value={config.policy_expiry_reminder_days}
                     onChange={(e) =>
-                      setConfig({ ...config, policy_expiry_reminder_days: parseInt(e.target.value) || 30 })
+                      setConfig({
+                        ...config,
+                        policy_expiry_reminder_days:
+                          parseInt(e.target.value) || 30,
+                      })
                     }
                     className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#25836F]"
                   />
                   <p className="text-[10px] text-zinc-400 mt-0.5">
-                    Patients receive alerts when policies expire within this window.
+                    Patients receive alerts when policies expire within this
+                    window.
                   </p>
                 </div>
 
@@ -452,12 +500,17 @@ export default function AdminNotificationsTab({ onNavigate }) {
                     max="168"
                     value={config.pending_claim_reminder_hours}
                     onChange={(e) =>
-                      setConfig({ ...config, pending_claim_reminder_hours: parseInt(e.target.value) || 24 })
+                      setConfig({
+                        ...config,
+                        pending_claim_reminder_hours:
+                          parseInt(e.target.value) || 24,
+                      })
                     }
                     className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#25836F]"
                   />
                   <p className="text-[10px] text-zinc-400 mt-0.5">
-                    Alerts clinic admins if a claim stays in Pending Verification longer than this.
+                    Alerts clinic admins if a claim stays in Pending
+                    Verification longer than this.
                   </p>
                 </div>
 
@@ -471,12 +524,16 @@ export default function AdminNotificationsTab({ onNavigate }) {
                     max="1440"
                     value={config.dedup_window_minutes}
                     onChange={(e) =>
-                      setConfig({ ...config, dedup_window_minutes: parseInt(e.target.value) || 60 })
+                      setConfig({
+                        ...config,
+                        dedup_window_minutes: parseInt(e.target.value) || 60,
+                      })
                     }
                     className="w-full text-xs px-3 py-2 border border-zinc-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#25836F]"
                   />
                   <p className="text-[10px] text-zinc-400 mt-0.5">
-                    Prevents repetitive emails or duplicates within this cooldown period.
+                    Prevents repetitive emails or duplicates within this
+                    cooldown period.
                   </p>
                 </div>
 
@@ -485,7 +542,12 @@ export default function AdminNotificationsTab({ onNavigate }) {
                     <input
                       type="checkbox"
                       checked={config.in_app_enabled}
-                      onChange={(e) => setConfig({ ...config, in_app_enabled: e.target.checked })}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          in_app_enabled: e.target.checked,
+                        })
+                      }
                       className="rounded text-[#25836F] focus:ring-[#25836F]"
                     />
                     <span>In-App Notifications Enabled</span>
@@ -495,7 +557,12 @@ export default function AdminNotificationsTab({ onNavigate }) {
                     <input
                       type="checkbox"
                       checked={config.email_enabled}
-                      onChange={(e) => setConfig({ ...config, email_enabled: e.target.checked })}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          email_enabled: e.target.checked,
+                        })
+                      }
                       className="rounded text-[#25836F] focus:ring-[#25836F]"
                     />
                     <span>Email Delivery Enabled (Brevo)</span>
@@ -507,7 +574,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
                   disabled={configSaving}
                   className="w-full mt-2 py-2.5 rounded-xl bg-[#185A4D] hover:bg-[#13493E] text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  <span className="material-symbols-outlined text-base">save</span>
+                  <span className="material-symbols-outlined text-base">
+                    save
+                  </span>
                   <span>{configSaving ? "Saving..." : "Save Preferences"}</span>
                 </button>
               </form>
@@ -526,7 +595,8 @@ export default function AdminNotificationsTab({ onNavigate }) {
             </div>
 
             <p className="text-xs text-[#577877] leading-relaxed">
-              Trigger background evaluation jobs on-demand to identify overdue tasks or expiring insurance policies across registered patients.
+              Trigger background evaluation jobs on-demand to identify overdue
+              tasks or expiring insurance policies across registered patients.
             </p>
 
             <div className="space-y-2 pt-1">
@@ -537,7 +607,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
                 className="w-full py-2 px-3 rounded-xl bg-white border border-[#25836F]/30 hover:bg-[#F0F5F7] text-[#185A4D] text-xs font-semibold transition cursor-pointer flex items-center justify-between"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-base">health_and_safety</span>
+                  <span className="material-symbols-outlined text-base">
+                    health_and_safety
+                  </span>
                   <span>Scan Expiring Policies</span>
                 </span>
                 <span className="material-symbols-outlined text-sm">
@@ -552,7 +624,9 @@ export default function AdminNotificationsTab({ onNavigate }) {
                 className="w-full py-2 px-3 rounded-xl bg-white border border-[#25836F]/30 hover:bg-[#F0F5F7] text-[#185A4D] text-xs font-semibold transition cursor-pointer flex items-center justify-between"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-base">hourglass_top</span>
+                  <span className="material-symbols-outlined text-base">
+                    hourglass_top
+                  </span>
                   <span>Scan Overdue Pending Claims</span>
                 </span>
                 <span className="material-symbols-outlined text-sm">

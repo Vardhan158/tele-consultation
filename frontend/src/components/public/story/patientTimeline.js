@@ -1,4 +1,4 @@
-import { MathUtils } from 'three';
+import { MathUtils } from "three";
 
 export const patientBeats = {
   walk: [0.64, 0.79],

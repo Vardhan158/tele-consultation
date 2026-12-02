@@ -271,8 +271,27 @@ async def ensure_schema(db: Any = None) -> dict[str, Any]:
             except Exception:
                 pass
         if specs:
-            await db[name].create_indexes([
-                __import__("pymongo").IndexModel(keys, **options) for keys, options in specs
-            ])
+            if name == "doctor_credentials":
+                try:
+                    docs = await db["doctor_credentials"].find({}).to_list(10000)
+                    seen = set()
+                    for doc in docs:
+                        reg = doc.get("registration_number")
+                        tid = doc.get("tenant_id")
+                        if reg:
+                            key = (tid, reg)
+                            if key in seen:
+                                await db["doctor_credentials"].delete_one({"_id": doc["_id"]})
+                            else:
+                                seen.add(key)
+                except Exception:
+                    pass
+            try:
+                await db[name].create_indexes([
+                    __import__("pymongo").IndexModel(keys, **options) for keys, options in specs
+                ])
+            except Exception as e:
+                import logging
+                logging.getLogger("uvicorn").warning(f"Index creation warning for collection {name}: {e}")
     await ensure_clinic_seeded(db)
     return {"collections": len(COLLECTIONS), "created": created, "indexed": len(INDEXES)}

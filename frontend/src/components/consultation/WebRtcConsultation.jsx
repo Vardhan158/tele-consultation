@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  forwardRef,
+  useImperativeHandle,
+} from "react";
 import { io } from "socket.io-client";
-import { API_BASE_URL, consultationApi, doctorApi, patientApi } from "../../lib/api";
+import {
+  API_BASE_URL,
+  consultationApi,
+  doctorApi,
+  patientApi,
+} from "../../lib/api";
 import InCallChat from "./InCallChat";
 import TeleconsentModal from "./TeleconsentModal";
 
@@ -19,13 +30,16 @@ const fallbackIceServers = [
     : []),
 ];
 
-const WebRtcConsultation = forwardRef(function WebRtcConsultation({
-  appointmentId,
-  authorization,
-  role = "patient",
-  onEnded,
-  onPrescriptionPublished,
-}, ref) {
+const WebRtcConsultation = forwardRef(function WebRtcConsultation(
+  {
+    appointmentId,
+    authorization,
+    role = "patient",
+    onEnded,
+    onPrescriptionPublished,
+  },
+  ref,
+) {
   const localVideo = useRef(null);
   const remoteVideo = useRef(null);
   const streamRef = useRef(null);
@@ -35,7 +49,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
 
   useImperativeHandle(ref, () => ({
     emitPrescriptionPublished: (result, payloadContent) => {
-      socketRef.current?.emit("prescription_published", { result, payloadContent });
+      socketRef.current?.emit("prescription_published", {
+        result,
+        payloadContent,
+      });
     },
   }));
   const [status, setStatus] = useState("connecting");
@@ -43,24 +60,30 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
 
   // Phase 4 (F-11): Collaborative In-Call Teleconsent Check for Patient
   useEffect(() => {
-    if (role === "patient" && appointmentId) {
+    if (role === "patient" && appointmentId && !authorization?.mobile_room_token) {
       const checkActiveConsent = () => {
-        patientApi.getActiveTeleconsent(appointmentId).then((res) => {
-          if (res?.has_active_request && res?.request) {
-            setPendingTeleconsent(res.request);
-          }
-        }).catch(() => {});
+        patientApi
+          .getActiveTeleconsent(appointmentId)
+          .then((res) => {
+            if (res?.has_active_request && res?.request) {
+              setPendingTeleconsent(res.request);
+            }
+          })
+          .catch(() => {});
       };
       checkActiveConsent();
       const interval = setInterval(checkActiveConsent, 6000);
       return () => clearInterval(interval);
     }
-  }, [role, appointmentId]);
+  }, [role, appointmentId, authorization?.mobile_room_token]);
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [audioOnlyAvailable, setAudioOnlyAvailable] = useState(false);
-  const [remoteMedia, setRemoteMedia] = useState({ audio: false, video: false });
+  const [remoteMedia, setRemoteMedia] = useState({
+    audio: false,
+    video: false,
+  });
   const [showChat, setShowChat] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [hasStream, setHasStream] = useState(false);
@@ -71,7 +94,11 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
 
   // Re-bind streams when DOM mounts or toggles
   useEffect(() => {
-    if ((status === "in_progress" || remoteStreamRef.current) && remoteVideo.current && remoteStreamRef.current) {
+    if (
+      (status === "in_progress" || remoteStreamRef.current) &&
+      remoteVideo.current &&
+      remoteStreamRef.current
+    ) {
       remoteVideo.current.srcObject = remoteStreamRef.current;
       remoteVideo.current.play?.().catch(() => {});
     }
@@ -162,7 +189,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
         let totalBrightness = 0;
         const count = imgData.length / 4;
         for (let i = 0; i < imgData.length; i += 4) {
-          const brightness = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+          const brightness =
+            0.299 * imgData[i] +
+            0.587 * imgData[i + 1] +
+            0.114 * imgData[i + 2];
           totalBrightness += brightness;
         }
         const avgLuma = Math.round(totalBrightness / count);
@@ -200,11 +230,13 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
       if (streamRef.current) {
         const videoTrack = streamRef.current.getVideoTracks()[0];
         if (videoTrack) {
-          videoTrack.applyConstraints({
-            width: next ? { max: 640 } : { ideal: 1280 },
-            height: next ? { max: 360 } : { ideal: 720 },
-            frameRate: next ? { max: 15 } : { ideal: 30 },
-          }).catch(() => {});
+          videoTrack
+            .applyConstraints({
+              width: next ? { max: 640 } : { ideal: 1280 },
+              height: next ? { max: 360 } : { ideal: 720 },
+              frameRate: next ? { max: 15 } : { ideal: 30 },
+            })
+            .catch(() => {});
         }
       }
       return next;
@@ -225,13 +257,24 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
     const setRemoteStream = (stream, track) => {
       const remote = remoteStreamRef.current || new MediaStream();
       for (const remoteTrack of stream?.getTracks?.() || []) {
-        if (!remote.getTracks().some((existing) => existing.id === remoteTrack.id)) remote.addTrack(remoteTrack);
+        if (
+          !remote.getTracks().some((existing) => existing.id === remoteTrack.id)
+        )
+          remote.addTrack(remoteTrack);
       }
-      if (track && !remote.getTracks().some((existing) => existing.id === track.id)) remote.addTrack(track);
+      if (
+        track &&
+        !remote.getTracks().some((existing) => existing.id === track.id)
+      )
+        remote.addTrack(track);
       remoteStreamRef.current = remote;
       setRemoteMedia({
-        audio: remote.getAudioTracks().some((remoteTrack) => remoteTrack.readyState === "live"),
-        video: remote.getVideoTracks().some((remoteTrack) => remoteTrack.readyState === "live"),
+        audio: remote
+          .getAudioTracks()
+          .some((remoteTrack) => remoteTrack.readyState === "live"),
+        video: remote
+          .getVideoTracks()
+          .some((remoteTrack) => remoteTrack.readyState === "live"),
       });
       if (!remoteVideo.current) return;
       remoteVideo.current.srcObject = remote;
@@ -252,14 +295,24 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
             ? doctorApi.joinConsultation(appointmentId)
             : consultationApi.join(appointmentId)));
         if (!active) return;
-        const ice = await consultationApi
+        const ice = room.mobile_room_token ? room : await consultationApi
           .config()
           .catch(() => ({ ice_servers: fallbackIceServers }));
         let stream;
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: !audioOnly, audio: true });
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: !audioOnly,
+            audio: true,
+          });
         } catch (mediaError) {
-          if (!audioOnly && ["NotReadableError", "NotAllowedError", "OverconstrainedError"].includes(mediaError.name)) {
+          if (
+            !audioOnly &&
+            [
+              "NotReadableError",
+              "NotAllowedError",
+              "OverconstrainedError",
+            ].includes(mediaError.name)
+          ) {
             setError("Camera unavailable. You can continue with audio only.");
             setStatus("device_unavailable");
             setAudioOnlyAvailable(true);
@@ -273,7 +326,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           return;
         }
         if (!stream.getAudioTracks().length)
-          throw new Error("Microphone is unavailable. Check browser permissions and device connections.");
+          throw new Error(
+            "Microphone is unavailable. Check browser permissions and device connections.",
+          );
         setCameraOff(audioOnly);
         setAudioOnlyAvailable(false);
         streamRef.current = stream;
@@ -301,8 +356,13 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
             signalingState: peer.signalingState,
           });
           remoteKindsRef.current.add(event.track.kind);
-          event.track.onunmute = () => setRemoteStream(event.streams?.[0], event.track);
-          event.track.onended = () => setRemoteMedia((current) => ({ ...current, [event.track.kind]: false }));
+          event.track.onunmute = () =>
+            setRemoteStream(event.streams?.[0], event.track);
+          event.track.onended = () =>
+            setRemoteMedia((current) => ({
+              ...current,
+              [event.track.kind]: false,
+            }));
           setRemoteStream(event.streams?.[0], event.track);
           if (peer.connectionState === "connected") setStatus("in_progress");
         };
@@ -311,21 +371,28 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
             socketRef.current?.emit("ice_candidate", {
               candidate: event.candidate,
             });
-          if (event.candidate) diagnostic("ice-candidate-sent", { hasCandidate: true });
+          if (event.candidate)
+            diagnostic("ice-candidate-sent", { hasCandidate: true });
         };
         peer.onicecandidateerror = (event) =>
           diagnostic("ice-candidate-error", event.errorCode);
         peer.oniceconnectionstatechange = () => {
           diagnostic("ice-state", peer.iceConnectionState);
           if (!active) return;
-          if (peer.iceConnectionState === "disconnected" || peer.iceConnectionState === "failed") {
+          if (
+            peer.iceConnectionState === "disconnected" ||
+            peer.iceConnectionState === "failed"
+          ) {
             setStatus("reconnecting");
             if (role === "patient") {
               socketRef.current?.emit("request_ice_restart");
             } else if (role === "doctor") {
               setTimeout(() => triggerIceRestart(), 1000);
             }
-          } else if (peer.iceConnectionState === "connected" || peer.iceConnectionState === "completed") {
+          } else if (
+            peer.iceConnectionState === "connected" ||
+            peer.iceConnectionState === "completed"
+          ) {
             setStatus("in_progress");
             if (remoteVideo.current && remoteStreamRef.current) {
               remoteVideo.current.srcObject = remoteStreamRef.current;
@@ -345,7 +412,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
               remoteVideo.current.play?.().catch(() => {});
             }
           }
-          if (peer.connectionState === "disconnected" || peer.connectionState === "failed") {
+          if (
+            peer.connectionState === "disconnected" ||
+            peer.connectionState === "failed"
+          ) {
             setStatus("reconnecting");
           }
         };
@@ -369,9 +439,13 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
         window.addEventListener("online", handleWindowOnline);
 
         const triggerIceRestart = async () => {
-          if (cleaned || !active || !peerRef.current || !socketRef.current) return;
+          if (cleaned || !active || !peerRef.current || !socketRef.current)
+            return;
           const p = peerRef.current;
-          diagnostic("triggering-ice-restart", { signalingState: p.signalingState, iceState: p.iceConnectionState });
+          diagnostic("triggering-ice-restart", {
+            signalingState: p.signalingState,
+            iceState: p.iceConnectionState,
+          });
           try {
             if (p.restartIce) {
               p.restartIce();
@@ -384,7 +458,11 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
             const offer = await p.createOffer({ iceRestart: true });
             await p.setLocalDescription(offer);
             diagnostic("ice-restart-offer-created", { type: offer.type });
-            socketRef.current.emit("offer", { offer, sdp: offer, iceRestart: true });
+            socketRef.current.emit("offer", {
+              offer,
+              sdp: offer,
+              iceRestart: true,
+            });
           } catch (err) {
             diagnostic("ice-restart-error", err.message);
           }
@@ -392,7 +470,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
 
         const socket = io(API_BASE_URL, {
           withCredentials: true,
-          auth: { consultationToken: room.token, sessionId: room.session_id },
+          auth: room.mobile_room_token
+            ? { mobileRoomToken: room.mobile_room_token, appointmentId }
+            : { consultationToken: room.token, sessionId: room.session_id },
           transports: ["websocket"],
         });
         socketRef.current = socket;
@@ -408,9 +488,16 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
         };
         socket.on("connect", () => {
           diagnostic("socket-connected", { socketId: socket.id });
-          socket.emit("join_room", { appointmentId, role }, (ack) => diagnostic("room-join-ack", ack || { acknowledged: true }));
+          socket.emit("join_room", { appointmentId, role }, (ack) =>
+            diagnostic("room-join-ack", ack || { acknowledged: true }),
+          );
           socket.emit("signaling_ready");
-          if (peerRef.current && (peerRef.current.iceConnectionState === "disconnected" || peerRef.current.iceConnectionState === "failed" || peerRef.current.connectionState === "disconnected")) {
+          if (
+            peerRef.current &&
+            (peerRef.current.iceConnectionState === "disconnected" ||
+              peerRef.current.iceConnectionState === "failed" ||
+              peerRef.current.connectionState === "disconnected")
+          ) {
             setStatus("reconnecting");
             if (role === "doctor") {
               setTimeout(() => triggerIceRestart(), 800);
@@ -432,8 +519,17 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           diagnostic("prescription_published-received", data);
           onPrescriptionPublished?.(data);
         });
-        socket.on("peer_presence", (info) => { diagnostic("peer-presence", info); if (active && status !== "in_progress") setStatus("connecting"); });
-        socket.on("signaling_error", (info) => { diagnostic("signaling-error", info); if (active) { setError("Consultation room authorization failed."); setStatus("error"); } });
+        socket.on("peer_presence", (info) => {
+          diagnostic("peer-presence", info);
+          if (active && status !== "in_progress") setStatus("connecting");
+        });
+        socket.on("signaling_error", (info) => {
+          diagnostic("signaling-error", info);
+          if (active) {
+            setError("Consultation room authorization failed.");
+            setStatus("error");
+          }
+        });
         socket.on("reconnect", () => {
           diagnostic("socket-reconnected", { socketId: socket.id });
           socket.emit("join_room", { appointmentId, role });
@@ -459,8 +555,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
         });
         socket.on("status", ({ status: next }) => {
           diagnostic("server-status", { status: next });
-          if (active && ["waiting", "connecting", "completed"].includes(next)) setStatus(next);
-          if (active && next === "in_progress" && peer.connectionState !== "connected") setStatus("connecting");
+          if (active && ["waiting", "connecting", "completed"].includes(next))
+            setStatus(next);
+          if (
+            active &&
+            next === "in_progress" &&
+            peer.connectionState !== "connected"
+          )
+            setStatus("connecting");
         });
         socket.on("peer_ready", async () => {
           if (role !== "doctor" || cleaned || peer.signalingState !== "stable")
@@ -474,7 +576,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           if (cleaned || !active) return;
           const offer = data?.offer || data?.sdp || data;
           if (!offer || !offer.sdp) return;
-          diagnostic("offer-received", { type: offer?.type, iceRestart: Boolean(data?.iceRestart) });
+          diagnostic("offer-received", {
+            type: offer?.type,
+            iceRestart: Boolean(data?.iceRestart),
+          });
           try {
             if (peer.signalingState !== "stable") {
               try {
@@ -485,7 +590,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
             await flushIce();
             const answer = await peer.createAnswer();
             await peer.setLocalDescription(answer);
-            diagnostic("answer-created", { signalingState: peer.signalingState });
+            diagnostic("answer-created", {
+              signalingState: peer.signalingState,
+            });
             socket.emit("answer", { answer, sdp: answer });
           } catch (err) {
             diagnostic("offer-handling-error", err.message);
@@ -495,10 +602,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           if (cleaned || !active) return;
           const answer = data?.answer || data?.sdp || data;
           if (!answer || !answer.sdp) return;
-          diagnostic("answer-received", { signalingState: peer.signalingState });
+          diagnostic("answer-received", {
+            signalingState: peer.signalingState,
+          });
           try {
             if (peer.signalingState === "have-local-offer") {
-              await peer.setRemoteDescription(new RTCSessionDescription(answer));
+              await peer.setRemoteDescription(
+                new RTCSessionDescription(answer),
+              );
               await flushIce();
             }
           } catch (err) {
@@ -522,9 +633,16 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           if (active) setStatus("waiting");
         });
         socket.on("connect_error", (err) => {
-          diagnostic("socket-connect-error", { message: err.message, code: err.data?.code });
+          diagnostic("socket-connect-error", {
+            message: err.message,
+            code: err.data?.code,
+          });
           if (active) {
-            setError(err.data?.code ? `Connection rejected (${err.data.code}).` : err.message);
+            setError(
+              err.data?.code
+                ? `Connection rejected (${err.data.code}).`
+                : err.message,
+            );
             setStatus("reconnecting");
           }
         });
@@ -543,8 +661,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
       active = false;
       cleaned = true;
       try {
-        if (handleWindowOffline) window.removeEventListener("offline", handleWindowOffline);
-        if (handleWindowOnline) window.removeEventListener("online", handleWindowOnline);
+        if (handleWindowOffline)
+          window.removeEventListener("offline", handleWindowOffline);
+        if (handleWindowOnline)
+          window.removeEventListener("online", handleWindowOnline);
       } catch (e) {
         diagnostic("cleanup-listener-error", { error: e?.message });
       }
@@ -593,12 +713,18 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           {status === "in_progress" ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold uppercase tracking-wider">
               <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-              {remoteMedia.video ? "Connected · Video + Audio Live" : remoteMedia.audio ? "Connected · Audio Live" : "Connected · Peer Connected"}
+              {remoteMedia.video
+                ? "Connected · Video + Audio Live"
+                : remoteMedia.audio
+                  ? "Connected · Audio Live"
+                  : "Connected · Peer Connected"}
             </span>
           ) : status === "waiting" ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 font-bold uppercase tracking-wider">
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-              {role === "doctor" ? "Waiting for Patient to Join" : "Waiting for Doctor to Join"}
+              {role === "doctor"
+                ? "Waiting for Patient to Join"
+                : "Waiting for Doctor to Join"}
             </span>
           ) : status === "connecting" ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-100 text-teal-800 font-bold uppercase tracking-wider">
@@ -608,28 +734,34 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
           ) : status === "reconnecting" || status === "disconnected" ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 text-rose-800 font-bold uppercase tracking-wider">
               <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-              {role === "doctor" ? "Patient Disconnected · Reconnecting…" : "Doctor Disconnected · Reconnecting…"}
+              {role === "doctor"
+                ? "Patient Disconnected · Reconnecting…"
+                : "Doctor Disconnected · Reconnecting…"}
             </span>
           ) : status === "device_unavailable" ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-900 font-bold uppercase tracking-wider">Device Unavailable</span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-900 font-bold uppercase tracking-wider">
+              Device Unavailable
+            </span>
           ) : status === "completed" || status === "ended" ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gray-100 text-gray-800 font-bold uppercase tracking-wider">
               Consultation Ended
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-900 font-bold uppercase tracking-wider">Connection Error</span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-900 font-bold uppercase tracking-wider">
+              Connection Error
+            </span>
           )}
         </div>
 
         {error && (
-          <div className="text-xs font-semibold text-rose-600">
-            ⚠️ {error}
-          </div>
+          <div className="text-xs font-semibold text-rose-600">⚠️ {error}</div>
         )}
       </div>
 
       {/* Main Video View Container */}
-      <div className={`relative rounded-2xl overflow-hidden bg-[#162623] shadow-lg ${role === "doctor" ? "h-[300px] sm:h-[360px]" : "aspect-16/10"} flex flex-col justify-between`}>
+      <div
+        className={`relative rounded-2xl overflow-hidden bg-[#162623] shadow-lg ${role === "doctor" ? "h-[300px] sm:h-[360px]" : "aspect-16/10"} flex flex-col justify-between`}
+      >
         {/* Remote Doctor Stream or Waiting Overlay */}
         <div className="w-full h-full relative flex items-center justify-center bg-[#162623]">
           {status === "in_progress" || remoteStreamRef.current ? (
@@ -646,14 +778,18 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
               </span>
               <h4 className="text-base font-bold text-white">
                 {status === "waiting"
-                  ? role === "doctor" ? "Waiting for Patient to Join" : "Waiting for Doctor to Join"
+                  ? role === "doctor"
+                    ? "Waiting for Patient to Join"
+                    : "Waiting for Doctor to Join"
                   : status === "connecting"
-                  ? role === "doctor" ? "Connecting to Patient…" : "Connecting to Doctor…"
-                  : status === "device_unavailable"
-                  ? "Camera or microphone unavailable"
-                  : status === "disconnected" || status === "reconnecting"
-                  ? "Disconnected — trying to reconnect"
-                  : "Consultation ended"}
+                    ? role === "doctor"
+                      ? "Connecting to Patient…"
+                      : "Connecting to Doctor…"
+                    : status === "device_unavailable"
+                      ? "Camera or microphone unavailable"
+                      : status === "disconnected" || status === "reconnecting"
+                        ? "Disconnected — trying to reconnect"
+                        : "Consultation ended"}
               </h4>
               <p className="text-xs text-white/70 max-w-sm">
                 {role === "patient"
@@ -666,24 +802,33 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
                 <div className="w-full max-w-md mx-auto bg-black/40 backdrop-blur-md rounded-xl p-3 border border-white/10 text-left space-y-2.5 mt-2 shadow-lg">
                   <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
                     <span className="text-[11px] font-bold text-teal-300 uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">verified_user</span>
+                      <span className="material-symbols-outlined text-sm">
+                        verified_user
+                      </span>
                       Clinical Pre-Flight Check
                     </span>
                     <span className="text-[10px] text-white/70 font-mono">
-                      RTT: {networkLatency}ms &bull; {networkLatency < 100 ? "Healthy" : "High Latency"}
+                      RTT: {networkLatency}ms &bull;{" "}
+                      {networkLatency < 100 ? "Healthy" : "High Latency"}
                     </span>
                   </div>
 
                   {/* 3 Sensor Checks */}
                   <div className="grid grid-cols-3 gap-2">
                     {/* 1. Mic & Volume */}
-                    <div className={`p-2 rounded-lg border text-center space-y-1 ${
-                      audioVolume > 5 ? "bg-emerald-950/40 border-emerald-500/40" : "bg-white/5 border-white/10"
-                    }`}>
+                    <div
+                      className={`p-2 rounded-lg border text-center space-y-1 ${
+                        audioVolume > 5
+                          ? "bg-emerald-950/40 border-emerald-500/40"
+                          : "bg-white/5 border-white/10"
+                      }`}
+                    >
                       <span className="material-symbols-outlined text-base text-emerald-400">
                         {audioVolume > 5 ? "mic" : "mic_none"}
                       </span>
-                      <div className="text-[10px] font-semibold text-white truncate">Microphone</div>
+                      <div className="text-[10px] font-semibold text-white truncate">
+                        Microphone
+                      </div>
                       <div className="w-full bg-white/10 rounded-full h-1.5 overflow-hidden">
                         <div
                           className="h-1.5 bg-emerald-400 rounded-full transition-all duration-75"
@@ -693,16 +838,28 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
                     </div>
 
                     {/* 2. Lighting */}
-                    <div className={`p-2 rounded-lg border text-center space-y-1 ${
-                      lightingLevel === "good" ? "bg-teal-950/40 border-teal-500/40" : "bg-amber-950/40 border-amber-500/40"
-                    }`}>
+                    <div
+                      className={`p-2 rounded-lg border text-center space-y-1 ${
+                        lightingLevel === "good"
+                          ? "bg-teal-950/40 border-teal-500/40"
+                          : "bg-amber-950/40 border-amber-500/40"
+                      }`}
+                    >
                       <span className="material-symbols-outlined text-base text-teal-300">
-                        {lightingLevel === "good" ? "lightbulb" : "lightbulb_outline"}
+                        {lightingLevel === "good"
+                          ? "lightbulb"
+                          : "lightbulb_outline"}
                       </span>
-                      <div className="text-[10px] font-semibold text-white truncate">Lighting</div>
-                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full inline-block ${
-                        lightingLevel === "good" ? "text-teal-300 bg-teal-500/20" : "text-amber-300 bg-amber-500/20"
-                      }`}>
+                      <div className="text-[10px] font-semibold text-white truncate">
+                        Lighting
+                      </div>
+                      <span
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full inline-block ${
+                          lightingLevel === "good"
+                            ? "text-teal-300 bg-teal-500/20"
+                            : "text-amber-300 bg-amber-500/20"
+                        }`}
+                      >
                         {lightingLevel === "good" ? "Optimal" : "Dim Light"}
                       </span>
                     </div>
@@ -712,7 +869,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
                       <span className="material-symbols-outlined text-base text-sky-400">
                         network_check
                       </span>
-                      <div className="text-[10px] font-semibold text-white truncate">Bandwidth</div>
+                      <div className="text-[10px] font-semibold text-white truncate">
+                        Bandwidth
+                      </div>
                       <span className="text-[9px] font-bold text-sky-300 bg-sky-500/20 px-1.5 py-0.5 rounded-full inline-block">
                         {adaptiveLowBandwidth ? "360p Audio-1st" : "HD Video"}
                       </span>
@@ -722,7 +881,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
                   {/* Adaptive Mode Toggle */}
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[10px] text-white/70">
-                      {adaptiveLowBandwidth ? "Audio prioritized for weak network" : "Network ready for video call"}
+                      {adaptiveLowBandwidth
+                        ? "Audio prioritized for weak network"
+                        : "Network ready for video call"}
                     </span>
                     <button
                       type="button"
@@ -733,8 +894,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
                           : "bg-white/10 text-white/80 hover:bg-white/20 border border-white/10"
                       }`}
                     >
-                      <span className="material-symbols-outlined text-xs">speed</span>
-                      <span>{adaptiveLowBandwidth ? "Disable 360p Mode" : "Switch to 360p"}</span>
+                      <span className="material-symbols-outlined text-xs">
+                        speed
+                      </span>
+                      <span>
+                        {adaptiveLowBandwidth
+                          ? "Disable 360p Mode"
+                          : "Switch to 360p"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -744,7 +911,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
 
           {/* Bottom Left Badge */}
           <div className="absolute bottom-4 left-4 z-20 px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-sm text-white text-xs border border-white/10">
-            {role === "patient" ? "Remote: Clinician Video" : "Remote: Patient Video"}
+            {role === "patient"
+              ? "Remote: Clinician Video"
+              : "Remote: Patient Video"}
           </div>
 
           {/* Picture-in-Picture Local Self Camera (Bottom Right) */}
@@ -772,10 +941,32 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
       {audioOnlyAvailable && (
         <div className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">
           <p className="font-semibold">Camera unavailable</p>
-          <p className="mt-1">You can continue the consultation with audio only.</p>
+          <p className="mt-1">
+            You can continue the consultation with audio only.
+          </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={() => { setError(""); setStatus("connecting"); startRef.current?.(false); }} className="rounded-xl border border-[#25836F] px-4 py-2 text-xs font-bold text-[#25836F]">Retry Camera</button>
-            <button type="button" onClick={() => { setError(""); setStatus("connecting"); startRef.current?.(true); }} className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white">Continue audio only</button>
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setStatus("connecting");
+                startRef.current?.(false);
+              }}
+              className="rounded-xl border border-[#25836F] px-4 py-2 text-xs font-bold text-[#25836F]"
+            >
+              Retry Camera
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setStatus("connecting");
+                startRef.current?.(true);
+              }}
+              className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white"
+            >
+              Continue audio only
+            </button>
           </div>
         </div>
       )}
@@ -872,6 +1063,6 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation({
       )}
     </div>
   );
-})
+});
 
 export default WebRtcConsultation;

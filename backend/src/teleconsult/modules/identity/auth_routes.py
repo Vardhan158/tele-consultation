@@ -301,6 +301,7 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, str]:
         "status": "authenticated", "user_id": user["id"],
         "full_name": user.get("full_name", "User"), "email": user.get("email", ""),
         "role": user.get("role", "patient"),
+        "token": raw_token,
     }
 
 
@@ -334,7 +335,7 @@ async def verify_email(payload: VerifyEmailRequest, response: Response) -> dict[
     })
     response.set_cookie("teleconsult_session", raw_token, **session_cookie_options())
     doctor = await database["doctors"].find_one({"tenant_id": settings.default_tenant_id, "$or": [{"id": user["id"]}, {"user_id": user["id"]}]}) if user.get("role") == "doctor" else None
-    return {"status": "authenticated", "user_id": user["id"], "full_name": user["full_name"], "email": user["email"], "approval_status": doctor.get("approval_status", "pending") if doctor else "approved"}
+    return {"status": "authenticated", "user_id": user["id"], "full_name": user["full_name"], "email": user["email"], "approval_status": doctor.get("approval_status", "pending") if doctor else "approved", "token": raw_token}
 
 
 @router.get("/me")

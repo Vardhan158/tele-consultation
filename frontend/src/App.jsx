@@ -1,12 +1,10 @@
 import { Suspense, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { authApi, patientApi } from "./lib/api";
+import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
 import Layout from "./components/layout/Layout";
 import AuthScreen from "./components/auth/AuthScreen";
-import ServicesScreen from "./components/public/ServicesScreen";
 import LandingScreen from "./components/public/LandingScreen";
-import AboutUsScreen from "./components/public/AboutUsScreen";
-import FaqsScreen from "./components/public/FaqsScreen";
 import ContactScreen from "./components/public/ContactScreen";
 import DashboardScreen from "./components/screens/DashboardScreen";
 import FindDoctorsScreen from "./components/screens/FindDoctorsScreen";
@@ -101,7 +99,13 @@ function entryModeFromLocation() {
 }
 
 export default function App() {
-  return <Suspense fallback={null}><AppContent /></Suspense>;
+  const { pathname } = useLocation();
+  if (pathname === "/mobile-consultation") return <MobileConsultationRoom />;
+  return (
+    <Suspense fallback={null}>
+      <AppContent />
+    </Suspense>
+  );
 }
 
 function AppContent() {
@@ -110,14 +114,18 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState(() => tabFromLocation());
   const [navParams, setNavParams] = useState(null);
   const [authenticated, setAuthenticated] = useState(false);
-  const [authChecking, setAuthChecking] = useState(true);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [entryMode, setEntryMode] = useState(() => entryModeFromLocation());
   const [patient, setPatient] = useState(null);
   const [registeredDoctorEmail, setRegisteredDoctorEmail] = useState("");
 
   const refreshUser = async () => {
     try {
-      const result = await authApi.me();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const result = await authApi
+        .me({ signal: controller.signal })
+        .finally(() => clearTimeout(timeoutId));
       if (result?.authenticated) {
         setAuthenticated(true);
         let userState = { ...result };
@@ -147,12 +155,25 @@ function AppContent() {
       setAuthenticated(false);
       setPatient(null);
       return null;
+    } finally {
+      setCheckingAuth(false);
     }
   };
 
   useEffect(() => {
-    refreshUser().finally(() => setAuthChecking(false));
+    refreshUser();
   }, []);
+
+  if (checkingAuth) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#F0F5F7]">
+        <div className="flex flex-col items-center space-y-4">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#295255] border-t-transparent" />
+          <p className="text-sm font-medium text-[#577877]">Loading Kaizen Care...</p>
+        </div>
+      </div>
+    );
+  }
 
   const navigateEntry = (mode) => {
     const path =
@@ -174,11 +195,6 @@ function AppContent() {
     PUBLIC_PATHS[location.pathname] ||
     (PATH_TO_TAB[location.pathname] ? "login" : entryMode);
 
-  if (authChecking) return null;
-
-  if (location.pathname === "/services") return <ServicesScreen />;
-  if (location.pathname === "/about" || location.pathname === "/about-us") return <AboutUsScreen />;
-  if (location.pathname === "/faqs") return <FaqsScreen />;
   if (location.pathname === "/contact") return <ContactScreen />;
 
   if (!authenticated) {
@@ -260,13 +276,11 @@ function AppContent() {
   const isDoctor = patient?.role === "doctor";
 
   // Support Agent Dashboard View
-  if (patient?.role === "support" || (patient?.role === "clinic_admin" && location.pathname === "/support")) {
-    return (
-      <SupportDashboardScreen
-        user={patient}
-        onLogout={signOut}
-      />
-    );
+  if (
+    patient?.role === "support" ||
+    (patient?.role === "clinic_admin" && location.pathname === "/support")
+  ) {
+    return <SupportDashboardScreen user={patient} onLogout={signOut} />;
   }
 
   // Prevent clinician dashboard access until clinic approval is completed
@@ -281,7 +295,11 @@ function AppContent() {
   }
 
   const renderScreen = () => {
-    if (patient?.role === "secops" || patient?.role === "security_ops" || routedTab === "secops") {
+    if (
+      patient?.role === "secops" ||
+      patient?.role === "security_ops" ||
+      routedTab === "secops"
+    ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;
     }
     if (patient?.role === "clinic_admin") {
@@ -341,7 +359,13 @@ function AppContent() {
       case "follow-up":
         return <FollowUpCareScreen onNavigate={handleNavigate} />;
       case "my-insurance":
-        return <MyInsuranceScreen onNavigate={handleNavigate} patient={patient} navParams={navParams} />;
+        return (
+          <MyInsuranceScreen
+            onNavigate={handleNavigate}
+            patient={patient}
+            navParams={navParams}
+          />
+        );
       case "payments":
         return (
           <PaymentsScreen
@@ -358,7 +382,9 @@ function AppContent() {
         return (
           <ProfileScreen
             onNavigate={handleNavigate}
-            onUserUpdate={(updates) => setPatient((prev) => (prev ? { ...prev, ...updates } : prev))}
+            onUserUpdate={(updates) =>
+              setPatient((prev) => (prev ? { ...prev, ...updates } : prev))
+            }
           />
         );
       case "consent":

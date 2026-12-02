@@ -89,7 +89,8 @@ function ClinicianBrandPanel({ isRejected, onSignOut }) {
           <span>Authorized Clinic Governance</span>
         </div>
         <p className="text-xs text-[#F0F5F7]/75">
-          Clinical practice authorizations comply with Indian Telemedicine Practice Guidelines and Medical Council standards.
+          Clinical practice authorizations comply with Indian Telemedicine
+          Practice Guidelines and Medical Council standards.
         </p>
       </div>
 
@@ -98,7 +99,11 @@ function ClinicianBrandPanel({ isRejected, onSignOut }) {
   );
 }
 
-export default function DoctorPendingApprovalScreen({ patient, onRefresh, onSignOut }) {
+export default function DoctorPendingApprovalScreen({
+  patient,
+  onRefresh,
+  onSignOut,
+}) {
   const [checking, setChecking] = useState(false);
   const isRejected = patient?.approval_status === "rejected";
 
@@ -169,28 +174,39 @@ export default function DoctorPendingApprovalScreen({ patient, onRefresh, onSign
           {isRejected ? (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-3 text-xs text-red-950">
               <div className="flex items-center gap-2 font-bold text-red-900">
-                <span className="material-symbols-outlined text-base text-red-700">error</span>
+                <span className="material-symbols-outlined text-base text-red-700">
+                  error
+                </span>
                 <span>Administrative Decision Reason:</span>
               </div>
               <p className="rounded-lg bg-white p-3 border border-red-200 text-red-900 leading-relaxed font-mono text-[11px]">
-                {patient?.rejection_reason || "Medical credentials could not be verified by clinic administration."}
+                {patient?.rejection_reason ||
+                  "Medical credentials could not be verified by clinic administration."}
               </p>
               <p className="text-[11px] text-red-800/90 leading-relaxed">
-                If you believe this decision was made in error or wish to provide updated certificates, please contact clinic administration or email <strong>support@kaizencare.com</strong>.
+                If you believe this decision was made in error or wish to
+                provide updated certificates, please contact clinic
+                administration or email <strong>support@kaizencare.com</strong>.
               </p>
             </div>
           ) : (
             <div className="rounded-xl border border-[#577877]/20 bg-[#F0F5F7]/60 p-4 space-y-3 text-xs text-[#162623]">
               <div className="flex items-center gap-2.5 font-medium">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-600 text-white text-[10px]">✓</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-600 text-white text-[10px]">
+                  ✓
+                </span>
                 <span>Email verification complete</span>
               </div>
               <div className="flex items-center gap-2.5 font-medium text-[#25836F]">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-white text-[10px]">⏳</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-white text-[10px]">
+                  ⏳
+                </span>
                 <span>Clinic Administrator review in progress</span>
               </div>
               <div className="flex items-center gap-2.5 text-[#577877]">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#577877]/20 text-[10px]">🔒</span>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#577877]/20 text-[10px]">
+                  🔒
+                </span>
                 <span>Consultation workspace locked until approval</span>
               </div>
             </div>
@@ -204,7 +220,9 @@ export default function DoctorPendingApprovalScreen({ patient, onRefresh, onSign
                 disabled={checking}
                 className="w-full rounded-xl bg-[#25836F] py-3 text-xs font-bold text-white shadow transition hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
               >
-                {checking ? "Checking Approval Status…" : "Check Approval Status"}
+                {checking
+                  ? "Checking Approval Status…"
+                  : "Check Approval Status"}
               </button>
             )}
 

@@ -48,10 +48,18 @@ export default function SupportStaffManagementTab() {
       await supportStaffApi.create(formData);
       addToast("Support staff account created successfully!", "success");
       setShowAddModal(false);
-      setFormData({ full_name: "", email: "", mobile_number: "", password: "" });
+      setFormData({
+        full_name: "",
+        email: "",
+        mobile_number: "",
+        password: "",
+      });
       loadStaff();
     } catch (err) {
-      addToast(err.message || "Failed to create support staff account", "error");
+      addToast(
+        err.message || "Failed to create support staff account",
+        "error",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -61,7 +69,10 @@ export default function SupportStaffManagementTab() {
     const newActive = !user.active;
     try {
       await supportStaffApi.update(user.id, { active: newActive });
-      addToast(`Support staff account ${newActive ? "activated" : "deactivated"}`, "success");
+      addToast(
+        `Support staff account ${newActive ? "activated" : "deactivated"}`,
+        "success",
+      );
       loadStaff();
     } catch (err) {
       addToast(err.message || "Failed to update account status", "error");
@@ -75,7 +86,9 @@ export default function SupportStaffManagementTab() {
       return;
     }
     try {
-      await supportStaffApi.update(passwordModalUser.id, { password: newPassword });
+      await supportStaffApi.update(passwordModalUser.id, {
+        password: newPassword,
+      });
       addToast("Password reset successfully", "success");
       setPasswordModalUser(null);
       setNewPassword("");
@@ -85,7 +98,12 @@ export default function SupportStaffManagementTab() {
   };
 
   const handleDelete = async (userId) => {
-    if (!window.confirm("Are you sure you want to remove this support staff account?")) return;
+    if (
+      !window.confirm(
+        "Are you sure you want to remove this support staff account?",
+      )
+    )
+      return;
     try {
       await supportStaffApi.delete(userId);
       addToast("Support staff account deleted", "success");
@@ -101,11 +119,14 @@ export default function SupportStaffManagementTab() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-xs">
         <div>
           <h2 className="text-xl font-bold text-zinc-900 tracking-tight flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#1A7D67]">support_agent</span>
+            <span className="material-symbols-outlined text-[#1A7D67]">
+              support_agent
+            </span>
             Support Staff Management
           </h2>
           <p className="text-sm text-zinc-500 mt-1">
-            Create and manage support agent credentials to allow platform support access for your clinic.
+            Create and manage support agent credentials to allow platform
+            support access for your clinic.
           </p>
         </div>
         <button
@@ -122,17 +143,24 @@ export default function SupportStaffManagementTab() {
       <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-xs overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-zinc-500 flex flex-col items-center gap-3">
-            <span className="material-symbols-outlined text-3xl animate-spin text-[#1A7D67]">progress_activity</span>
+            <span className="material-symbols-outlined text-3xl animate-spin text-[#1A7D67]">
+              progress_activity
+            </span>
             <p className="text-sm font-medium">Loading support staff list…</p>
           </div>
         ) : staffList.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <div className="size-12 rounded-full bg-[#EEF6F3] text-[#1A7D67] flex items-center justify-center mx-auto">
-              <span className="material-symbols-outlined text-2xl">headset_mic</span>
+              <span className="material-symbols-outlined text-2xl">
+                headset_mic
+              </span>
             </div>
-            <h3 className="text-base font-bold text-zinc-800">No Support Staff Accounts</h3>
+            <h3 className="text-base font-bold text-zinc-800">
+              No Support Staff Accounts
+            </h3>
             <p className="text-sm text-zinc-500 max-w-md mx-auto">
-              You haven&apos;t created any support agent accounts yet. Click below to add staff access for your clinic.
+              You haven&apos;t created any support agent accounts yet. Click
+              below to add staff access for your clinic.
             </p>
             <button
               type="button"
@@ -158,14 +186,19 @@ export default function SupportStaffManagementTab() {
               </thead>
               <tbody className="divide-y divide-zinc-100 text-zinc-700">
                 {staffList.map((user) => (
-                  <tr key={user.id} className="hover:bg-[#F9FBFA] transition-colors">
+                  <tr
+                    key={user.id}
+                    className="hover:bg-[#F9FBFA] transition-colors"
+                  >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="size-10 rounded-full bg-[#EEF6F3] text-[#1A7D67] font-bold flex items-center justify-center shrink-0">
                           {user.full_name?.charAt(0).toUpperCase() || "S"}
                         </div>
                         <div>
-                          <p className="font-semibold text-zinc-900">{user.full_name}</p>
+                          <p className="font-semibold text-zinc-900">
+                            {user.full_name}
+                          </p>
                           <p className="text-xs text-zinc-500">{user.email}</p>
                         </div>
                       </div>
@@ -175,7 +208,9 @@ export default function SupportStaffManagementTab() {
                     </td>
                     <td className="px-6 py-4">
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 border border-emerald-200">
-                        <span className="material-symbols-outlined text-xs">support_agent</span>
+                        <span className="material-symbols-outlined text-xs">
+                          support_agent
+                        </span>
                         Support Agent
                       </span>
                     </td>
@@ -193,14 +228,20 @@ export default function SupportStaffManagementTab() {
                       )}
                     </td>
                     <td className="px-6 py-4 text-xs text-zinc-500">
-                      {user.created_at ? new Date(user.created_at).toLocaleDateString() : "—"}
+                      {user.created_at
+                        ? new Date(user.created_at).toLocaleDateString()
+                        : "—"}
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(user)}
-                          title={user.active !== false ? "Deactivate Account" : "Activate Account"}
+                          title={
+                            user.active !== false
+                              ? "Deactivate Account"
+                              : "Activate Account"
+                          }
                           className={`p-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
                             user.active !== false
                               ? "text-amber-600 hover:bg-amber-50"
@@ -217,7 +258,9 @@ export default function SupportStaffManagementTab() {
                           title="Reset Password"
                           className="p-1.5 rounded-lg text-zinc-600 hover:bg-zinc-100 transition cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-lg">key</span>
+                          <span className="material-symbols-outlined text-lg">
+                            key
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -225,7 +268,9 @@ export default function SupportStaffManagementTab() {
                           title="Delete Account"
                           className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 transition cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-lg">delete</span>
+                          <span className="material-symbols-outlined text-lg">
+                            delete
+                          </span>
                         </button>
                       </div>
                     </td>
@@ -243,8 +288,12 @@ export default function SupportStaffManagementTab() {
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-zinc-200 space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
               <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-[#1A7D67] text-2xl">person_add</span>
-                <h3 className="text-lg font-bold text-zinc-900">Create Support Agent</h3>
+                <span className="material-symbols-outlined text-[#1A7D67] text-2xl">
+                  person_add
+                </span>
+                <h3 className="text-lg font-bold text-zinc-900">
+                  Create Support Agent
+                </h3>
               </div>
               <button
                 type="button"
@@ -264,7 +313,9 @@ export default function SupportStaffManagementTab() {
                   type="text"
                   required
                   value={formData.full_name}
-                  onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, full_name: e.target.value })
+                  }
                   placeholder="e.g. Alex Morgan"
                   className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
                 />
@@ -278,7 +329,9 @@ export default function SupportStaffManagementTab() {
                   type="email"
                   required
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, email: e.target.value })
+                  }
                   placeholder="e.g. alex.support@clinic.com"
                   className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
                 />
@@ -291,7 +344,9 @@ export default function SupportStaffManagementTab() {
                 <input
                   type="tel"
                   value={formData.mobile_number}
-                  onChange={(e) => setFormData({ ...formData, mobile_number: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, mobile_number: e.target.value })
+                  }
                   placeholder="e.g. +1 555-0192"
                   className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
                 />
@@ -306,7 +361,9 @@ export default function SupportStaffManagementTab() {
                   required
                   minLength={6}
                   value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, password: e.target.value })
+                  }
                   placeholder="Minimum 6 characters"
                   className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
                 />

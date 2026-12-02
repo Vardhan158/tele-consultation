@@ -102,18 +102,28 @@ const DEFAULT_DOCUMENTS = [
 const formatConsentTitle = (consentType) => {
   if (!consentType) return "Consent Directive";
   const typeLower = String(consentType).toLowerCase();
-  if (typeLower === "teleconsultation" || typeLower === "telehealth" || typeLower === "treatment") {
+  if (
+    typeLower === "teleconsultation" ||
+    typeLower === "telehealth" ||
+    typeLower === "treatment"
+  ) {
     return "Teleconsultation Consent";
   }
   if (typeLower === "health_data_privacy" || typeLower === "privacy_notice") {
     return "Health Data Privacy Consent";
   }
-  if (typeLower === "medical_record_sharing" || typeLower === "optional_data_processing") {
+  if (
+    typeLower === "medical_record_sharing" ||
+    typeLower === "optional_data_processing"
+  ) {
     return "Medical Record Sharing Consent";
   }
   if (typeLower === "reminders") return "Appointment & Follow-up Reminders";
-  if (typeLower === "communication_preferences") return "Communication Preferences & Updates";
-  return consentType.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+  if (typeLower === "communication_preferences")
+    return "Communication Preferences & Updates";
+  return consentType
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (l) => l.toUpperCase());
 };
 
 const getFormattedTimestamp = (dtInput) => {
@@ -134,7 +144,9 @@ export default function ConsentScreen({ onNavigate }) {
   const [documents, setDocuments] = useState(DEFAULT_DOCUMENTS);
   const [consents, setConsents] = useState([]);
   const [activity, setActivity] = useState([]);
-  const [lastSaved, setLastSaved] = useState(() => getFormattedTimestamp(new Date()));
+  const [lastSaved, setLastSaved] = useState(() =>
+    getFormattedTimestamp(new Date()),
+  );
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [withdrawalPendingTarget, setWithdrawalPendingTarget] = useState(null);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
@@ -156,12 +168,14 @@ export default function ConsentScreen({ onNavigate }) {
 
   const fetchConsents = async () => {
     try {
-      const [docsRes, consentsRes, historyRes, granularRes] = await Promise.all([
-        patientApi.consentDocuments().catch(() => DEFAULT_DOCUMENTS),
-        patientApi.consents().catch(() => []),
-        patientApi.consentHistory().catch(() => []),
-        patientApi.getGranularConsents().catch(() => []),
-      ]);
+      const [docsRes, consentsRes, historyRes, granularRes] = await Promise.all(
+        [
+          patientApi.consentDocuments().catch(() => DEFAULT_DOCUMENTS),
+          patientApi.consents().catch(() => []),
+          patientApi.consentHistory().catch(() => []),
+          patientApi.getGranularConsents().catch(() => []),
+        ],
+      );
 
       if (Array.isArray(docsRes) && docsRes.length > 0) {
         setDocuments(docsRes);
@@ -173,7 +187,9 @@ export default function ConsentScreen({ onNavigate }) {
 
       if (consentsList.length > 0) {
         const latest = consentsList[0];
-        setLastSaved(getFormattedTimestamp(latest.granted_at || latest.created_at));
+        setLastSaved(
+          getFormattedTimestamp(latest.granted_at || latest.created_at),
+        );
       } else {
         setLastSaved(getFormattedTimestamp(new Date()));
       }
@@ -241,7 +257,9 @@ export default function ConsentScreen({ onNavigate }) {
         isGranted,
         dbId: found.id,
         version: found.version || "v2.1",
-        statusText: isGranted ? `Granted · ${dateStr}` : `Withdrawn · ${dateStr}`,
+        statusText: isGranted
+          ? `Granted · ${dateStr}`
+          : `Withdrawn · ${dateStr}`,
         timestamp: found.granted_at,
         withdrawnAt: found.withdrawn_at,
       };
@@ -309,8 +327,12 @@ export default function ConsentScreen({ onNavigate }) {
           `• ${doc.title} (${doc.category === "essential" ? "Essential Clinical Care" : "Optional Authorization"})`,
           `  Status: ${s.isGranted ? "Granted" : "Withdrawn"} (${s.statusText})`,
           `  Version: ${doc.version || "v2.1"} · Effective Date: ${doc.effective_date || "2026-01-01"}`,
-          s.timestamp ? `  Granted Timestamp: ${new Date(s.timestamp).toISOString()}` : "",
-          s.withdrawnAt ? `  Withdrawn Timestamp: ${new Date(s.withdrawnAt).toISOString()}` : "",
+          s.timestamp
+            ? `  Granted Timestamp: ${new Date(s.timestamp).toISOString()}`
+            : "",
+          s.withdrawnAt
+            ? `  Withdrawn Timestamp: ${new Date(s.withdrawnAt).toISOString()}`
+            : "",
         ]
           .filter(Boolean)
           .join("\n");
@@ -320,7 +342,10 @@ export default function ConsentScreen({ onNavigate }) {
       activity.length === 0
         ? "No historical activity recorded."
         : activity
-            .map((a) => `[${a.datetime}] ${a.permission} - ${a.change} (${a.version}) via ${a.source}`)
+            .map(
+              (a) =>
+                `[${a.datetime}] ${a.permission} - ${a.change} (${a.version}) via ${a.source}`,
+            )
             .join("\n"),
       "----------------------------------------------------------------------",
       "All patient consent modifications are stored in the MongoDB audit ledger.",
@@ -357,13 +382,18 @@ export default function ConsentScreen({ onNavigate }) {
       };
       await patientApi.createGranularConsent({
         purpose_code: newPurposeCode,
-        purpose_description: descriptions[newPurposeCode] || "Clinical Data Processing",
-        grantee_name: newGranteeName.trim() || "Treating Physician / Clinic Staff",
-        grantee_entity: newGranteeEntity.trim() || "Kaizen Teleconsultation Network",
+        purpose_description:
+          descriptions[newPurposeCode] || "Clinical Data Processing",
+        grantee_name:
+          newGranteeName.trim() || "Treating Physician / Clinic Staff",
+        grantee_entity:
+          newGranteeEntity.trim() || "Kaizen Teleconsultation Network",
         data_scopes: newDataScopes,
         validity_days: parseInt(newValidityDays, 10) || 30,
       });
-      setToastMessage("Purpose-bound consent directive authorized and recorded.");
+      setToastMessage(
+        "Purpose-bound consent directive authorized and recorded.",
+      );
       setShowNewConsentModal(false);
       setNewGranteeName("");
       setNewGranteeEntity("");
@@ -392,9 +422,7 @@ export default function ConsentScreen({ onNavigate }) {
 
   const toggleDataScope = (scope) => {
     setNewDataScopes((prev) =>
-      prev.includes(scope)
-        ? prev.filter((s) => s !== scope)
-        : [...prev, scope],
+      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope],
     );
   };
 
@@ -408,7 +436,9 @@ export default function ConsentScreen({ onNavigate }) {
         {toastMessage && (
           <div className="p-3.5 rounded-xl bg-white border border-[#25836F]/30 shadow-sm flex items-center justify-between text-xs text-[#25836F] font-semibold animate-in fade-in duration-200">
             <span className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-base">check_circle</span>
+              <span className="material-symbols-outlined text-base">
+                check_circle
+              </span>
               {toastMessage}
             </span>
             <button
@@ -428,7 +458,8 @@ export default function ConsentScreen({ onNavigate }) {
               Your data. Your choices.
             </h1>
             <p className="mt-1.5 text-sm text-[#577877]">
-              Understand and manage how your health information is used and shared.
+              Understand and manage how your health information is used and
+              shared.
             </p>
           </div>
 
@@ -454,7 +485,8 @@ export default function ConsentScreen({ onNavigate }) {
               Your preferences are up to date
             </p>
             <p className="text-[#577877] mt-0.5">
-              Last saved {lastSaved}. You can change optional choices or review full consent documents at any time.
+              Last saved {lastSaved}. You can change optional choices or review
+              full consent documents at any time.
             </p>
           </div>
         </div>
@@ -475,7 +507,8 @@ export default function ConsentScreen({ onNavigate }) {
                   </span>
                 </div>
                 <p className="text-xs text-[#577877] mt-1 leading-relaxed">
-                  Required authorizations for conducting video appointments, clinical diagnoses, and delivering electronic prescriptions.
+                  Required authorizations for conducting video appointments,
+                  clinical diagnoses, and delivering electronic prescriptions.
                 </p>
               </div>
 
@@ -517,7 +550,9 @@ export default function ConsentScreen({ onNavigate }) {
                             className="text-xs font-semibold text-[#25836F] hover:underline flex items-center gap-1 cursor-pointer"
                           >
                             <span>Read full document</span>
-                            <span className="material-symbols-outlined text-xs">open_in_new</span>
+                            <span className="material-symbols-outlined text-xs">
+                              open_in_new
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -558,7 +593,9 @@ export default function ConsentScreen({ onNavigate }) {
                   </span>
                 </div>
                 <p className="text-xs text-[#577877] mt-1 leading-relaxed">
-                  Decide whether to share past diagnostic documents with your care team. Optional choices never affect your access to essential medical consultations.
+                  Decide whether to share past diagnostic documents with your
+                  care team. Optional choices never affect your access to
+                  essential medical consultations.
                 </p>
               </div>
 
@@ -600,7 +637,9 @@ export default function ConsentScreen({ onNavigate }) {
                             className="text-xs font-semibold text-[#25836F] hover:underline flex items-center gap-1 cursor-pointer"
                           >
                             <span>Read full document</span>
-                            <span className="material-symbols-outlined text-xs">open_in_new</span>
+                            <span className="material-symbols-outlined text-xs">
+                              open_in_new
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -644,12 +683,14 @@ export default function ConsentScreen({ onNavigate }) {
               </div>
 
               <p className="text-xs text-[#577877] leading-relaxed">
-                Withdrawing optional record sharing does not affect access to your
-                ongoing clinical care or doctor consultations.
+                Withdrawing optional record sharing does not affect access to
+                your ongoing clinical care or doctor consultations.
               </p>
 
               <p className="text-xs text-[#577877] leading-relaxed">
-                Essential clinical consultation notes and issued prescriptions are retained in accordance with healthcare record retention guidelines.
+                Essential clinical consultation notes and issued prescriptions
+                are retained in accordance with healthcare record retention
+                guidelines.
               </p>
 
               <div className="pt-2 space-y-3">
@@ -680,7 +721,9 @@ export default function ConsentScreen({ onNavigate }) {
                   Before your next video visit
                 </p>
                 <p className="text-[#577877] leading-relaxed">
-                  Active teleconsultation consent is required for remote consultations. You can review the full clinical consent terms at any time.
+                  Active teleconsultation consent is required for remote
+                  consultations. You can review the full clinical consent terms
+                  at any time.
                 </p>
               </div>
             </div>
@@ -700,7 +743,9 @@ export default function ConsentScreen({ onNavigate }) {
                 </span>
               </div>
               <p className="text-xs text-[#577877] mt-1 leading-relaxed">
-                Purpose-specific digital consent artifacts controlling health data sharing by purpose, authorized recipient, and strict time limits.
+                Purpose-specific digital consent artifacts controlling health
+                data sharing by purpose, authorized recipient, and strict time
+                limits.
               </p>
             </div>
 
@@ -709,31 +754,51 @@ export default function ConsentScreen({ onNavigate }) {
               onClick={() => setShowNewConsentModal(true)}
               className="btn-primary !px-4 !py-2.5 text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base">add_moderator</span>
+              <span className="material-symbols-outlined text-base">
+                add_moderator
+              </span>
               <span>+ Authorize Purpose</span>
             </button>
           </div>
 
           {granularConsents.length === 0 ? (
             <div className="p-8 text-center text-[#577877] text-xs font-medium bg-[#F8FAFB] rounded-xl border border-dashed border-[#577877]/20 space-y-2">
-              <span className="material-symbols-outlined text-3xl text-[#25836F]">verified_user</span>
-              <p className="font-bold text-[#162623]">No active purpose-bound directives.</p>
+              <span className="material-symbols-outlined text-3xl text-[#25836F]">
+                verified_user
+              </span>
+              <p className="font-bold text-[#162623]">
+                No active purpose-bound directives.
+              </p>
               <p className="max-w-md mx-auto">
-                Authorize specific clinicians, TPA insurers, or labs to access designated health data categories under explicit validity windows.
+                Authorize specific clinicians, TPA insurers, or labs to access
+                designated health data categories under explicit validity
+                windows.
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {granularConsents.map((item) => {
                 const isActive = item.status === "active";
-                const dtStart = item.valid_from ? new Date(item.valid_from) : new Date();
-                const dtEnd = item.valid_to ? new Date(item.valid_to) : new Date();
+                const dtStart = item.valid_from
+                  ? new Date(item.valid_from)
+                  : new Date();
+                const dtEnd = item.valid_to
+                  ? new Date(item.valid_to)
+                  : new Date();
 
-                let purposeBadgeClass = "bg-teal-50 text-teal-800 border-teal-200";
-                if (item.purpose_code === "EMERGENCY") purposeBadgeClass = "bg-rose-50 text-rose-800 border-rose-200";
-                else if (item.purpose_code === "CLAIM") purposeBadgeClass = "bg-purple-50 text-purple-800 border-purple-200";
-                else if (item.purpose_code === "LAB") purposeBadgeClass = "bg-amber-50 text-amber-800 border-amber-200";
-                else if (item.purpose_code === "RESEARCH") purposeBadgeClass = "bg-sky-50 text-sky-800 border-sky-200";
+                let purposeBadgeClass =
+                  "bg-teal-50 text-teal-800 border-teal-200";
+                if (item.purpose_code === "EMERGENCY")
+                  purposeBadgeClass =
+                    "bg-rose-50 text-rose-800 border-rose-200";
+                else if (item.purpose_code === "CLAIM")
+                  purposeBadgeClass =
+                    "bg-purple-50 text-purple-800 border-purple-200";
+                else if (item.purpose_code === "LAB")
+                  purposeBadgeClass =
+                    "bg-amber-50 text-amber-800 border-amber-200";
+                else if (item.purpose_code === "RESEARCH")
+                  purposeBadgeClass = "bg-sky-50 text-sky-800 border-sky-200";
 
                 return (
                   <div
@@ -747,7 +812,9 @@ export default function ConsentScreen({ onNavigate }) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border ${purposeBadgeClass}`}>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border ${purposeBadgeClass}`}
+                          >
                             {item.purpose_code} · {item.purpose_description}
                           </span>
                           <span
@@ -781,7 +848,9 @@ export default function ConsentScreen({ onNavigate }) {
 
                     {/* Authorized Scopes */}
                     <div className="space-y-1">
-                      <span className="text-[11px] text-[#577877] font-semibold">Authorized Data Scopes:</span>
+                      <span className="text-[11px] text-[#577877] font-semibold">
+                        Authorized Data Scopes:
+                      </span>
                       <div className="flex flex-wrap gap-1.5">
                         {item.data_scopes.map((scope, idx) => (
                           <span
@@ -797,10 +866,23 @@ export default function ConsentScreen({ onNavigate }) {
                     {/* ABDM Artifact Hash & Validity */}
                     <div className="pt-2 border-t border-[#577877]/10 flex flex-col sm:flex-row sm:items-center sm:justify-between text-[11px] text-[#577877] gap-1">
                       <span className="font-mono text-[10px] text-[#25836F]">
-                        ID: {item.abdm_artifact_id ? `${item.abdm_artifact_id.slice(0, 16)}…` : "Generated"}
+                        ID:{" "}
+                        {item.abdm_artifact_id
+                          ? `${item.abdm_artifact_id.slice(0, 16)}…`
+                          : "Generated"}
                       </span>
                       <span>
-                        Valid: {dtStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – {dtEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                        Valid:{" "}
+                        {dtStart.toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                        })}{" "}
+                        –{" "}
+                        {dtEnd.toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
                       </span>
                     </div>
 
@@ -820,9 +902,12 @@ export default function ConsentScreen({ onNavigate }) {
         <div className="care-card p-7 sm:p-8 space-y-5 bg-white rounded-2xl border border-[#577877]/15">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div>
-              <h2 className="text-lg font-bold text-[#162623]">Consent activity history</h2>
+              <h2 className="text-lg font-bold text-[#162623]">
+                Consent activity history
+              </h2>
               <p className="text-xs text-[#577877] mt-0.5">
-                Dynamically retrieved audit trail of your consent decisions from the secure database.
+                Dynamically retrieved audit trail of your consent decisions from
+                the secure database.
               </p>
             </div>
             <span className="text-[11px] font-semibold text-[#577877] bg-[#F0F5F7] px-3 py-1 rounded-full">
@@ -917,8 +1002,11 @@ export default function ConsentScreen({ onNavigate }) {
                   </span>
                 </div>
                 <p className="text-xs text-[#577877]">
-                  Effective: {selectedDoc.effective_date || "January 1, 2026"} · Category:{" "}
-                  {selectedDoc.category === "essential" ? "Essential Clinical Care" : "Optional Authorization"}
+                  Effective: {selectedDoc.effective_date || "January 1, 2026"} ·
+                  Category:{" "}
+                  {selectedDoc.category === "essential"
+                    ? "Essential Clinical Care"
+                    : "Optional Authorization"}
                 </p>
               </div>
               <button
@@ -933,7 +1021,8 @@ export default function ConsentScreen({ onNavigate }) {
             {/* Document Content Scroll */}
             <div className="overflow-y-auto space-y-4 pr-1 text-xs text-[#162623] leading-relaxed flex-1">
               <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 text-[#577877]">
-                <strong className="text-[#162623]">Summary:</strong> {selectedDoc.summary}
+                <strong className="text-[#162623]">Summary:</strong>{" "}
+                {selectedDoc.summary}
               </div>
 
               {selectedDoc.sections?.map((sec, idx) => (
@@ -941,9 +1030,7 @@ export default function ConsentScreen({ onNavigate }) {
                   <h4 className="text-xs font-bold text-[#162623]">
                     {sec.heading}
                   </h4>
-                  <p className="text-[#577877] leading-relaxed">
-                    {sec.body}
-                  </p>
+                  <p className="text-[#577877] leading-relaxed">{sec.body}</p>
                 </div>
               ))}
             </div>
@@ -1015,14 +1102,17 @@ export default function ConsentScreen({ onNavigate }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#162623]/60 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="w-full max-w-md rounded-2xl bg-white border border-[#577877]/20 p-6 sm:p-7 shadow-2xl space-y-4">
             <div className="flex items-center gap-3 text-amber-600 pb-2 border-b border-[#577877]/15">
-              <span className="material-symbols-outlined text-2xl">warning</span>
+              <span className="material-symbols-outlined text-2xl">
+                warning
+              </span>
               <h3 className="text-base font-bold text-[#162623]">
                 Withdraw Essential Clinical Consent?
               </h3>
             </div>
 
             <p className="text-xs text-[#577877] leading-relaxed">
-              <strong>{withdrawalPendingTarget.title}</strong> is essential for clinical operations.
+              <strong>{withdrawalPendingTarget.title}</strong> is essential for
+              clinical operations.
               {withdrawalPendingTarget.consent_type === "teleconsultation"
                 ? " Active teleconsultation consent is required to participate in upcoming video doctor consultations. Withdrawing will prevent upcoming teleconsultations until re-enabled."
                 : " Health data privacy consent is required for physicians to process diagnostic notes and issue authentic electronic prescriptions."}
@@ -1077,26 +1167,30 @@ export default function ConsentScreen({ onNavigate }) {
 
             <div className="space-y-3 text-xs text-[#577877] leading-relaxed max-h-72 overflow-y-auto pr-1">
               <p>
-                <strong>1. Data Protection &amp; Confidentiality:</strong> Your health
-                information is protected using strict authentication, encrypted web transport
-                (HTTPS), and access controls. Medical notes and visit summaries are accessible
-                strictly to you and licensed healthcare professionals participating in your care.
+                <strong>1. Data Protection &amp; Confidentiality:</strong> Your
+                health information is protected using strict authentication,
+                encrypted web transport (HTTPS), and access controls. Medical
+                notes and visit summaries are accessible strictly to you and
+                licensed healthcare professionals participating in your care.
               </p>
               <p>
-                <strong>2. Teleconsultations &amp; Video Streams:</strong> Video appointments
-                take place in private, real-time sessions. Consultation audio and video streams
-                are never recorded without explicit, advance notice and mutual consent.
+                <strong>2. Teleconsultations &amp; Video Streams:</strong> Video
+                appointments take place in private, real-time sessions.
+                Consultation audio and video streams are never recorded without
+                explicit, advance notice and mutual consent.
               </p>
               <p>
-                <strong>3. Essential Care vs. Optional Sharing:</strong> Optional authorizations,
-                such as sharing past diagnostic lab panels with consulting specialists, can be
-                freely granted or withdrawn at any time without restricting your access to essential
-                doctor consultations.
+                <strong>3. Essential Care vs. Optional Sharing:</strong>{" "}
+                Optional authorizations, such as sharing past diagnostic lab
+                panels with consulting specialists, can be freely granted or
+                withdrawn at any time without restricting your access to
+                essential doctor consultations.
               </p>
               <p>
-                <strong>4. Clinical Record Retention:</strong> In accordance with medical record
-                guidelines, consultation summaries and issued electronic prescriptions are
-                retained for the clinical duration required for your ongoing patient safety.
+                <strong>4. Clinical Record Retention:</strong> In accordance
+                with medical record guidelines, consultation summaries and
+                issued electronic prescriptions are retained for the clinical
+                duration required for your ongoing patient safety.
               </p>
             </div>
 
@@ -1140,7 +1234,10 @@ export default function ConsentScreen({ onNavigate }) {
               </button>
             </div>
 
-            <form onSubmit={handleCreateGranularConsent} className="space-y-4 text-xs">
+            <form
+              onSubmit={handleCreateGranularConsent}
+              className="space-y-4 text-xs"
+            >
               {/* Purpose Code Selection */}
               <div className="space-y-1.5">
                 <label className="font-bold text-[#162623]">
@@ -1151,11 +1248,21 @@ export default function ConsentScreen({ onNavigate }) {
                   onChange={(e) => setNewPurposeCode(e.target.value)}
                   className="w-full rounded-xl border border-[#577877]/30 bg-white px-3 py-2 text-xs text-[#162623] focus:border-[#25836F] focus:outline-none"
                 >
-                  <option value="CARE">Direct Clinical Care &amp; Teleconsultation (CARE)</option>
-                  <option value="EMERGENCY">Emergency Trauma &amp; Paramedic Access (EMERGENCY)</option>
-                  <option value="CLAIM">TPA &amp; Insurance Claim Adjudication (CLAIM)</option>
-                  <option value="LAB">Diagnostic Laboratory Testing &amp; Panels (LAB)</option>
-                  <option value="RESEARCH">Anonymized Clinical Research (RESEARCH)</option>
+                  <option value="CARE">
+                    Direct Clinical Care &amp; Teleconsultation (CARE)
+                  </option>
+                  <option value="EMERGENCY">
+                    Emergency Trauma &amp; Paramedic Access (EMERGENCY)
+                  </option>
+                  <option value="CLAIM">
+                    TPA &amp; Insurance Claim Adjudication (CLAIM)
+                  </option>
+                  <option value="LAB">
+                    Diagnostic Laboratory Testing &amp; Panels (LAB)
+                  </option>
+                  <option value="RESEARCH">
+                    Anonymized Clinical Research (RESEARCH)
+                  </option>
                 </select>
               </div>
 
@@ -1196,7 +1303,10 @@ export default function ConsentScreen({ onNavigate }) {
                   {[
                     { id: "OPD_CONSULT", label: "Consultation Notes" },
                     { id: "PRESCRIPTIONS", label: "e-Prescriptions" },
-                    { id: "DIAGNOSTIC_REPORTS", label: "Lab / Diagnostic Reports" },
+                    {
+                      id: "DIAGNOSTIC_REPORTS",
+                      label: "Lab / Diagnostic Reports",
+                    },
                     { id: "VITALS_HISTORY", label: "Longitudinal Vitals" },
                   ].map((scope) => (
                     <label
@@ -1237,7 +1347,9 @@ export default function ConsentScreen({ onNavigate }) {
 
               {/* ABDM Statutory Notice */}
               <div className="p-3 bg-[#E8F3F3] border border-[#25836F]/20 rounded-xl text-[11px] text-[#577877] space-y-1 leading-relaxed">
-                <strong className="text-[#162623]">Digital Governance:</strong> A cryptographic ABDM artifact hash will be generated. You can revoke this authorization at any time with immediate effect.
+                <strong className="text-[#162623]">Digital Governance:</strong>{" "}
+                A cryptographic ABDM artifact hash will be generated. You can
+                revoke this authorization at any time with immediate effect.
               </div>
 
               <div className="pt-2 flex justify-end gap-2.5">
@@ -1253,7 +1365,9 @@ export default function ConsentScreen({ onNavigate }) {
                   disabled={isSubmittingGranular || newDataScopes.length === 0}
                   className="btn-primary text-xs !py-2 !px-5 cursor-pointer disabled:opacity-50"
                 >
-                  {isSubmittingGranular ? "Authorizing…" : "Authorize & Sign Directive"}
+                  {isSubmittingGranular
+                    ? "Authorizing…"
+                    : "Authorize & Sign Directive"}
                 </button>
               </div>
             </form>

@@ -2,7 +2,10 @@ import { useState } from "react";
 import InsuranceClaimsTab from "./InsuranceClaimsTab";
 import InsuranceProvidersTab from "./InsuranceProvidersTab";
 
-export default function InsuranceManagementTab({ defaultSubTab = "claims", initialClaimId = null }) {
+export default function InsuranceManagementTab({
+  defaultSubTab = "claims",
+  initialClaimId = null,
+}) {
   const [activeSubTab, setActiveSubTab] = useState(defaultSubTab);
 
   return (
@@ -18,7 +21,9 @@ export default function InsuranceManagementTab({ defaultSubTab = "claims", initi
               : "bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50"
           }`}
         >
-          <span className="material-symbols-outlined text-base">fact_check</span>
+          <span className="material-symbols-outlined text-base">
+            fact_check
+          </span>
           <span>Insurance Claims Verification</span>
         </button>
 

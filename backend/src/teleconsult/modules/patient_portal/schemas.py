@@ -26,9 +26,11 @@ class PatientCreate(BaseModel):
         return v
 
 
-class PatientResponse(PatientCreate):
+class PatientResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
+    full_name: str | None = "Patient"
+    email: str | None = None
     phone: str | None = None
     date_of_birth: datetime | str | None = None
     gender: str | None = None

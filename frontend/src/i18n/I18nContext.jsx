@@ -39,20 +39,28 @@ export function I18nProvider({ children }) {
         // Fall back to English
         let fallbackCurrent = translations["en"];
         for (const fbPart of parts) {
-          if (fallbackCurrent && typeof fallbackCurrent === "object" && fbPart in fallbackCurrent) {
+          if (
+            fallbackCurrent &&
+            typeof fallbackCurrent === "object" &&
+            fbPart in fallbackCurrent
+          ) {
             fallbackCurrent = fallbackCurrent[fbPart];
           } else {
             return fallback || path;
           }
         }
-        return typeof fallbackCurrent === "string" ? fallbackCurrent : fallback || path;
+        return typeof fallbackCurrent === "string"
+          ? fallbackCurrent
+          : fallback || path;
       }
     }
     return typeof current === "string" ? current : fallback || path;
   };
 
   return (
-    <I18nContext.Provider value={{ language, changeLanguage, t, languages: SUPPORTED_LANGUAGES }}>
+    <I18nContext.Provider
+      value={{ language, changeLanguage, t, languages: SUPPORTED_LANGUAGES }}
+    >
       {children}
     </I18nContext.Provider>
   );

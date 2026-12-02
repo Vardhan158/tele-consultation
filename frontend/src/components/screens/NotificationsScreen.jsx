@@ -44,8 +44,13 @@ export default function NotificationsScreen({ onNavigate }) {
               if (cat === "insurance") {
                 if (n.event_type?.includes("reimbursement")) icon = "payments";
                 else if (n.event_type?.includes("approved")) icon = "verified";
-                else if (n.event_type?.includes("correction") || n.event_type?.includes("additional_docs")) icon = "rule";
-                else if (n.event_type?.includes("policy")) icon = "health_and_safety";
+                else if (
+                  n.event_type?.includes("correction") ||
+                  n.event_type?.includes("additional_docs")
+                )
+                  icon = "rule";
+                else if (n.event_type?.includes("policy"))
+                  icon = "health_and_safety";
                 else icon = "receipt_long";
               } else if (cat === "appointments") {
                 icon = "calendar_month";
@@ -72,11 +77,17 @@ export default function NotificationsScreen({ onNavigate }) {
                         : "follow-up";
 
               const targetParams = isInsurance
-                ? { claimId: n.claim_id, policyId: n.policy_id, tab: n.policy_id ? "policies" : "claims" }
+                ? {
+                    claimId: n.claim_id,
+                    policyId: n.policy_id,
+                    tab: n.policy_id ? "policies" : "claims",
+                  }
                 : null;
 
               const linkText = isInsurance
-                ? (n.claim_id ? "View Claim Details →" : "View Insurance Policy →")
+                ? n.claim_id
+                  ? "View Claim Details →"
+                  : "View Insurance Policy →"
                 : `View ${cat} →`;
 
               return {
@@ -155,7 +166,8 @@ export default function NotificationsScreen({ onNavigate }) {
             Notifications
           </h1>
           <p className="text-xs sm:text-sm text-[#F0F5F7]/90 max-w-2xl leading-relaxed">
-            Stay updated with appointment confirmations, clinical notes, prescriptions, and billing receipts.
+            Stay updated with appointment confirmations, clinical notes,
+            prescriptions, and billing receipts.
           </p>
         </div>
 
@@ -174,234 +186,242 @@ export default function NotificationsScreen({ onNavigate }) {
         </button>
       </div>
 
-        {/* Main 2-Column Layout matching Screenshot */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (8 cols): Tabs & Notification Items */}
-          <div className="lg:col-span-8 bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-5">
-            {/* Filter Tabs matching Screenshot */}
-            <div className="flex items-center gap-6 border-b border-[#577877]/15 overflow-x-auto text-xs sm:text-sm">
-              <button
-                type="button"
-                onClick={() => setActiveFilter("all")}
-                className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
-                  activeFilter === "all"
-                    ? "text-[#25836F] border-b-2 border-[#25836F]"
-                    : "text-[#577877] hover:text-[#162623]"
-                }`}
-              >
-                All updates
-              </button>
+      {/* Main 2-Column Layout matching Screenshot */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column (8 cols): Tabs & Notification Items */}
+        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-5">
+          {/* Filter Tabs matching Screenshot */}
+          <div className="flex items-center gap-6 border-b border-[#577877]/15 overflow-x-auto text-xs sm:text-sm">
+            <button
+              type="button"
+              onClick={() => setActiveFilter("all")}
+              className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeFilter === "all"
+                  ? "text-[#25836F] border-b-2 border-[#25836F]"
+                  : "text-[#577877] hover:text-[#162623]"
+              }`}
+            >
+              All updates
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setActiveFilter("unread")}
-                className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+            <button
+              type="button"
+              onClick={() => setActiveFilter("unread")}
+              className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeFilter === "unread"
+                  ? "text-[#25836F] border-b-2 border-[#25836F]"
+                  : "text-[#577877] hover:text-[#162623]"
+              }`}
+            >
+              <span>Unread</span>
+              <span
+                className={`text-[11px] px-1.5 py-0.2 rounded-full ${
                   activeFilter === "unread"
-                    ? "text-[#25836F] border-b-2 border-[#25836F]"
-                    : "text-[#577877] hover:text-[#162623]"
+                    ? "bg-[#25836F] text-white"
+                    : "bg-[#E5E7EB] text-[#577877]"
                 }`}
               >
-                <span>Unread</span>
-                <span
-                  className={`text-[11px] px-1.5 py-0.2 rounded-full ${
-                    activeFilter === "unread"
-                      ? "bg-[#25836F] text-white"
-                      : "bg-[#E5E7EB] text-[#577877]"
+                {unreadCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveFilter("appointments")}
+              className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeFilter === "appointments"
+                  ? "text-[#25836F] border-b-2 border-[#25836F]"
+                  : "text-[#577877] hover:text-[#162623]"
+              }`}
+            >
+              Appointments
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveFilter("care")}
+              className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeFilter === "care"
+                  ? "text-[#25836F] border-b-2 border-[#25836F]"
+                  : "text-[#577877] hover:text-[#162623]"
+              }`}
+            >
+              Care
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveFilter("billing")}
+              className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeFilter === "billing"
+                  ? "text-[#25836F] border-b-2 border-[#25836F]"
+                  : "text-[#577877] hover:text-[#162623]"
+              }`}
+            >
+              Billing
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveFilter("insurance")}
+              className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeFilter === "insurance"
+                  ? "text-[#25836F] border-b-2 border-[#25836F]"
+                  : "text-[#577877] hover:text-[#162623]"
+              }`}
+            >
+              <span className="material-symbols-outlined text-base">
+                health_and_safety
+              </span>
+              <span>Insurance &amp; Claims</span>
+            </button>
+          </div>
+
+          {/* Notification items list matching Screenshot */}
+          <div className="space-y-3.5 pt-1">
+            {filteredNotifications.length === 0 ? (
+              <div className="py-12 text-center text-[#577877] space-y-2">
+                <span className="material-symbols-outlined text-4xl text-[#577877]/40">
+                  notifications_off
+                </span>
+                <p className="text-sm font-semibold text-[#162623]">
+                  No notifications found
+                </p>
+                <p className="text-xs">
+                  You have no items in this filter category.
+                </p>
+              </div>
+            ) : (
+              filteredNotifications.map((item) => (
+                <div
+                  key={item.id}
+                  className={`rounded-2xl p-4 sm:p-5 transition-all ${
+                    item.isUnread
+                      ? "bg-[#EEF5FC] border border-[#BFDBFE]/50 shadow-2xs"
+                      : "bg-white border border-[#577877]/12 hover:border-[#577877]/30"
                   }`}
                 >
-                  {unreadCount}
-                </span>
-              </button>
+                  <div className="flex items-start gap-3.5 sm:gap-4">
+                    {/* Left icon in circle matching screenshot */}
+                    <div
+                      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                        item.isUnread
+                          ? "bg-white text-[#2563EB] shadow-2xs"
+                          : "bg-[#F0F5F7] text-[#577877]"
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-lg sm:text-xl">
+                        {item.icon}
+                      </span>
+                    </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveFilter("appointments")}
-                className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
-                  activeFilter === "appointments"
-                    ? "text-[#25836F] border-b-2 border-[#25836F]"
-                    : "text-[#577877] hover:text-[#162623]"
-                }`}
-              >
-                Appointments
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveFilter("care")}
-                className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
-                  activeFilter === "care"
-                    ? "text-[#25836F] border-b-2 border-[#25836F]"
-                    : "text-[#577877] hover:text-[#162623]"
-                }`}
-              >
-                Care
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveFilter("billing")}
-                className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap ${
-                  activeFilter === "billing"
-                    ? "text-[#25836F] border-b-2 border-[#25836F]"
-                    : "text-[#577877] hover:text-[#162623]"
-                }`}
-              >
-                Billing
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveFilter("insurance")}
-                className={`pb-3 -mb-px font-semibold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  activeFilter === "insurance"
-                    ? "text-[#25836F] border-b-2 border-[#25836F]"
-                    : "text-[#577877] hover:text-[#162623]"
-                }`}
-              >
-                <span className="material-symbols-outlined text-base">health_and_safety</span>
-                <span>Insurance &amp; Claims</span>
-              </button>
-            </div>
-
-            {/* Notification items list matching Screenshot */}
-            <div className="space-y-3.5 pt-1">
-              {filteredNotifications.length === 0 ? (
-                <div className="py-12 text-center text-[#577877] space-y-2">
-                  <span className="material-symbols-outlined text-4xl text-[#577877]/40">
-                    notifications_off
-                  </span>
-                  <p className="text-sm font-semibold text-[#162623]">
-                    No notifications found
-                  </p>
-                  <p className="text-xs">
-                    You have no items in this filter category.
-                  </p>
-                </div>
-              ) : (
-                filteredNotifications.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`rounded-2xl p-4 sm:p-5 transition-all ${
-                      item.isUnread
-                        ? "bg-[#EEF5FC] border border-[#BFDBFE]/50 shadow-2xs"
-                        : "bg-white border border-[#577877]/12 hover:border-[#577877]/30"
-                    }`}
-                  >
-                    <div className="flex items-start gap-3.5 sm:gap-4">
-                      {/* Left icon in circle matching screenshot */}
-                      <div
-                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                          item.isUnread
-                            ? "bg-white text-[#2563EB] shadow-2xs"
-                            : "bg-[#F0F5F7] text-[#577877]"
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-lg sm:text-xl">
-                          {item.icon}
+                    {/* Content block */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-xs sm:text-sm font-bold text-[#162623] leading-snug">
+                          {item.title}
+                        </h3>
+                        <span className="text-[11px] text-[#577877] whitespace-nowrap shrink-0">
+                          {item.timestamp}
                         </span>
                       </div>
 
-                      {/* Content block */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-xs sm:text-sm font-bold text-[#162623] leading-snug">
-                            {item.title}
-                          </h3>
-                          <span className="text-[11px] text-[#577877] whitespace-nowrap shrink-0">
-                            {item.timestamp}
-                          </span>
-                        </div>
+                      <p className="text-xs text-[#577877] mt-1 leading-relaxed">
+                        {item.message}
+                      </p>
 
-                        <p className="text-xs text-[#577877] mt-1 leading-relaxed">
-                          {item.message}
-                        </p>
+                      {/* Action link & Email Status */}
+                      <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleNotificationClick(item)}
+                          className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <span>{item.linkText}</span>
+                        </button>
 
-                        {/* Action link & Email Status */}
-                        <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => handleNotificationClick(item)}
-                            className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer inline-flex items-center gap-1"
-                          >
-                            <span>{item.linkText}</span>
-                          </button>
-
-                          {item.emailDeliveryStatus && (
-                            <span
-                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                                item.emailDeliveryStatus === "sent"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : item.emailDeliveryStatus === "sandboxed"
+                        {item.emailDeliveryStatus && (
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                              item.emailDeliveryStatus === "sent"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : item.emailDeliveryStatus === "sandboxed"
                                   ? "bg-blue-50 text-blue-700 border border-blue-200"
                                   : "bg-rose-50 text-rose-700 border border-rose-200"
-                              }`}
-                            >
-                              <span className="material-symbols-outlined text-[12px]">
-                                {item.emailDeliveryStatus === "sent" ? "mail" : item.emailDeliveryStatus === "sandboxed" ? "mark_email_read" : "error"}
-                              </span>
-                              <span className="capitalize">Email: {item.emailDeliveryStatus}</span>
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[12px]">
+                              {item.emailDeliveryStatus === "sent"
+                                ? "mail"
+                                : item.emailDeliveryStatus === "sandboxed"
+                                  ? "mark_email_read"
+                                  : "error"}
                             </span>
-                          )}
-                        </div>
+                            <span className="capitalize">
+                              Email: {item.emailDeliveryStatus}
+                            </span>
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
-                ))
-              )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Right Column (4 cols): Updates your way & Keep details current */}
+        <div className="lg:col-span-4 space-y-6">
+          {/* CARD 1: Updates, your way matching Screenshot */}
+          <div className="bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-4">
+            <h2 className="text-base font-bold text-[#162623]">
+              Updates, your way
+            </h2>
+
+            <div>
+              <span className="bg-[#EFF6FF] text-[#2563EB] text-xs font-semibold px-3 py-1 rounded-full inline-block">
+                {unreadCount} unread update{unreadCount === 1 ? "" : "s"}
+              </span>
             </div>
+
+            <p className="text-xs sm:text-sm text-[#577877] leading-relaxed">
+              Choose which reminders arrive by email, SMS, or in your portal.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setShowPreferencesModal(true)}
+              className="w-full border border-[#577877]/30 bg-white text-[#162623] hover:bg-[#F0F5F7] font-semibold text-xs sm:text-sm py-2.5 rounded-xl transition cursor-pointer shadow-2xs"
+            >
+              Manage preferences
+            </button>
           </div>
 
-          {/* Right Column (4 cols): Updates your way & Keep details current */}
-          <div className="lg:col-span-4 space-y-6">
-            {/* CARD 1: Updates, your way matching Screenshot */}
-            <div className="bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-4">
-              <h2 className="text-base font-bold text-[#162623]">
-                Updates, your way
-              </h2>
-
-              <div>
-                <span className="bg-[#EFF6FF] text-[#2563EB] text-xs font-semibold px-3 py-1 rounded-full inline-block">
-                  {unreadCount} unread update{unreadCount === 1 ? "" : "s"}
-                </span>
-              </div>
-
-              <p className="text-xs sm:text-sm text-[#577877] leading-relaxed">
-                Choose which reminders arrive by email, SMS, or in your portal.
+          {/* CARD 2: Keep your details current matching Screenshot */}
+          <div className="rounded-2xl p-5 bg-[#E8F3F3] border border-[#25836F]/20 flex items-start gap-3.5 shadow-2xs">
+            <span className="material-symbols-outlined !text-[#25836F] text-lg shrink-0 mt-0.5">
+              info
+            </span>
+            <div>
+              <h3 className="text-xs sm:text-sm font-bold text-[#162623]">
+                Keep your details current
+              </h3>
+              <p className="text-xs text-[#577877] mt-1 leading-relaxed">
+                Make sure your email and mobile number are correct so
+                appointment reminders can reach you.
               </p>
-
               <button
                 type="button"
-                onClick={() => setShowPreferencesModal(true)}
-                className="w-full border border-[#577877]/30 bg-white text-[#162623] hover:bg-[#F0F5F7] font-semibold text-xs sm:text-sm py-2.5 rounded-xl transition cursor-pointer shadow-2xs"
+                onClick={() => onNavigate && onNavigate("profile")}
+                className="mt-2 text-xs font-semibold text-[#25836F] hover:underline cursor-pointer inline-flex items-center gap-1"
               >
-                Manage preferences
+                <span>Review profile & contacts →</span>
               </button>
-            </div>
-
-            {/* CARD 2: Keep your details current matching Screenshot */}
-            <div className="rounded-2xl p-5 bg-[#E8F3F3] border border-[#25836F]/20 flex items-start gap-3.5 shadow-2xs">
-              <span className="material-symbols-outlined !text-[#25836F] text-lg shrink-0 mt-0.5">
-                info
-              </span>
-              <div>
-                <h3 className="text-xs sm:text-sm font-bold text-[#162623]">
-                  Keep your details current
-                </h3>
-                <p className="text-xs text-[#577877] mt-1 leading-relaxed">
-                  Make sure your email and mobile number are correct so
-                  appointment reminders can reach you.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate && onNavigate("profile")}
-                  className="mt-2 text-xs font-semibold text-[#25836F] hover:underline cursor-pointer inline-flex items-center gap-1"
-                >
-                  <span>Review profile & contacts →</span>
-                </button>
-              </div>
             </div>
           </div>
         </div>
+      </div>
 
       {/* Preferences Modal */}
       {showPreferencesModal && (

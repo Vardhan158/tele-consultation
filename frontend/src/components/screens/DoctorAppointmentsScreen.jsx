@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import { doctorApi } from "../../lib/api";
-import { CLINICAL_NOTE_FIELDS, emptyClinicalNote, parseAmendment, parseClinicalNote, serializeClinicalNote } from "../../lib/clinicalNotes";
+import {
+  CLINICAL_NOTE_FIELDS,
+  emptyClinicalNote,
+  parseAmendment,
+  parseClinicalNote,
+  serializeClinicalNote,
+} from "../../lib/clinicalNotes";
 
 function formatPaymentLabel(raw) {
   const p = (raw || "").toLowerCase();
   if (p === "captured" || p === "success" || p === "paid") return "Paid";
-  if (p === "not_required" || p === "no_payment_required") return "No Payment Required";
+  if (p === "not_required" || p === "no_payment_required")
+    return "No Payment Required";
   if (p === "failed") return "Payment Failed";
   if (p === "refunded") return "Refunded";
   return "Payment Pending";
@@ -14,17 +21,22 @@ function formatPaymentLabel(raw) {
 function formatAptDate(startsAt) {
   if (!startsAt) return "Time not set";
   const dt = new Date(startsAt);
-  return dt.toLocaleDateString("en-US", {
-    timeZone: "Asia/Kolkata",
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }) + ", " + dt.toLocaleTimeString("en-US", {
-    timeZone: "Asia/Kolkata",
-    hour: "numeric",
-    minute: "2-digit",
-  }) + " IST";
+  return (
+    dt.toLocaleDateString("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }) +
+    ", " +
+    dt.toLocaleTimeString("en-US", {
+      timeZone: "Asia/Kolkata",
+      hour: "numeric",
+      minute: "2-digit",
+    }) +
+    " IST"
+  );
 }
 
 export default function DoctorAppointmentsScreen({ onNavigate }) {
@@ -64,8 +76,14 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   const saveDraft = async () => {
     try {
       const result = selected.note_id
-        ? await doctorApi.updateNote(selected.note_id, serializeClinicalNote(noteFields))
-        : await doctorApi.saveNote(selected.id, serializeClinicalNote(noteFields));
+        ? await doctorApi.updateNote(
+            selected.note_id,
+            serializeClinicalNote(noteFields),
+          )
+        : await doctorApi.saveNote(
+            selected.id,
+            serializeClinicalNote(noteFields),
+          );
       setSelected({ ...selected, note_id: result.id, note_status: "draft" });
       setMessage("Draft saved successfully.");
     } catch (err) {
@@ -85,7 +103,11 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
 
   const amend = async () => {
     try {
-      await doctorApi.amendNote(selected.note_id, serializeClinicalNote(amendmentFields), amendmentReason);
+      await doctorApi.amendNote(
+        selected.note_id,
+        serializeClinicalNote(amendmentFields),
+        amendmentReason,
+      );
       const history = await doctorApi.amendments(selected.note_id);
       setAmendments(history);
       setAmendmentOpen(false);
@@ -130,20 +152,22 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
         </div>
 
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
-          {["all", "confirmed", "in_progress", "completed", "cancelled"].map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setFilter(value)}
-              className={`px-3 py-1.5 rounded-xl transition cursor-pointer ${
-                filter === value
-                  ? "bg-[#25836F] text-white font-bold shadow-xs"
-                  : "bg-white border border-[#577877]/25 text-[#577877] hover:text-[#162623]"
-              }`}
-            >
-              {value.replace("_", " ").toUpperCase()}
-            </button>
-          ))}
+          {["all", "confirmed", "in_progress", "completed", "cancelled"].map(
+            (value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setFilter(value)}
+                className={`px-3 py-1.5 rounded-xl transition cursor-pointer ${
+                  filter === value
+                    ? "bg-[#25836F] text-white font-bold shadow-xs"
+                    : "bg-white border border-[#577877]/25 text-[#577877] hover:text-[#162623]"
+                }`}
+              >
+                {value.replace("_", " ").toUpperCase()}
+              </button>
+            ),
+          )}
         </div>
       </div>
       {error && (
@@ -160,20 +184,27 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
 
       {visible.length === 0 ? (
         <div className="care-card p-12 text-center text-[#577877]">
-          No {filter === "all" ? "" : `${filter.replace("_", " ")} `} appointments found.
+          No {filter === "all" ? "" : `${filter.replace("_", " ")} `}{" "}
+          appointments found.
         </div>
       ) : (
         <div className="space-y-3">
           {visible.map((item, idx) => {
-            const displayRef = item.id ? `KC-APT-${item.id.slice(-6).toUpperCase()}` : "KC-APT-1001";
+            const displayRef = item.id
+              ? `KC-APT-${item.id.slice(-6).toUpperCase()}`
+              : "KC-APT-1001";
             const patientName = item.patient_name || "Patient";
             const visitType = item.type || "Follow-up Consultation";
             const payLabel = formatPaymentLabel(item.payment_status);
 
-            const startTime = item.starts_at ? new Date(item.starts_at).getTime() : 0;
+            const startTime = item.starts_at
+              ? new Date(item.starts_at).getTime()
+              : 0;
             const endTime = item.ends_at
               ? new Date(item.ends_at).getTime()
-              : startTime ? startTime + 60 * 60000 : 0;
+              : startTime
+                ? startTime + 60 * 60000
+                : 0;
             const isWindowExpired = endTime > 0 && endTime < nowMs;
 
             return (
@@ -183,8 +214,12 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
               >
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[#577877] text-[11px]">{displayRef}</span>
-                    <h3 className="font-bold text-sm text-[#162623]">{patientName}</h3>
+                    <span className="font-mono text-[#577877] text-[11px]">
+                      {displayRef}
+                    </span>
+                    <h3 className="font-bold text-sm text-[#162623]">
+                      {patientName}
+                    </h3>
                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold uppercase text-[10px]">
                       {item.status}
                     </span>
@@ -193,18 +228,25 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                     </span>
                   </div>
 
-                  <p className="text-xs font-semibold text-[#25836F]">{visitType}</p>
-                  <p className="text-[#577877]">🗓️ {formatAptDate(item.starts_at)}</p>
+                  <p className="text-xs font-semibold text-[#25836F]">
+                    {visitType}
+                  </p>
+                  <p className="text-[#577877]">
+                    🗓️ {formatAptDate(item.starts_at)}
+                  </p>
 
                   {isWindowExpired && (
                     <p className="text-amber-800 text-[11px] font-semibold">
-                      ⚠️ Permitted joining window has expired for this past appointment.
+                      ⚠️ Permitted joining window has expired for this past
+                      appointment.
                     </p>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {["confirmed", "checked_in", "in_progress"].includes(item.status) && (
+                  {["confirmed", "checked_in", "in_progress"].includes(
+                    item.status,
+                  ) && (
                     <button
                       type="button"
                       disabled={isWindowExpired}
@@ -214,9 +256,15 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                           ? "bg-[#25836F] hover:bg-[#1d6e5d] text-white"
                           : "bg-gray-200 text-gray-500 cursor-not-allowed border border-gray-300"
                       }`}
-                      title={isWindowExpired ? "Permitted joining window has expired" : "Enter video consultation"}
+                      title={
+                        isWindowExpired
+                          ? "Permitted joining window has expired"
+                          : "Enter video consultation"
+                      }
                     >
-                      {isWindowExpired ? "Joining Window Expired" : "Open Consultation"}
+                      {isWindowExpired
+                        ? "Joining Window Expired"
+                        : "Open Consultation"}
                     </button>
                   )}
 
@@ -265,9 +313,17 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                 {label}
                 <textarea
                   value={noteFields[key]}
-                  onChange={(e) => setNoteFields({ ...noteFields, [key]: e.target.value })}
+                  onChange={(e) =>
+                    setNoteFields({ ...noteFields, [key]: e.target.value })
+                  }
                   readOnly={selected.note_status === "finalized"}
-                  rows={key === "findings" || key === "treatmentPlan" || key === "prescription" ? 4 : 3}
+                  rows={
+                    key === "findings" ||
+                    key === "treatmentPlan" ||
+                    key === "prescription"
+                      ? 4
+                      : 3
+                  }
                   className={`mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal text-[#162623] focus:border-[#25836F] focus:outline-none ${selected.note_status === "finalized" ? "bg-[#F0F5F7] cursor-not-allowed" : ""}`}
                   placeholder={`Enter ${label.toLowerCase()}...`}
                 />
@@ -285,7 +341,9 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
             {selected.note_status !== "finalized" && (
               <button
                 type="button"
-                disabled={!Object.values(noteFields).some((value) => value.trim())}
+                disabled={
+                  !Object.values(noteFields).some((value) => value.trim())
+                }
                 onClick={saveDraft}
                 className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
               >
@@ -318,41 +376,97 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
             <div className="rounded-2xl border border-[#25836F]/25 bg-[#F0F5F7] p-4 space-y-4">
               <div>
                 <h3 className="text-sm font-bold">Record Amendment</h3>
-                <p className="mt-1 text-xs text-[#577877]">The finalized note remains unchanged. Record only the reason and changed information below.</p>
+                <p className="mt-1 text-xs text-[#577877]">
+                  The finalized note remains unchanged. Record only the reason
+                  and changed information below.
+                </p>
               </div>
-              <label className="block text-xs font-semibold">Reason
-                <textarea value={amendmentReason} onChange={(e) => setAmendmentReason(e.target.value)} rows={2} className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal" />
+              <label className="block text-xs font-semibold">
+                Reason
+                <textarea
+                  value={amendmentReason}
+                  onChange={(e) => setAmendmentReason(e.target.value)}
+                  rows={2}
+                  className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal"
+                />
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 {CLINICAL_NOTE_FIELDS.map(([key, label]) => (
-                  <label key={key} className="text-xs font-semibold">{label}
-                    <textarea value={amendmentFields[key]} onChange={(e) => setAmendmentFields({ ...amendmentFields, [key]: e.target.value })} rows={3} className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal" />
+                  <label key={key} className="text-xs font-semibold">
+                    {label}
+                    <textarea
+                      value={amendmentFields[key]}
+                      onChange={(e) =>
+                        setAmendmentFields({
+                          ...amendmentFields,
+                          [key]: e.target.value,
+                        })
+                      }
+                      rows={3}
+                      className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal"
+                    />
                   </label>
                 ))}
               </div>
               <div className="flex gap-2">
-                <button type="button" disabled={!amendmentReason.trim() || !Object.values(amendmentFields).some((value) => value.trim())} onClick={amend} className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Save Amendment</button>
-                <button type="button" onClick={() => setAmendmentOpen(false)} className="rounded-xl border border-[#577877]/30 px-4 py-2 text-xs font-semibold">Cancel</button>
+                <button
+                  type="button"
+                  disabled={
+                    !amendmentReason.trim() ||
+                    !Object.values(amendmentFields).some((value) =>
+                      value.trim(),
+                    )
+                  }
+                  onClick={amend}
+                  className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  Save Amendment
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAmendmentOpen(false)}
+                  className="rounded-xl border border-[#577877]/30 px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
               </div>
             </div>
           )}
 
           {amendments.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-[#577877]/15">
-              <h3 className="font-bold text-xs text-[#162623]">Amendment History</h3>
+              <h3 className="font-bold text-xs text-[#162623]">
+                Amendment History
+              </h3>
               {amendments.map((item) => (
-                <div key={item.id} className="border-t border-[#577877]/10 py-2 text-xs space-y-0.5">
+                <div
+                  key={item.id}
+                  className="border-t border-[#577877]/10 py-2 text-xs space-y-0.5"
+                >
                   <div className="font-semibold text-[#25836F]">
-                    Version {item.version} · {new Date(item.created_at).toLocaleString()}
+                    Version {item.version} ·{" "}
+                    {new Date(item.created_at).toLocaleString()}
                   </div>
                   {(() => {
                     const amendment = parseAmendment(item.content_reference);
                     return (
                       <>
-                        {amendment.reason && <p><span className="font-semibold">Reason:</span> {amendment.reason}</p>}
-                        {Object.entries(amendment.fields).map(([label, value]) => (
-                          <p key={label} className="text-[#577877]"><span className="font-semibold text-[#162623]">{label}:</span> {value}</p>
-                        ))}
+                        {amendment.reason && (
+                          <p>
+                            <span className="font-semibold">Reason:</span>{" "}
+                            {amendment.reason}
+                          </p>
+                        )}
+                        {Object.entries(amendment.fields).map(
+                          ([label, value]) => (
+                            <p key={label} className="text-[#577877]">
+                              <span className="font-semibold text-[#162623]">
+                                {label}:
+                              </span>{" "}
+                              {value}
+                            </p>
+                          ),
+                        )}
                       </>
                     );
                   })()}
