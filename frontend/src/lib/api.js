@@ -1163,6 +1163,45 @@ export const insuranceApi = {
     apiRequest(`/clinic-admin/insurance/claims/${claimId}/reimbursements`),
   getPatientClaimReimbursements: (claimId) =>
     apiRequest(`/patient/insurance/claims/${claimId}/reimbursements`),
+  fetchReimbursementEvidenceBlob: async (claimId, evidenceId, previewUrl = null) => {
+    const rawPath = previewUrl
+      ? (previewUrl.startsWith("/api/v1") ? previewUrl : previewUrl.replace(/^\/api(?=\/)/, ""))
+      : `/clinic-admin/insurance/claims/${encodeURIComponent(claimId)}/reimbursement-evidence/${encodeURIComponent(evidenceId)}/preview`;
+    const fullUrl = rawPath.startsWith("http") ? rawPath : `${API_BASE_URL}${rawPath}`;
+    const res = await fetch(fullUrl, { credentials: "include" });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || "Failed to load settlement evidence preview");
+    }
+    const contentType = res.headers.get("content-type") || "application/pdf";
+    const blob = await res.blob();
+    const objectUrl = window.URL.createObjectURL(blob);
+    let textContent = null;
+    if (contentType.includes("text/plain")) {
+      textContent = await blob.text();
+    }
+    return { objectUrl, contentType, textContent };
+  },
+  downloadReimbursementEvidence: async (claimId, evidenceId, fileName = null, downloadUrl = null) => {
+    const rawPath = downloadUrl
+      ? (downloadUrl.startsWith("/api/v1") ? downloadUrl : downloadUrl.replace(/^\/api(?=\/)/, ""))
+      : `/clinic-admin/insurance/claims/${encodeURIComponent(claimId)}/reimbursement-evidence/${encodeURIComponent(evidenceId)}/download`;
+    const fullUrl = rawPath.startsWith("http") ? rawPath : `${API_BASE_URL}${rawPath}`;
+    const res = await fetch(fullUrl, { credentials: "include" });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || "Failed to download settlement evidence");
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName || `reimbursement-evidence-${evidenceId}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(link);
+  },
 };
 
 export const supportDashboardApi = {

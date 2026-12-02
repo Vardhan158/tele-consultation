@@ -2939,19 +2939,116 @@ def mask_transaction_reference(raw_ref: str) -> str:
     return f"•••• •••• {clean[-4:]}"
 
 
+def _parse_rupees_to_paise(raw_val: Any) -> int:
+    """Safely parse a currency string or number in Rupees (e.g., '₹550.00', 'INR 550') to integer paise."""
+    if raw_val is None or isinstance(raw_val, bool):
+        return 0
+    if isinstance(raw_val, (int, float)):
+        return max(0, int(round(float(raw_val) * 100)))
+    cleaned = re.sub(r"(?i)\b(?:INR|RS\.?)\b", "", str(raw_val))
+    cleaned = cleaned.replace("₹", "").replace(",", "").strip()
+    if not cleaned:
+        return 0
+    try:
+        return max(0, int(round(float(cleaned) * 100)))
+    except (ValueError, TypeError):
+        return 0
+
+
+def _is_verified_reimbursement_tx(tx: dict[str, Any]) -> bool:
+    """Return True if a MongoDB insurance_reimbursements record represents an active verified payout."""
+    tx_status = str(tx.get("status") or "recorded").strip().lower()
+    if tx_status in {"void", "voided", "reversed", "rejected", "failed", "cancelled"}:
+        return False
+    amount_paise = (
+        int(tx.get("amount_paise"))
+        if tx.get("amount_paise") is not None
+        else _parse_rupees_to_paise(tx.get("reimbursement_amount"))
+    )
+    return amount_paise > 0
+
+
+async def _batch_reimbursement_summaries_by_claim(
+    db: Any,
+    tenant_id: str,
+    claims: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Compute live reimbursement totals and statuses from MongoDB insurance_reimbursements for multiple claims."""
+    claim_ids = [c.get("id") for c in claims if c.get("id")]
+    txs_by_claim: dict[str, list[dict[str, Any]]] = {cid: [] for cid in claim_ids}
+    if claim_ids:
+        cursor = db["insurance_reimbursements"].find({
+            "tenant_id": tenant_id,
+            "claim_id": {"$in": claim_ids},
+        })
+        async for tx in cursor:
+            if _is_verified_reimbursement_tx(tx):
+                cid = tx.get("claim_id")
+                if cid in txs_by_claim:
+                    txs_by_claim[cid].append(tx)
+
+    summaries: dict[str, dict[str, Any]] = {}
+    for c in claims:
+        cid = c.get("id")
+        if not cid:
+            continue
+        claim_status = c.get("status", "")
+        tx_docs = txs_by_claim.get(cid, [])
+        approved_paise = (
+            int(c["approved_amount_paise"])
+            if c.get("approved_amount_paise") is not None and int(c.get("approved_amount_paise") or 0) > 0
+            else _parse_rupees_to_paise(c.get("approved_amount"))
+        )
+        total_reimbursed_paise = sum(
+            int(tx["amount_paise"])
+            if tx.get("amount_paise") is not None
+            else _parse_rupees_to_paise(tx.get("reimbursement_amount"))
+            for tx in tx_docs
+        )
+        pending_paise = max(0, approved_paise - total_reimbursed_paise)
+
+        if claim_status not in {"approved", "partially_approved"} and total_reimbursed_paise == 0:
+            summaries[cid] = {
+                "reimbursement_status": None,
+                "reimbursement_status_label": None,
+                "reimbursed_amount": None,
+                "pending_reimbursement_amount": None,
+                "approved_amount_paise": approved_paise,
+                "reimbursed_amount_paise": 0,
+                "pending_reimbursement_amount_paise": 0,
+            }
+            continue
+
+        if total_reimbursed_paise <= 0:
+            status_key = "awaiting_reimbursement"
+        elif approved_paise <= 0 or total_reimbursed_paise < approved_paise:
+            status_key = "partially_reimbursed"
+        else:
+            status_key = "fully_reimbursed"
+
+        summaries[cid] = {
+            "reimbursement_status": status_key,
+            "reimbursement_status_label": REIMBURSEMENT_STATUS_LABELS[status_key],
+            "reimbursed_amount": f"{total_reimbursed_paise / 100:.2f}",
+            "pending_reimbursement_amount": f"{pending_paise / 100:.2f}",
+            "approved_amount_paise": approved_paise,
+            "reimbursed_amount_paise": total_reimbursed_paise,
+            "pending_reimbursement_amount_paise": pending_paise,
+        }
+    return summaries
+
+
 async def _compute_claim_reimbursement_summary(
     db: Any,
     claim: dict[str, Any],
     mask_ref_for_patient: bool = False,
 ) -> dict[str, Any]:
-    """Calculate verified reimbursement statistics and transactions for an approved claim."""
-    approved_paise = claim.get("approved_amount_paise")
-    if approved_paise is None:
-        raw_approved = claim.get("approved_amount") or "0"
-        try:
-            approved_paise = int(round(float(str(raw_approved).replace("₹", "").replace(",", "").strip()) * 100))
-        except Exception:
-            approved_paise = 0
+    """Calculate verified reimbursement statistics and transactions from MongoDB for a claim."""
+    approved_paise = (
+        int(claim["approved_amount_paise"])
+        if claim.get("approved_amount_paise") is not None and int(claim.get("approved_amount_paise") or 0) > 0
+        else _parse_rupees_to_paise(claim.get("approved_amount"))
+    )
 
     reimbursement_cursor = db["insurance_reimbursements"].find({
         "tenant_id": claim.get("tenant_id"),
@@ -2959,14 +3056,20 @@ async def _compute_claim_reimbursement_summary(
     }).sort("created_at", -1)
     tx_docs = []
     async for tx in reimbursement_cursor:
-        tx_docs.append(tx)
+        if _is_verified_reimbursement_tx(tx):
+            tx_docs.append(tx)
 
-    total_reimbursed_paise = sum(int(tx.get("amount_paise") or 0) for tx in tx_docs)
+    total_reimbursed_paise = sum(
+        int(tx["amount_paise"])
+        if tx.get("amount_paise") is not None
+        else _parse_rupees_to_paise(tx.get("reimbursement_amount"))
+        for tx in tx_docs
+    )
     pending_paise = max(0, approved_paise - total_reimbursed_paise)
 
-    if total_reimbursed_paise == 0:
+    if total_reimbursed_paise <= 0:
         status_key = "awaiting_reimbursement"
-    elif total_reimbursed_paise < approved_paise:
+    elif approved_paise <= 0 or total_reimbursed_paise < approved_paise:
         status_key = "partially_reimbursed"
     else:
         status_key = "fully_reimbursed"
@@ -2974,23 +3077,36 @@ async def _compute_claim_reimbursement_summary(
     status_label = REIMBURSEMENT_STATUS_LABELS[status_key]
 
     tx_items = []
+    claim_id = claim.get("id", "")
     for tx in tx_docs:
         payment_ref = tx.get("payment_reference", "")
         masked_ref = mask_transaction_reference(payment_ref)
         method_raw = tx.get("payment_method", "direct_bank_transfer")
         method_label = PAYMENT_METHOD_LABELS.get(method_raw, method_raw.replace("_", " ").title())
+        tx_amount_paise = (
+            int(tx["amount_paise"])
+            if tx.get("amount_paise") is not None
+            else _parse_rupees_to_paise(tx.get("reimbursement_amount"))
+        )
 
         evidence_url = None
+        evidence_preview_url = None
         evidence_name = tx.get("supporting_evidence_name")
         evidence_id = tx.get("supporting_evidence_id")
         if evidence_id:
-            evidence_url = f"/api/patient/insurance/documents/{evidence_id}/download"
+            if mask_ref_for_patient:
+                evidence_url = f"/api/patient/insurance/documents/{evidence_id}/download"
+                evidence_preview_url = f"/api/patient/insurance/documents/{evidence_id}/preview"
+            else:
+                evidence_url = f"/api/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/download"
+                evidence_preview_url = f"/api/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/preview"
 
+        recorded_by = tx.get("recorded_by")
         tx_items.append({
             "id": tx.get("id"),
             "claim_id": tx.get("claim_id"),
-            "reimbursement_amount": f"{int(tx.get('amount_paise') or 0) / 100:.2f}",
-            "amount_paise": int(tx.get("amount_paise") or 0),
+            "reimbursement_amount": f"{tx_amount_paise / 100:.2f}",
+            "amount_paise": tx_amount_paise,
             "currency": tx.get("currency", "INR"),
             "reimbursement_date": tx.get("reimbursement_date", ""),
             "payment_reference": masked_ref if mask_ref_for_patient else payment_ref,
@@ -3000,9 +3116,11 @@ async def _compute_claim_reimbursement_summary(
             "supporting_evidence_id": evidence_id,
             "supporting_evidence_name": evidence_name,
             "supporting_evidence_url": evidence_url,
+            "supporting_evidence_preview_url": evidence_preview_url,
             "notes": tx.get("notes"),
             "created_at": tx.get("created_at", ""),
-            "recorded_by": tx.get("recorded_by"),
+            "recorded_by": recorded_by,
+            "recorded_by_name": tx.get("recorded_by_name") or recorded_by or "Clinic Admin",
         })
 
     last_date = tx_docs[0].get("reimbursement_date") if tx_docs else None
@@ -3013,6 +3131,7 @@ async def _compute_claim_reimbursement_summary(
         "reimbursed_amount_paise": total_reimbursed_paise,
         "reimbursed_amount": f"{total_reimbursed_paise / 100:.2f}",
         "pending_reimbursement_amount_paise": pending_paise,
+        "pending_balance_paise": pending_paise,
         "pending_reimbursement_amount": f"{pending_paise / 100:.2f}",
         "reimbursement_status": status_key,
         "reimbursement_status_label": status_label,
@@ -3344,9 +3463,16 @@ async def list_patient_insurance_claims(
     }
 
     claims_cursor = db["insurance_claims"].find(query).sort("created_at", -1)
-    results = []
+    claim_docs = []
     async for c in claims_cursor:
+        claim_docs.append(c)
+
+    reimb_map = await _batch_reimbursement_summaries_by_claim(db, principal.tenant_id, claim_docs)
+
+    results = []
+    for c in claim_docs:
         status_raw = c.get("status", "pending_document_verification")
+        live_reimb = reimb_map.get(c.get("id"), {})
         results.append({
             "id": c.get("id"),
             "claim_reference": c.get("claim_reference") or c.get("id"),
@@ -3373,10 +3499,10 @@ async def list_patient_insurance_claims(
             "insurer_claim_reference": c.get("insurer_claim_reference"),
             "submitted_to_insurer_at": c.get("submitted_to_insurer_at"),
             "approved_amount": c.get("approved_amount"),
-            "reimbursement_status": c.get("reimbursement_status") or ("awaiting_reimbursement" if status_raw in {"approved", "partially_approved"} else None),
-            "reimbursement_status_label": c.get("reimbursement_status_label") or (REIMBURSEMENT_STATUS_LABELS.get(c.get("reimbursement_status", "awaiting_reimbursement")) if status_raw in {"approved", "partially_approved"} else None),
-            "reimbursed_amount": c.get("reimbursed_amount") or ("0.00" if status_raw in {"approved", "partially_approved"} else None),
-            "pending_reimbursement_amount": c.get("pending_reimbursement_amount") or (c.get("approved_amount") if status_raw in {"approved", "partially_approved"} else None),
+            "reimbursement_status": live_reimb.get("reimbursement_status"),
+            "reimbursement_status_label": live_reimb.get("reimbursement_status_label"),
+            "reimbursed_amount": live_reimb.get("reimbursed_amount"),
+            "pending_reimbursement_amount": live_reimb.get("pending_reimbursement_amount"),
         })
 
     return results
@@ -3452,6 +3578,8 @@ async def get_patient_insurance_claim_detail(
 
     reimb_summary = await _compute_claim_reimbursement_summary(db, claim, mask_ref_for_patient=True)
 
+    has_reimb_scope = status_raw in {"approved", "partially_approved"} or reimb_summary["reimbursements_count"] > 0
+
     return {
         "id": claim.get("id"),
         "claim_reference": claim.get("claim_reference") or claim.get("id"),
@@ -3501,18 +3629,18 @@ async def get_patient_insurance_claim_detail(
         "insurer_submission_email": claim.get("insurer_submission_email"),
         "insurer_contact_number": claim.get("insurer_contact_number"),
         "approved_amount": claim.get("approved_amount"),
-        "approved_amount_paise": claim.get("approved_amount_paise"),
+        "approved_amount_paise": reimb_summary["approved_amount_paise"] if claim.get("approved_amount") or claim.get("approved_amount_paise") else None,
         "rejection_reason": claim.get("rejection_reason"),
         "co_pay_or_deduction_reason": claim.get("co_pay_or_deduction_reason"),
         "settlement_reference": claim.get("settlement_reference"),
         "requested_documents_reason": claim.get("requested_documents_reason"),
         "evidence_document": claim.get("evidence_document"),
-        "reimbursement_status": reimb_summary["reimbursement_status"],
-        "reimbursement_status_label": reimb_summary["reimbursement_status_label"],
-        "reimbursed_amount": reimb_summary["reimbursed_amount"],
-        "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"],
-        "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"],
-        "pending_reimbursement_amount_paise": reimb_summary["pending_reimbursement_amount_paise"],
+        "reimbursement_status": reimb_summary["reimbursement_status"] if has_reimb_scope else None,
+        "reimbursement_status_label": reimb_summary["reimbursement_status_label"] if has_reimb_scope else None,
+        "reimbursed_amount": reimb_summary["reimbursed_amount"] if has_reimb_scope else None,
+        "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"] if has_reimb_scope else None,
+        "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"] if has_reimb_scope else None,
+        "pending_reimbursement_amount_paise": reimb_summary["pending_reimbursement_amount_paise"] if has_reimb_scope else None,
         "reimbursements_count": reimb_summary["reimbursements_count"],
         "reimbursements": reimb_summary["transactions"],
     }
@@ -3652,7 +3780,13 @@ async def list_clinic_admin_insurance_claims(
     }
 
     all_claims_cursor = db["insurance_claims"].find({"tenant_id": principal.tenant_id})
+    all_tenant_claims = []
     async for c in all_claims_cursor:
+        all_tenant_claims.append(c)
+
+    reimb_map = await _batch_reimbursement_summaries_by_claim(db, principal.tenant_id, all_tenant_claims)
+
+    for c in all_tenant_claims:
         s = c.get("status", "")
         if s == "pending_document_verification":
             stats_data["pending_verification"] += 1
@@ -3675,9 +3809,7 @@ async def list_clinic_admin_insurance_claims(
         elif s == "draft":
             stats_data["draft"] += 1
 
-        r_stat = c.get("reimbursement_status")
-        if not r_stat and s in {"approved", "partially_approved"}:
-            r_stat = "awaiting_reimbursement"
+        r_stat = reimb_map.get(c.get("id"), {}).get("reimbursement_status")
         if r_stat == "awaiting_reimbursement":
             stats_data["awaiting_reimbursement"] += 1
         elif r_stat == "partially_reimbursed":
@@ -3736,6 +3868,7 @@ async def list_clinic_admin_insurance_claims(
     items = []
     for c in paginated_slice:
         s_raw = c.get("status", "pending_document_verification")
+        live_reimb = reimb_map.get(c.get("id"), {})
         items.append({
             "id": c.get("id"),
             "claim_reference": c.get("claim_reference") or c.get("id"),
@@ -3770,10 +3903,10 @@ async def list_clinic_admin_insurance_claims(
             "submission_method": c.get("submission_method"),
             "submitted_to_insurer_at": c.get("submitted_to_insurer_at"),
             "approved_amount": c.get("approved_amount"),
-            "reimbursement_status": c.get("reimbursement_status") or ("awaiting_reimbursement" if s_raw in {"approved", "partially_approved"} else None),
-            "reimbursement_status_label": c.get("reimbursement_status_label") or (REIMBURSEMENT_STATUS_LABELS.get(c.get("reimbursement_status", "awaiting_reimbursement")) if s_raw in {"approved", "partially_approved"} else None),
-            "reimbursed_amount": c.get("reimbursed_amount") or ("0.00" if s_raw in {"approved", "partially_approved"} else None),
-            "pending_reimbursement_amount": c.get("pending_reimbursement_amount") or (c.get("approved_amount") if s_raw in {"approved", "partially_approved"} else None),
+            "reimbursement_status": live_reimb.get("reimbursement_status"),
+            "reimbursement_status_label": live_reimb.get("reimbursement_status_label"),
+            "reimbursed_amount": live_reimb.get("reimbursed_amount"),
+            "pending_reimbursement_amount": live_reimb.get("pending_reimbursement_amount"),
         })
 
     return {
@@ -3856,6 +3989,7 @@ async def get_clinic_admin_insurance_claim_detail(
         provider = await db["insurance_providers"].find_one({"provider_name": claim["provider_name"]})
 
     reimb_summary = await _compute_claim_reimbursement_summary(db, claim, mask_ref_for_patient=False)
+    has_reimb_scope = status_raw in {"approved", "partially_approved"} or reimb_summary["reimbursements_count"] > 0
 
     return {
         "id": claim.get("id"),
@@ -3906,18 +4040,18 @@ async def get_clinic_admin_insurance_claim_detail(
         "insurer_submission_email": claim.get("insurer_submission_email") or (provider.get("claim_submission_email") if provider else None),
         "insurer_contact_number": claim.get("insurer_contact_number") or (provider.get("contact_number") if provider else None),
         "approved_amount": claim.get("approved_amount"),
-        "approved_amount_paise": claim.get("approved_amount_paise"),
+        "approved_amount_paise": reimb_summary["approved_amount_paise"] if claim.get("approved_amount") or claim.get("approved_amount_paise") else None,
         "rejection_reason": claim.get("rejection_reason"),
         "co_pay_or_deduction_reason": claim.get("co_pay_or_deduction_reason"),
         "settlement_reference": claim.get("settlement_reference"),
         "requested_documents_reason": claim.get("requested_documents_reason"),
         "evidence_document": claim.get("evidence_document"),
-        "reimbursement_status": reimb_summary["reimbursement_status"],
-        "reimbursement_status_label": reimb_summary["reimbursement_status_label"],
-        "reimbursed_amount": reimb_summary["reimbursed_amount"],
-        "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"],
-        "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"],
-        "pending_reimbursement_amount_paise": reimb_summary["pending_reimbursement_amount_paise"],
+        "reimbursement_status": reimb_summary["reimbursement_status"] if has_reimb_scope else None,
+        "reimbursement_status_label": reimb_summary["reimbursement_status_label"] if has_reimb_scope else None,
+        "reimbursed_amount": reimb_summary["reimbursed_amount"] if has_reimb_scope else None,
+        "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"] if has_reimb_scope else None,
+        "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"] if has_reimb_scope else None,
+        "pending_reimbursement_amount_paise": reimb_summary["pending_reimbursement_amount_paise"] if has_reimb_scope else None,
         "reimbursements_count": reimb_summary["reimbursements_count"],
         "reimbursements": reimb_summary["transactions"],
     }
@@ -4934,12 +5068,31 @@ async def update_insurer_claim_status(
                 status_code=422,
                 detail="Insurer settlement reference/letter is mandatory when recording claim approval."
             )
+        approved_paise = (
+            int(payload.approved_amount_paise)
+            if payload.approved_amount_paise is not None and payload.approved_amount_paise > 0
+            else _parse_rupees_to_paise(payload.approved_amount)
+        )
+        if approved_paise <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Approved amount must be a valid amount greater than zero."
+            )
         update_fields["approved_amount"] = payload.approved_amount.strip()
-        if payload.approved_amount_paise is not None:
-            update_fields["approved_amount_paise"] = payload.approved_amount_paise
+        update_fields["approved_amount_paise"] = approved_paise
         update_fields["settlement_reference"] = payload.settlement_reference.strip()
         if payload.evidence_document:
             update_fields["evidence_document"] = payload.evidence_document.strip()
+        reimb_preview = await _compute_claim_reimbursement_summary(
+            db,
+            {**claim, "approved_amount": update_fields["approved_amount"], "approved_amount_paise": approved_paise},
+        )
+        update_fields["reimbursement_status"] = reimb_preview["reimbursement_status"]
+        update_fields["reimbursement_status_label"] = reimb_preview["reimbursement_status_label"]
+        update_fields["reimbursed_amount"] = reimb_preview["reimbursed_amount"]
+        update_fields["reimbursed_amount_paise"] = reimb_preview["reimbursed_amount_paise"]
+        update_fields["pending_reimbursement_amount"] = reimb_preview["pending_reimbursement_amount"]
+        update_fields["pending_reimbursement_amount_paise"] = reimb_preview["pending_reimbursement_amount_paise"]
         title = "Claim Approved by Insurer"
         desc = f"{provider_name} approved reimbursement claim for {payload.approved_amount.strip()}. Settlement Ref: {payload.settlement_reference.strip()}."
 
@@ -4959,13 +5112,32 @@ async def update_insurer_claim_status(
                 status_code=422,
                 detail="Insurer settlement reference/letter is mandatory when recording partial claim approval."
             )
+        approved_paise = (
+            int(payload.approved_amount_paise)
+            if payload.approved_amount_paise is not None and payload.approved_amount_paise > 0
+            else _parse_rupees_to_paise(payload.approved_amount)
+        )
+        if approved_paise <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Approved amount must be a valid amount greater than zero."
+            )
         update_fields["approved_amount"] = payload.approved_amount.strip()
-        if payload.approved_amount_paise is not None:
-            update_fields["approved_amount_paise"] = payload.approved_amount_paise
+        update_fields["approved_amount_paise"] = approved_paise
         update_fields["co_pay_or_deduction_reason"] = payload.co_pay_or_deduction_reason.strip()
         update_fields["settlement_reference"] = payload.settlement_reference.strip()
         if payload.evidence_document:
             update_fields["evidence_document"] = payload.evidence_document.strip()
+        reimb_preview = await _compute_claim_reimbursement_summary(
+            db,
+            {**claim, "approved_amount": update_fields["approved_amount"], "approved_amount_paise": approved_paise},
+        )
+        update_fields["reimbursement_status"] = reimb_preview["reimbursement_status"]
+        update_fields["reimbursement_status_label"] = reimb_preview["reimbursement_status_label"]
+        update_fields["reimbursed_amount"] = reimb_preview["reimbursed_amount"]
+        update_fields["reimbursed_amount_paise"] = reimb_preview["reimbursed_amount_paise"]
+        update_fields["pending_reimbursement_amount"] = reimb_preview["pending_reimbursement_amount"]
+        update_fields["pending_reimbursement_amount_paise"] = reimb_preview["pending_reimbursement_amount_paise"]
         title = "Claim Partially Approved by Insurer"
         desc = f"{provider_name} partially approved claim for {payload.approved_amount.strip()}. Deduction: {payload.co_pay_or_deduction_reason.strip()}. Settlement Ref: {payload.settlement_reference.strip()}."
 
@@ -5325,7 +5497,8 @@ async def upload_reimbursement_evidence(
     storage_dir = _ensure_storage_dir()
     file_id = f"reimb-doc-{uuid4().hex[:10]}"
     ext = Path(file.filename or "doc.pdf").suffix.lower() or ".pdf"
-    file_path = storage_dir / f"{principal.tenant_id}_{file_id}{ext}"
+    storage_key = f"{principal.tenant_id}_{file_id}{ext}"
+    file_path = storage_dir / storage_key
     file_path.write_bytes(file_bytes)
 
     now_iso = datetime.now(UTC).isoformat()
@@ -5338,6 +5511,7 @@ async def upload_reimbursement_evidence(
         "file_name": file.filename or "reimbursement_evidence",
         "content_type": content_type,
         "size_bytes": len(file_bytes),
+        "storage_key": storage_key,
         "storage_path": str(file_path),
         "created_at": now_iso,
     }
@@ -5349,10 +5523,83 @@ async def upload_reimbursement_evidence(
         "file_name": file.filename or "reimbursement_evidence",
         "content_type": content_type,
         "size_bytes": len(file_bytes),
-        "download_url": f"/api/patient/insurance/documents/{file_id}/download",
-        "preview_url": f"/api/patient/insurance/documents/{file_id}/preview",
+        "download_url": f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{file_id}/download",
+        "preview_url": f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{file_id}/preview",
         "created_at": now_iso,
     }
+
+
+async def _serve_clinic_admin_reimbursement_evidence(
+    claim_id: str,
+    document_id: str,
+    disposition: Literal["inline", "attachment"],
+    principal: MongoPrincipal,
+):
+    require_permission(principal, "clinic:insurance:read")
+    db = mongo_database.database()
+
+    claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_id}, {"claim_reference": claim_id}],
+    })
+    if not claim:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
+
+    doc = await db["insurance_documents"].find_one({
+        "id": document_id,
+        "tenant_id": principal.tenant_id,
+        "claim_id": claim["id"],
+    })
+    if not doc:
+        raise HTTPException(status_code=404, detail="Reimbursement evidence document not found")
+
+    storage_dir = _ensure_storage_dir().resolve()
+    if doc.get("storage_key"):
+        file_path = (storage_dir / doc["storage_key"]).resolve()
+    elif doc.get("storage_path"):
+        file_path = Path(doc["storage_path"]).resolve()
+    else:
+        raise HTTPException(status_code=404, detail="Document file content unavailable")
+
+    if storage_dir not in file_path.parents or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Document file content unavailable")
+
+    return FileResponse(
+        path=file_path,
+        media_type=doc.get("content_type") or "application/pdf",
+        filename=doc.get("file_name") or "reimbursement_evidence.pdf",
+        content_disposition_type=disposition,
+    )
+
+
+@router.get("/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{document_id}/preview")
+async def preview_clinic_admin_reimbursement_evidence(
+    claim_id: str,
+    document_id: str,
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+):
+    """Inline preview of uploaded reimbursement settlement evidence for Clinic Admin."""
+    return await _serve_clinic_admin_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=document_id,
+        disposition="inline",
+        principal=principal,
+    )
+
+
+@router.get("/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{document_id}/download")
+async def download_clinic_admin_reimbursement_evidence(
+    claim_id: str,
+    document_id: str,
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+):
+    """Attachment download of uploaded reimbursement settlement evidence for Clinic Admin."""
+    return await _serve_clinic_admin_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=document_id,
+        disposition="attachment",
+        principal=principal,
+    )
 
 
 @router.post("/clinic-admin/insurance/claims/{claim_id}/reimbursements", response_model=RecordReimbursementResponse)
@@ -5382,7 +5629,7 @@ async def record_claim_reimbursement(
         )
 
     # Parse and validate amount
-    raw_amount = payload.reimbursement_amount.replace("₹", "").replace(",", "").strip()
+    raw_amount = re.sub(r"(?i)\b(?:INR|RS\.?)\b", "", str(payload.reimbursement_amount or "")).replace("₹", "").replace(",", "").strip()
     try:
         amount_float = float(raw_amount)
     except (ValueError, TypeError):
@@ -5394,41 +5641,45 @@ async def record_claim_reimbursement(
     amount_paise = int(round(amount_float * 100))
 
     # Approved amount validation
-    approved_paise = claim.get("approved_amount_paise")
-    if approved_paise is None or approved_paise <= 0:
-        raw_approved = claim.get("approved_amount") or "0"
-        try:
-            approved_paise = int(round(float(str(raw_approved).replace("₹", "").replace(",", "").strip()) * 100))
-        except Exception:
-            approved_paise = 0
+    approved_paise = (
+        int(claim["approved_amount_paise"])
+        if claim.get("approved_amount_paise") is not None and int(claim.get("approved_amount_paise") or 0) > 0
+        else _parse_rupees_to_paise(claim.get("approved_amount"))
+    )
 
     if approved_paise <= 0:
         raise HTTPException(status_code=400, detail="Cannot record reimbursement: Claim does not have an approved settlement amount.")
 
-    # Prevent duplicate payment reference on the same claim
+    # Prevent duplicate payment reference on the same claim (case-insensitive)
     clean_ref = payload.payment_reference.strip()
     existing_ref = await db["insurance_reimbursements"].find_one({
         "tenant_id": principal.tenant_id,
         "claim_id": claim["id"],
-        "payment_reference": clean_ref,
+        "payment_reference": {"$regex": f"^{re.escape(clean_ref)}$", "$options": "i"},
     })
-    if existing_ref:
+    if existing_ref and _is_verified_reimbursement_tx(existing_ref):
         raise HTTPException(
             status_code=409,
             detail=f"A reimbursement transaction with reference '{clean_ref}' has already been recorded for this claim."
         )
 
-    # Calculate cumulative existing reimbursements
+    # Calculate cumulative existing verified reimbursements from MongoDB
     reimb_cursor = db["insurance_reimbursements"].find({
         "tenant_id": principal.tenant_id,
         "claim_id": claim["id"],
     })
     existing_txs = []
     async for tx in reimb_cursor:
-        existing_txs.append(tx)
+        if _is_verified_reimbursement_tx(tx):
+            existing_txs.append(tx)
 
-    existing_total_paise = sum(int(t.get("amount_paise") or 0) for t in existing_txs)
-    remaining_pending_paise = approved_paise - existing_total_paise
+    existing_total_paise = sum(
+        int(t["amount_paise"])
+        if t.get("amount_paise") is not None
+        else _parse_rupees_to_paise(t.get("reimbursement_amount"))
+        for t in existing_txs
+    )
+    remaining_pending_paise = max(0, approved_paise - existing_total_paise)
 
     if remaining_pending_paise <= 0:
         raise HTTPException(status_code=400, detail="This claim has already been fully reimbursed.")
@@ -5442,7 +5693,7 @@ async def record_claim_reimbursement(
     now_iso = datetime.now(UTC).isoformat()
     tx_id = f"reimb-tx-{uuid4().hex[:10]}"
     new_total_paise = existing_total_paise + amount_paise
-    new_pending_paise = approved_paise - new_total_paise
+    new_pending_paise = max(0, approved_paise - new_total_paise)
     new_reimb_status = "fully_reimbursed" if new_pending_paise == 0 else "partially_reimbursed"
     new_reimb_status_label = REIMBURSEMENT_STATUS_LABELS[new_reimb_status]
 
@@ -5475,15 +5726,16 @@ async def record_claim_reimbursement(
         "supporting_evidence_id": clean_evidence_id,
         "supporting_evidence_name": evidence_name,
         "notes": payload.notes.strip() if payload.notes else None,
+        "status": "verified",
         "created_at": now_iso,
         "recorded_by": principal.user_id,
+        "recorded_by_name": getattr(principal, "full_name", None) or principal.user_id,
     }
     await db["insurance_reimbursements"].insert_one(tx_doc)
 
     # Timeline entry
     claim_ref = claim.get("claim_reference") or claim["id"]
     masked_ref = mask_transaction_reference(clean_ref)
-    provider_name = claim.get("provider_name") or "Insurer"
     timeline_desc = (
         f"Insurer reimbursement payment of ₹{amount_paise / 100:.2f} recorded (Ref: {masked_ref}). "
         f"Total reimbursed: ₹{new_total_paise / 100:.2f} of ₹{approved_paise / 100:.2f}."
@@ -5504,6 +5756,7 @@ async def record_claim_reimbursement(
         {"id": claim["id"]},
         {
             "$set": {
+                "approved_amount_paise": approved_paise,
                 "reimbursement_status": new_reimb_status,
                 "reimbursement_status_label": new_reimb_status_label,
                 "reimbursed_amount": f"{new_total_paise / 100:.2f}",
@@ -5558,7 +5811,8 @@ async def record_claim_reimbursement(
     })
 
     method_label = PAYMENT_METHOD_LABELS.get(payload.payment_method, payload.payment_method.replace("_", " ").title())
-    evidence_url = f"/api/patient/insurance/documents/{payload.supporting_evidence_id}/download" if payload.supporting_evidence_id else None
+    evidence_url = f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{clean_evidence_id}/download" if clean_evidence_id else None
+    evidence_preview_url = f"/api/clinic-admin/insurance/claims/{claim['id']}/reimbursement-evidence/{clean_evidence_id}/preview" if clean_evidence_id else None
 
     tx_response = ReimbursementTransactionItem(
         id=tx_id,
@@ -5571,12 +5825,14 @@ async def record_claim_reimbursement(
         payment_reference_masked=masked_ref,
         payment_method=payload.payment_method,
         payment_method_label=method_label,
-        supporting_evidence_id=payload.supporting_evidence_id,
+        supporting_evidence_id=clean_evidence_id,
         supporting_evidence_name=evidence_name,
         supporting_evidence_url=evidence_url,
+        supporting_evidence_preview_url=evidence_preview_url,
         notes=payload.notes.strip() if payload.notes else None,
         created_at=now_iso,
         recorded_by=principal.user_id,
+        recorded_by_name=tx_doc["recorded_by_name"],
     )
 
     return {
@@ -5633,6 +5889,8 @@ async def get_clinic_admin_claim_reimbursements(
         "reimbursed_amount": reimb_summary["reimbursed_amount"],
         "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"],
         "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"],
+        "pending_reimbursement_amount_paise": reimb_summary["pending_reimbursement_amount_paise"],
+        "pending_balance_paise": reimb_summary["pending_balance_paise"],
         "pending_amount_paise": reimb_summary["pending_reimbursement_amount_paise"],
         "currency": "INR",
         "reimbursement_status": reimb_summary["reimbursement_status"],
@@ -5686,6 +5944,8 @@ async def get_patient_claim_reimbursements(
         "reimbursed_amount": reimb_summary["reimbursed_amount"],
         "reimbursed_amount_paise": reimb_summary["reimbursed_amount_paise"],
         "pending_reimbursement_amount": reimb_summary["pending_reimbursement_amount"],
+        "pending_reimbursement_amount_paise": reimb_summary["pending_reimbursement_amount_paise"],
+        "pending_balance_paise": reimb_summary["pending_balance_paise"],
         "pending_amount_paise": reimb_summary["pending_reimbursement_amount_paise"],
         "currency": "INR",
         "reimbursement_status": reimb_summary["reimbursement_status"],
