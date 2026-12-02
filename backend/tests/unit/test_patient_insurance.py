@@ -49,6 +49,8 @@ from teleconsult.modules.insurance.routes import (
     record_claim_reimbursement,
     get_clinic_admin_claim_reimbursements,
     get_patient_claim_reimbursements,
+    preview_patient_reimbursement_evidence,
+    download_patient_reimbursement_evidence,
     mask_transaction_reference,
     preflight_validate_claim,
 )
@@ -3800,6 +3802,319 @@ async def test_patient_claim_detail_dynamic_lifecycle_and_clinical_records(
     assert detail_approved["prescription_available"] is True
     assert detail_approved["prescription_status"] == "released"
     assert detail_approved["current_stage_label"] == "Awaiting Reimbursement"
+
+
+@pytest.mark.asyncio
+async def test_patient_reimbursement_evidence_preview_download_two_transactions_and_security(
+    mock_db,
+    clinic_admin_principal,
+    patient_principal,
+    other_patient_principal,
+    tmp_path,
+    monkeypatch,
+):
+    """Verify both reimbursement transactions' Preview & Download endpoints using synthetic
+    PNG, JPG, and PDF settlement documents in an isolated temp storage + in-memory DB,
+    plus strict patient ownership, tenant isolation, permission, and transaction-linkage checks."""
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    from httpx import ASGITransport, AsyncClient
+    from teleconsult.main import create_app
+    from teleconsult.config.settings import get_settings
+
+    monkeypatch.setattr("teleconsult.modules.insurance.routes.PRIVATE_INSURANCE_DIR", tmp_path)
+    monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
+
+    claim_id = "claim-patient-evid-2tx"
+    other_claim_id = "claim-other-evid"
+    now_iso = datetime.now(UTC).isoformat()
+
+    mock_db["insurance_claims"].docs.extend([
+        {
+            "id": claim_id,
+            "claim_reference": "CLM-2026-EVID2",
+            "tenant_id": "tenant-1",
+            "clinic_id": "clinic-1",
+            "patient_id": "patient-user-101",
+            "user_id": "patient-user-101",
+            "appointment_id": "apt-evid-2",
+            "doctor_name": "Dr. Ananya Hegde",
+            "provider_name": "Kaizen Test Health Insurance",
+            "policy_number_masked": "•••• •••• 3344",
+            "consultation_fee": "₹550.00",
+            "fee_paise": 55000,
+            "approved_amount": "₹550.00",
+            "approved_amount_paise": 55000,
+            "status": "approved",
+            "timeline": [],
+            "created_at": now_iso,
+            "submitted_at": now_iso,
+        },
+        {
+            "id": other_claim_id,
+            "claim_reference": "CLM-2026-OTHER",
+            "tenant_id": "tenant-1",
+            "clinic_id": "clinic-1",
+            "patient_id": "patient-user-202",
+            "user_id": "patient-user-202",
+            "appointment_id": "apt-other-2",
+            "approved_amount": "₹300.00",
+            "approved_amount_paise": 30000,
+            "status": "approved",
+            "timeline": [],
+            "created_at": now_iso,
+        },
+    ])
+
+    # Synthetic binary payloads
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRsynthetic-png-evidence-tx1"
+    pdf_bytes = b"%PDF-1.4\n%synthetic settlement pdf evidence tx2\n%%EOF"
+    jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIFsynthetic-jpg-evidence-other\xff\xd9"
+
+    # 1. Upload Transaction 1 synthetic PNG settlement evidence and record ₹250.00
+    evid1_res = await upload_reimbursement_evidence(
+        claim_id=claim_id,
+        file=UploadFile(
+            filename="settlement_part1_receipt.png",
+            file=BytesIO(png_bytes),
+            headers={"content-type": "image/png"},
+        ),
+        principal=clinic_admin_principal,
+    )
+    tx1_res = await record_claim_reimbursement(
+        claim_id=claim_id,
+        payload=RecordReimbursementRequest(
+            reimbursement_amount="250.00",
+            reimbursement_date="2026-12-01",
+            payment_reference="UTR-2TX-PART-1",
+            payment_method="upi",
+            supporting_evidence_id=evid1_res["id"],
+            notes="First installment PNG receipt",
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert tx1_res["reimbursement_status"] == "partially_reimbursed"
+
+    # 2. Upload Transaction 2 synthetic PDF settlement evidence and record ₹300.00
+    evid2_res = await upload_reimbursement_evidence(
+        claim_id=claim_id,
+        file=UploadFile(
+            filename="settlement_part2_advice.pdf",
+            file=BytesIO(pdf_bytes),
+            headers={"content-type": "application/pdf"},
+        ),
+        principal=clinic_admin_principal,
+    )
+    tx2_res = await record_claim_reimbursement(
+        claim_id=claim_id,
+        payload=RecordReimbursementRequest(
+            reimbursement_amount="300.00",
+            reimbursement_date="2026-12-02",
+            payment_reference="NEFT-2TX-PART-2",
+            payment_method="neft_rtgs",
+            supporting_evidence_id=evid2_res["id"],
+            notes="Final installment PDF advice",
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert tx2_res["reimbursement_status"] == "fully_reimbursed"
+
+    # 3. Upload synthetic JPG (image/jpg) on other_claim_id to verify JPG normalization + cross-claim isolation
+    evid_jpg_res = await upload_reimbursement_evidence(
+        claim_id=other_claim_id,
+        file=UploadFile(
+            filename="other_patient_receipt.jpg",
+            file=BytesIO(jpg_bytes),
+            headers={"content-type": "image/jpg"},
+        ),
+        principal=clinic_admin_principal,
+    )
+    await record_claim_reimbursement(
+        claim_id=other_claim_id,
+        payload=RecordReimbursementRequest(
+            reimbursement_amount="300.00",
+            reimbursement_date="2026-12-02",
+            payment_reference="IMPS-OTHER-01",
+            payment_method="direct_bank_transfer",
+            supporting_evidence_id=evid_jpg_res["id"],
+        ),
+        principal=clinic_admin_principal,
+    )
+
+    # 4. Verify patient claim detail & patient reimbursement summary expose both transactions' real document IDs & URLs
+    detail = await get_patient_insurance_claim_detail(
+        claim_id=claim_id,
+        principal=patient_principal,
+    )
+    assert detail["reimbursements_count"] == 2
+    reimb_summary = await get_patient_claim_reimbursements(
+        claim_id=claim_id,
+        principal=patient_principal,
+    )
+    assert reimb_summary["reimbursements_count"] == 2
+
+    tx_by_doc = {tx["supporting_evidence_id"]: tx for tx in detail["reimbursements"]}
+    assert set(tx_by_doc.keys()) == {evid1_res["id"], evid2_res["id"]}
+    assert tx_by_doc[evid1_res["id"]]["supporting_evidence_name"] == "settlement_part1_receipt.png"
+    assert tx_by_doc[evid1_res["id"]]["supporting_evidence_preview_url"] == (
+        f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/preview"
+    )
+    assert tx_by_doc[evid1_res["id"]]["supporting_evidence_url"] == (
+        f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/download"
+    )
+    assert tx_by_doc[evid2_res["id"]]["supporting_evidence_name"] == "settlement_part2_advice.pdf"
+    assert tx_by_doc[evid2_res["id"]]["supporting_evidence_preview_url"] == (
+        f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid2_res['id']}/preview"
+    )
+    assert tx_by_doc[evid2_res["id"]]["supporting_evidence_url"] == (
+        f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid2_res['id']}/download"
+    )
+
+    # 5. Direct route verification for BOTH transactions (Preview inline + Download attachment)
+    prev1 = await preview_patient_reimbursement_evidence(
+        claim_id=claim_id, document_id=evid1_res["id"], principal=patient_principal
+    )
+    assert isinstance(prev1, FileResponse)
+    assert prev1.media_type == "image/png"
+    assert "inline" in prev1.headers["content-disposition"]
+    assert Path(prev1.path).read_bytes() == png_bytes
+
+    dl1 = await download_patient_reimbursement_evidence(
+        claim_id=claim_id, document_id=evid1_res["id"], principal=patient_principal
+    )
+    assert isinstance(dl1, FileResponse)
+    assert dl1.media_type == "image/png"
+    assert "attachment" in dl1.headers["content-disposition"]
+    assert Path(dl1.path).read_bytes() == png_bytes
+
+    prev2 = await preview_patient_reimbursement_evidence(
+        claim_id=claim_id, document_id=evid2_res["id"], principal=patient_principal
+    )
+    assert isinstance(prev2, FileResponse)
+    assert prev2.media_type == "application/pdf"
+    assert "inline" in prev2.headers["content-disposition"]
+    assert Path(prev2.path).read_bytes() == pdf_bytes
+
+    dl2 = await download_patient_reimbursement_evidence(
+        claim_id=claim_id, document_id=evid2_res["id"], principal=patient_principal
+    )
+    assert isinstance(dl2, FileResponse)
+    assert dl2.media_type == "application/pdf"
+    assert "attachment" in dl2.headers["content-disposition"]
+    assert Path(dl2.path).read_bytes() == pdf_bytes
+
+    # Verify JPG normalization for owning patient of other_claim_id
+    prev_jpg = await preview_patient_reimbursement_evidence(
+        claim_id=other_claim_id, document_id=evid_jpg_res["id"], principal=other_patient_principal
+    )
+    assert prev_jpg.media_type == "image/jpeg"
+    assert Path(prev_jpg.path).read_bytes() == jpg_bytes
+
+    # 6. Security: Cross-patient ownership & cross-tenant & unlinked document checks
+    with pytest.raises(HTTPException) as exc_other_pat:
+        await preview_patient_reimbursement_evidence(
+            claim_id=claim_id, document_id=evid1_res["id"], principal=other_patient_principal
+        )
+    assert exc_other_pat.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_cross_claim:
+        await download_patient_reimbursement_evidence(
+            claim_id=claim_id, document_id=evid_jpg_res["id"], principal=patient_principal
+        )
+    assert exc_cross_claim.value.status_code == 404
+
+    diff_tenant_patient = Principal(
+        user_id="patient-user-101",
+        tenant_id="tenant-other",
+        roles=frozenset({"patient"}),
+        permissions=frozenset({"insurance:read"}),
+    )
+    with pytest.raises(HTTPException) as exc_tenant:
+        await preview_patient_reimbursement_evidence(
+            claim_id=claim_id, document_id=evid1_res["id"], principal=diff_tenant_patient
+        )
+    assert exc_tenant.value.status_code == 404
+
+    # Unlinked uploaded evidence (never attached to a verified transaction) must be blocked
+    unlinked_evid = await upload_reimbursement_evidence(
+        claim_id=claim_id,
+        file=UploadFile(
+            filename="unlinked_draft.pdf",
+            file=BytesIO(pdf_bytes),
+            headers={"content-type": "application/pdf"},
+        ),
+        principal=clinic_admin_principal,
+    )
+    with pytest.raises(HTTPException) as exc_unlinked:
+        await preview_patient_reimbursement_evidence(
+            claim_id=claim_id, document_id=unlinked_evid["id"], principal=patient_principal
+        )
+    assert exc_unlinked.value.status_code == 404
+
+    # 7. FastAPI HTTP layer verification: auth, permission, inline preview & attachment download
+    from teleconsult.kernel.authz.policy import get_principal
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    patient_headers = {
+        "X-Dev-Patient-Id": "patient-user-101",
+        "X-Dev-Tenant-Id": "tenant-1",
+    }
+    other_patient_headers = {
+        "X-Dev-Patient-Id": "patient-user-202",
+        "X-Dev-Tenant-Id": "tenant-1",
+    }
+
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Preview TX1 (PNG) & Download TX2 (PDF)
+        http_prev1 = await client.get(
+            f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/preview",
+            headers=patient_headers,
+        )
+        assert http_prev1.status_code == 200
+        assert http_prev1.headers["content-type"].startswith("image/png")
+        assert "inline" in http_prev1.headers["content-disposition"]
+        assert http_prev1.content == png_bytes
+
+        http_dl2 = await client.get(
+            f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid2_res['id']}/download",
+            headers=patient_headers,
+        )
+        assert http_dl2.status_code == 200
+        assert http_dl2.headers["content-type"].startswith("application/pdf")
+        assert "attachment" in http_dl2.headers["content-disposition"]
+        assert "settlement_part2_advice.pdf" in http_dl2.headers["content-disposition"]
+        assert http_dl2.content == pdf_bytes
+
+        # Cross-patient access via HTTP -> 404
+        http_other_pat = await client.get(
+            f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/preview",
+            headers=other_patient_headers,
+        )
+        assert http_other_pat.status_code == 404
+
+        # Permission failure (authenticated principal lacking insurance:read) -> 403
+        app.dependency_overrides[get_principal] = lambda: Principal(
+            user_id="doc-001",
+            tenant_id="tenant-1",
+            roles=frozenset({"doctor"}),
+            permissions=frozenset({"appointment:read"}),
+        )
+        try:
+            http_forbidden = await client.get(
+                f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/preview",
+            )
+            assert http_forbidden.status_code == 403
+        finally:
+            app.dependency_overrides.clear()
+
+        # Unauthenticated request (non-dev environment, no session) -> 401
+        monkeypatch.setattr(get_settings(), "environment", "prod")
+        http_unauth = await client.get(
+            f"/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evid1_res['id']}/preview",
+        )
+        assert http_unauth.status_code == 401
+
 
 
 

@@ -3373,8 +3373,8 @@ async def _compute_claim_reimbursement_summary(
         evidence_id = tx.get("supporting_evidence_id")
         if evidence_id:
             if mask_ref_for_patient:
-                evidence_url = f"/api/patient/insurance/documents/{evidence_id}/download"
-                evidence_preview_url = f"/api/patient/insurance/documents/{evidence_id}/preview"
+                evidence_url = f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/download"
+                evidence_preview_url = f"/api/patient/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/preview"
             else:
                 evidence_url = f"/api/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/download"
                 evidence_preview_url = f"/api/clinic-admin/insurance/claims/{claim_id}/reimbursement-evidence/{evidence_id}/preview"
@@ -6277,6 +6277,121 @@ async def get_patient_claim_reimbursements(
         "last_reimbursement_date": reimb_summary["last_reimbursement_date"],
         "timeline": [ClaimTimelineEntry(**t) for t in (claim.get("timeline") or [])],
     }
+
+
+async def _serve_patient_reimbursement_evidence(
+    claim_id: str,
+    document_id: str,
+    disposition: Literal["inline", "attachment"],
+    principal: Principal,
+):
+    db = mongo_database.database()
+    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+
+    claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_id}, {"claim_reference": claim_id}],
+    })
+    if not claim:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
+
+    claim_patient_id = claim.get("patient_id") or claim.get("user_id")
+    claim_user_id = claim.get("user_id")
+    if (
+        claim_patient_id not in patient_ids
+        and claim_patient_id != principal.user_id
+        and claim_user_id not in patient_ids
+        and claim_user_id != principal.user_id
+    ):
+        raise HTTPException(status_code=404, detail="Insurance claim not found or access denied")
+
+    # Verify the requested document_id belongs to a verified reimbursement transaction on this claim
+    tx_cursor = db["insurance_reimbursements"].find({
+        "tenant_id": principal.tenant_id,
+        "claim_id": claim["id"],
+        "supporting_evidence_id": document_id,
+    })
+    linked_tx = None
+    async for tx in tx_cursor:
+        if _is_verified_reimbursement_tx(tx):
+            linked_tx = tx
+            break
+    if not linked_tx:
+        raise HTTPException(status_code=404, detail="Reimbursement evidence document not found for this claim")
+
+    doc = await db["insurance_documents"].find_one({
+        "id": document_id,
+        "tenant_id": principal.tenant_id,
+    })
+    if not doc or (doc.get("claim_id") and doc.get("claim_id") != claim["id"]):
+        raise HTTPException(status_code=404, detail="Reimbursement evidence document not found")
+
+    file_name = doc.get("file_name") or linked_tx.get("supporting_evidence_name") or "reimbursement_evidence.pdf"
+    content_type = (doc.get("content_type") or "").lower().strip()
+    if content_type == "image/jpg":
+        content_type = "image/jpeg"
+    if not content_type or content_type == "application/octet-stream":
+        ext = Path(file_name).suffix.lower()
+        if ext == ".pdf":
+            content_type = "application/pdf"
+        elif ext in {".jpg", ".jpeg"}:
+            content_type = "image/jpeg"
+        elif ext == ".png":
+            content_type = "image/png"
+
+    if content_type not in {"application/pdf", "image/jpeg", "image/png"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported settlement evidence format '{content_type or 'unknown'}'. Only PDF, JPG, and PNG are supported.",
+        )
+
+    storage_dir = _ensure_storage_dir().resolve()
+    if doc.get("storage_key"):
+        file_path = (storage_dir / doc["storage_key"]).resolve()
+    elif doc.get("storage_path"):
+        file_path = Path(doc["storage_path"]).resolve()
+    else:
+        raise HTTPException(status_code=404, detail="Document file content unavailable")
+
+    if storage_dir not in file_path.parents or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Document file content unavailable")
+
+    return FileResponse(
+        path=file_path,
+        media_type=content_type,
+        filename=file_name,
+        content_disposition_type=disposition,
+    )
+
+
+@router.get("/patient/insurance/claims/{claim_id}/reimbursement-evidence/{document_id}/preview")
+async def preview_patient_reimbursement_evidence(
+    claim_id: str,
+    document_id: str,
+    principal: Principal = Depends(require("insurance:read")),
+):
+    """Inline preview of uploaded reimbursement settlement evidence for the owning patient."""
+    return await _serve_patient_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=document_id,
+        disposition="inline",
+        principal=principal,
+    )
+
+
+@router.get("/patient/insurance/claims/{claim_id}/reimbursement-evidence/{document_id}/download")
+async def download_patient_reimbursement_evidence(
+    claim_id: str,
+    document_id: str,
+    principal: Principal = Depends(require("insurance:read")),
+):
+    """Attachment download of uploaded reimbursement settlement evidence for the owning patient."""
+    return await _serve_patient_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=document_id,
+        disposition="attachment",
+        principal=principal,
+    )
 
 
 @router.post("/patient/insurance/claims/preflight-validate", response_model=PreflightClaimValidationResponse)
