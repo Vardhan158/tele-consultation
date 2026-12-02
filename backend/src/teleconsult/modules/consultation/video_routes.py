@@ -68,6 +68,49 @@ async def consultation_status(
     return VideoStatusResponse(session_id=v_id, status=video.get("status", "waiting"))
 
 
+@router.post("/{appointment_id}/mobile-room")
+async def authorize_mobile_room(
+    appointment_id: str,
+    principal: Principal = Depends(require("consultation:join")),
+) -> dict:
+    if "patient" not in principal.roles:
+        raise HTTPException(status_code=403, detail="Patient access is required.")
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+    patient_ids = await patient_identity_ids(db, principal)
+    appointment = await db["appointments"].find_one({
+        "id": appointment_id,
+        "tenant_id": str(principal.tenant_id),
+        "patient_id": {"$in": patient_ids},
+    })
+    if not appointment:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
+    now = datetime.now(UTC)
+    payment = await latest_payment(db, principal.tenant_id, appointment_id)
+    payment_status = str((payment or {}).get("status") or appointment.get("payment_status") or "").lower()
+    if not join_eligible(appointment, payment_status, now, get_settings().video_join_window_minutes):
+        raise HTTPException(status_code=409, detail="The appointment is outside its joining window or is no longer eligible.")
+    token = secrets.token_urlsafe(32)
+    expires_at = now + timedelta(minutes=15)
+    result = await db["video_sessions"].update_one(
+        {
+            "tenant_id": str(principal.tenant_id),
+            "appointment_id": appointment_id,
+            "patient_id": str(principal.user_id),
+            "status": "in_progress",
+        },
+        {"$set": {
+            "mobile_room_token_hash": hashlib.sha256(token.encode()).hexdigest(),
+            "mobile_room_token_expires_at": expires_at.isoformat(),
+            "mobile_room_appointment_patient_id": appointment["patient_id"],
+        }},
+    )
+    if result.matched_count != 1:
+        raise HTTPException(status_code=409, detail="The consultation room is not open for this patient.")
+    return {"mobile_room_token": token, **await consultation_config(principal)}
+
+
 @router.post("/{appointment_id}/join", response_model=VideoJoinResponse)
 async def join_waiting_room(
     appointment_id: str,
@@ -118,10 +161,14 @@ async def join_waiting_room(
 
     await db["video_sessions"].update_one(
         {"id": video_doc["id"], "tenant_id": str(principal.tenant_id)},
-        {"$set": {"patient_token_hash": hashlib.sha256(raw_token.encode()).hexdigest(), "status": "waiting"}},
+        {"$set": {"patient_token_hash": hashlib.sha256(raw_token.encode()).hexdigest()}},
+    )
+    await db["video_sessions"].update_one(
+        {"id": video_doc["id"], "tenant_id": str(principal.tenant_id), "status": "disconnected"},
+        {"$set": {"status": "waiting"}},
     )
     await db["appointments"].update_one(
-        {"id": str(appointment_id), "tenant_id": str(principal.tenant_id)},
+        {"id": str(appointment_id), "tenant_id": str(principal.tenant_id), "status": "confirmed"},
         {"$set": {"status": "checked_in"}}
     )
 

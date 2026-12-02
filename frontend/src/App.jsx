@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { authApi, patientApi } from "./lib/api";
+import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
 import Layout from "./components/layout/Layout";
 import AuthScreen from "./components/auth/AuthScreen";
 import LandingScreen from "./components/public/LandingScreen";
@@ -98,6 +99,8 @@ function entryModeFromLocation() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  if (pathname === "/mobile-consultation") return <MobileConsultationRoom />;
   return (
     <Suspense fallback={null}>
       <AppContent />

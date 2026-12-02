@@ -60,7 +60,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
 
   // Phase 4 (F-11): Collaborative In-Call Teleconsent Check for Patient
   useEffect(() => {
-    if (role === "patient" && appointmentId) {
+    if (role === "patient" && appointmentId && !authorization?.mobile_room_token) {
       const checkActiveConsent = () => {
         patientApi
           .getActiveTeleconsent(appointmentId)
@@ -75,7 +75,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
       const interval = setInterval(checkActiveConsent, 6000);
       return () => clearInterval(interval);
     }
-  }, [role, appointmentId]);
+  }, [role, appointmentId, authorization?.mobile_room_token]);
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
@@ -295,7 +295,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             ? doctorApi.joinConsultation(appointmentId)
             : consultationApi.join(appointmentId)));
         if (!active) return;
-        const ice = await consultationApi
+        const ice = room.mobile_room_token ? room : await consultationApi
           .config()
           .catch(() => ({ ice_servers: fallbackIceServers }));
         let stream;
@@ -470,7 +470,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
 
         const socket = io(API_BASE_URL, {
           withCredentials: true,
-          auth: { consultationToken: room.token, sessionId: room.session_id },
+          auth: room.mobile_room_token
+            ? { mobileRoomToken: room.mobile_room_token, appointmentId }
+            : { consultationToken: room.token, sessionId: room.session_id },
           transports: ["websocket"],
         });
         socketRef.current = socket;
