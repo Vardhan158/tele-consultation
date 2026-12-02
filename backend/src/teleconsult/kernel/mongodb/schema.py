@@ -63,7 +63,15 @@ COLLECTIONS = {
 
 INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "users": [([("tenant_id", ASCENDING), ("email", ASCENDING)], {"unique": True})],
-    "doctor_credentials": [([("tenant_id", ASCENDING), ("registration_number", ASCENDING)], {"unique": True, "sparse": True})],
+    "doctors": [([("tenant_id", ASCENDING), ("registration_number", ASCENDING)], {})],
+    "doctor_credentials": [
+        (
+            [("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("document_type", ASCENDING)],
+            {"unique": True, "partialFilterExpression": {"document_type": {"$type": "string"}}},
+        ),
+        ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("registration_number", ASCENDING)], {}),
+    ],
     "doctor_availability": [([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)], {})],
     "appointments": [
         ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)], {}),
@@ -254,6 +262,14 @@ async def ensure_schema(db: Any = None) -> dict[str, Any]:
                 # Dedicated test users with readWrite permissions may lack collMod privileges on existing collections
                 pass
         specs = INDEXES.get(name, [])
+        if name == "doctor_credentials" and hasattr(db[name], "index_information") and hasattr(db[name], "drop_index"):
+            try:
+                existing_indexes = await db[name].index_information()
+                legacy_idx = existing_indexes.get("tenant_id_1_registration_number_1")
+                if isinstance(legacy_idx, dict) and legacy_idx.get("unique"):
+                    await db[name].drop_index("tenant_id_1_registration_number_1")
+            except Exception:
+                pass
         if specs:
             await db[name].create_indexes([
                 __import__("pymongo").IndexModel(keys, **options) for keys, options in specs

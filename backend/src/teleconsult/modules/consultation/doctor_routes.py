@@ -578,10 +578,15 @@ async def doctor_patient_detail(patient_id: str, session: Any | None = None, pri
                     "appointment_date": (appointment_map.get(str(item.get("appointment_id") or item.get("consultation_id"))) or {}).get("starts_at"),
                     "appointment_status": (appointment_map.get(str(item.get("appointment_id") or item.get("consultation_id"))) or {}).get("status"),
                     "status": item.get("status", "draft"),
-                    "content_reference": item.get("content_reference") or item.get("content", ""),
+                    "content_reference": decrypt_clinical_text(item.get("content_reference") or item.get("content", "")),
                     "created_at": item.get("created_at"),
                     "amendments": [
-                        {"id": amendment.get("id") or str(amendment.get("_id")), "version": amendment.get("version", 1), "content_reference": amendment.get("content_reference", ""), "created_at": amendment.get("created_at")}
+                        {
+                            "id": amendment.get("id") or str(amendment.get("_id")),
+                            "version": amendment.get("version", 1),
+                            "content_reference": decrypt_clinical_text(amendment.get("content_reference", "")),
+                            "created_at": amendment.get("created_at"),
+                        }
                         for amendment in await db["clinical_note_amendments"].find({"tenant_id": str(principal.tenant_id), "note_id": str(item.get("id") or item.get("_id"))}).sort("version", 1).to_list(100)
                     ],
                 }

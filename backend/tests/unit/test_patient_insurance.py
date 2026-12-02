@@ -2997,9 +2997,147 @@ async def test_clinic_admin_upload_reimbursement_evidence(
     assert admin_summary["transactions"][0]["payment_reference"] == "UTR-SETTL-998811"  # Unmasked in admin!
 
 
+@pytest.mark.asyncio
+async def test_claim_dossier_and_consent_pymongo_non_iterable_db_and_datetime_fields(
+    monkeypatch, patient_principal
+):
+    """Regression test: PyMongo AsyncDatabase raises TypeError on `'col' in db`,
+    and MongoDB records may contain datetime objects, None released_at, and float fees.
+    """
+    from teleconsult.kernel.mongodb.client import mongo_database
+    from teleconsult.modules.insurance.schemas import ClaimConsentResponse, ClaimDossierResponse
 
+    class PyMongoLikeDatabase(InMemoryMongoDatabase):
+        def __contains__(self, name: str) -> bool:
+            raise TypeError("argument of type 'AsyncDatabase' is not iterable")
 
+    strict_db = PyMongoLikeDatabase()
+    monkeypatch.setattr(mongo_database, "database", lambda: strict_db)
 
+    now_dt = datetime.now(UTC)
+    apt_id = "apt-73af23d00574"
 
+    strict_db["appointments"].docs.append({
+        "id": apt_id,
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "user_id": "patient-user-101",
+        "doctor_id": "doc-1",
+        "doctor_name": "Dr.Ananya hegde",
+        "specialty": "General Medicine",
+        "status": "completed",
+        "payment_status": "paid",
+        "razorpay_payment_id": "pay_U743GMlhcBLeNY",
+        "total_payable_paise": 55000.0,
+        "currency": "INR",
+        "starts_at": now_dt,
+        "created_at": now_dt,
+    })
+    strict_db["patients"].docs.append({
+        "id": "pat-rec-1",
+        "user_id": "patient-user-101",
+        "tenant_id": "tenant-1",
+        "full_name": "Harshavardhan",
+        "email": "patient@example.com",
+        "dob": now_dt,
+    })
 
+    # Case 1: No active policy, pending summary, no prescription (exact production scenario)
+    dossier = await get_appointment_claim_dossier(
+        appointment_id=apt_id,
+        policy_id=None,
+        principal=patient_principal,
+    )
+    validated_dossier = ClaimDossierResponse(**dossier)
+    assert validated_dossier.appointment_id == apt_id
+    assert validated_dossier.amount_paise == 55000
+    assert validated_dossier.policy_id is None
+    assert validated_dossier.mandatory_complete is False
 
+    consent = await get_appointment_claim_consent(
+        appointment_id=apt_id,
+        policy_id=None,
+        principal=patient_principal,
+    )
+    validated_consent = ClaimConsentResponse(**consent)
+    assert validated_consent.appointment_id == apt_id
+    assert validated_consent.status == "not_granted"
+    assert validated_consent.is_granted is False
+
+    # Case 2: With policy, card/supporting doc, prescription, summary, and consent using datetime & None fields
+    strict_db["insurance_policies"].docs.append({
+        "id": "pol-dt-1",
+        "tenant_id": "tenant-1",
+        "patient_id": "patient-user-101",
+        "provider_id": "prov-1",
+        "provider_name": "Star Health",
+        "policy_number": "POL99887766",
+        "status": "Active",
+        "start_date": now_dt,
+        "expiry_date": now_dt,
+    })
+    strict_db["insurance_documents"].docs.append({
+        "id": "doc-card-dt-1",
+        "tenant_id": "tenant-1",
+        "policy_id": "pol-dt-1",
+        "document_type": "insurance_card",
+        "file_name": "card.png",
+        "content_type": "image/png",
+        "size_bytes": None,
+        "created_at": now_dt,
+    })
+    strict_db["insurance_documents"].docs.append({
+        "id": "doc-supp-dt-1",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "patient_id": "patient-user-101",
+        "document_type": "supporting_document",
+        "file_name": "extra.pdf",
+        "content_type": "application/pdf",
+        "size_bytes": None,
+        "created_at": now_dt,
+    })
+    strict_db["prescriptions"].docs.append({
+        "id": "rx-dt-1",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "status": "released",
+        "released_at": None,
+        "created_at": now_dt,
+    })
+    strict_db["consultation_summaries"].docs.append({
+        "id": "sum-dt-1",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "status": "released",
+        "released_at": None,
+        "created_at": now_dt,
+    })
+    strict_db["consents"].docs.append({
+        "id": "cst-dt-1",
+        "tenant_id": "tenant-1",
+        "appointment_id": apt_id,
+        "patient_id": "patient-user-101",
+        "consent_type": "insurance_claim_data_sharing",
+        "status": "granted",
+        "accepted_at": now_dt,
+        "created_at": now_dt,
+    })
+
+    dossier2 = await get_appointment_claim_dossier(
+        appointment_id=apt_id,
+        policy_id="pol-dt-1",
+        principal=patient_principal,
+    )
+    validated_dossier2 = ClaimDossierResponse(**dossier2)
+    assert validated_dossier2.policy_id == "pol-dt-1"
+    assert validated_dossier2.mandatory_complete is True
+
+    consent2 = await get_appointment_claim_consent(
+        appointment_id=apt_id,
+        policy_id="pol-dt-1",
+        principal=patient_principal,
+    )
+    validated_consent2 = ClaimConsentResponse(**consent2)
+    assert validated_consent2.consent_id == "cst-dt-1"
+    assert isinstance(validated_consent2.accepted_at, str)

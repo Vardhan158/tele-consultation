@@ -10,13 +10,14 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import re
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
@@ -89,6 +90,17 @@ def generate_verification_otp() -> str:
 
 def otp_expiry(now: datetime) -> datetime:
     return now + timedelta(minutes=OTP_EXPIRY_MINUTES)
+
+
+def _build_content_disposition(disposition: str, filename: str | None, fallback: str = "document.pdf") -> str:
+    cleaned = re.sub(r'[\r\n"]+', "", (filename or "").strip()) or fallback
+    ascii_name = cleaned.encode("ascii", "ignore").decode("ascii").strip()
+    if not ascii_name or ascii_name.startswith("."):
+        ext = Path(cleaned).suffix.encode("ascii", "ignore").decode("ascii")
+        ascii_name = f"{Path(fallback).stem}{ext or Path(fallback).suffix}"
+    if cleaned == ascii_name:
+        return f'{disposition}; filename="{ascii_name}"'
+    return f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(cleaned)}"
 
 
 class DoctorRegistration(BaseModel):
@@ -248,13 +260,14 @@ async def register_doctor(
             raise HTTPException(status_code=422, detail="Registration payload is invalid") from exc
 
     email = payload.email.strip().lower()
+    registration_number = payload.registration_number.strip()
     settings = get_settings()
     if settings.mongodb_enabled:
         if not mongo_database.enabled:
             raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
         tenant_id = settings.default_tenant_id
         db = mongo_database.database()
-        if await db["doctors"].find_one({"tenant_id": tenant_id, "registration_number": payload.registration_number.strip()}):
+        if await db["doctors"].find_one({"tenant_id": tenant_id, "registration_number": registration_number}):
             raise HTTPException(status_code=409, detail="This professional registration number is already registered.")
         user_id = str(uuid4())
         now = datetime.now(UTC)
@@ -277,7 +290,7 @@ async def register_doctor(
             "created_at": now,
         }
         verif_req = DoctorVerificationRequest(
-            registration_number=payload.registration_number,
+            registration_number=registration_number,
             medical_council=payload.medical_council or "National Medical Commission",
             full_name=payload.full_name,
             state_of_practice=payload.state_of_practice or payload.state,
@@ -294,7 +307,7 @@ async def register_doctor(
             "full_name": user["full_name"],
             "specialty": payload.specialty,
             "clinic_name": payload.clinic_name,
-            "registration_number": payload.registration_number,
+            "registration_number": registration_number,
             "medical_council": payload.medical_council or verif_result.council_name,
             "state": payload.state or payload.state_of_practice,
             "state_of_practice": payload.state_of_practice or payload.state,
@@ -339,7 +352,7 @@ async def register_doctor(
                 "id": doc_id,
                 "doctor_id": user_id,
                 "tenant_id": tenant_id,
-                "registration_number": payload.registration_number.strip(),
+                "registration_number": registration_number,
                 "document_type": doc_type,
                 "document_title": doc_title,
                 "storage_key": rel_path,
@@ -353,8 +366,52 @@ async def register_doctor(
                 "uploaded_by": user_id,
             })
 
+        async def _rollback_partial_registration() -> None:
+            for col_name, filt in (
+                ("doctor_credentials", {"tenant_id": tenant_id, "doctor_id": user_id}),
+                ("doctors", {"tenant_id": tenant_id, "id": user_id}),
+                ("users", {"tenant_id": tenant_id, "id": user_id}),
+            ):
+                col = db[col_name]
+                if hasattr(col, "delete_many"):
+                    try:
+                        await col.delete_many(filt)
+                    except Exception:
+                        pass
+            for p in created_file_paths:
+                if p.is_file():
+                    p.unlink(missing_ok=True)
+
         try:
-            await db["users"].insert_one(user)
+            try:
+                await db["users"].insert_one(user)
+            except DuplicateKeyError:
+                for p in created_file_paths:
+                    if p.is_file():
+                        p.unlink(missing_ok=True)
+                existing_user = await db["users"].find_one({
+                    "tenant_id": tenant_id, "email": email
+                })
+                if existing_user and existing_user.get("verified_at") is None:
+                    code = generate_verification_otp()
+                    await db["recovery_tokens"].update_many(
+                        {"user_id": existing_user["id"], "used_at": None},
+                        {"$set": {"used_at": now}},
+                    )
+                    await db["recovery_tokens"].insert_one({
+                        "id": str(uuid4()), "user_id": existing_user["id"],
+                        "token_hash": token_hash(code),
+                        "expires_at": otp_expiry(now), "used_at": None, "attempts": 0,
+                    })
+                    await send_verification_email(email, code)
+                    return {
+                        "status": "verification_required",
+                        "user_id": existing_user["id"],
+                        "email": email,
+                        "approval_status": "pending",
+                    }
+                raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.") from None
+
             await db["doctors"].insert_one(doctor)
             if credential_metas:
                 await db["doctor_credentials"].insert_many(credential_metas)
@@ -363,32 +420,14 @@ async def register_doctor(
                 "expires_at": otp_expiry(now), "used_at": None, "attempts": 0,
             })
             await send_verification_email(email, code)
-        except DuplicateKeyError:
-            for p in created_file_paths:
-                if p.is_file():
-                    p.unlink(missing_ok=True)
-            existing_user = await mongo_database.database()["users"].find_one({
-                "tenant_id": tenant_id, "email": email
-            })
-            if existing_user and existing_user.get("verified_at") is None:
-                code = generate_verification_otp()
-                await mongo_database.database()["recovery_tokens"].update_many(
-                    {"user_id": existing_user["id"], "used_at": None},
-                    {"$set": {"used_at": now}},
-                )
-                await mongo_database.database()["recovery_tokens"].insert_one({
-                    "id": str(uuid4()), "user_id": existing_user["id"],
-                    "token_hash": token_hash(code),
-                    "expires_at": otp_expiry(now), "used_at": None, "attempts": 0,
-                })
-                await send_verification_email(email, code)
-                return {
-                    "status": "verification_required",
-                    "user_id": existing_user["id"],
-                    "email": email,
-                    "approval_status": "pending",
-                }
-            raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.") from None
+        except HTTPException:
+            raise
+        except (DuplicateKeyError, BulkWriteError) as exc:
+            await _rollback_partial_registration()
+            raise HTTPException(status_code=409, detail="This professional registration number or credential record is already registered.") from exc
+        except Exception:
+            await _rollback_partial_registration()
+            raise
         return {"status": "verification_required", "user_id": user_id, "email": email, "approval_status": "pending"}
 
     raise HTTPException(status_code=503, detail="No application database is configured")
@@ -668,7 +707,7 @@ async def download_doctor_document(doctor_id: str, document_type: str, request: 
     return Response(
         content=file_bytes,
         media_type=content_type,
-        headers={"Content-Disposition": f'{disposition}; filename="{safe_filename}"'},
+        headers={"Content-Disposition": _build_content_disposition(disposition, safe_filename, f"{document_type}.pdf")},
     )
 
 
@@ -722,7 +761,7 @@ async def get_doctor_credentials(doctor_id: str, request: Request):
     return Response(
         content=file_bytes,
         media_type=content_type,
-        headers={"Content-Disposition": f'{disposition}; filename="{safe_filename}"'},
+        headers={"Content-Disposition": _build_content_disposition(disposition, safe_filename, "credential_document.pdf")},
     )
 
 

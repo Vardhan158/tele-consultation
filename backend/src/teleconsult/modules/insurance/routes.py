@@ -156,6 +156,48 @@ def _clean(document: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
+def _as_iso_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def _date_prefix(value: Any, fallback: str = "") -> str:
+    iso = _as_iso_str(value)
+    return iso[:10] if iso else fallback
+
+
+async def _safe_find_one_fallback(
+    db: Any,
+    collection_name: str,
+    query: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Safely query an optional legacy fallback collection without using `'col' in db` (unsupported by PyMongo AsyncDatabase)."""
+    if isinstance(db, dict) and collection_name not in db:
+        return None
+    try:
+        return await db[collection_name].find_one(query)
+    except Exception:
+        return None
+
+
+async def _safe_update_one_fallback(
+    db: Any,
+    collection_name: str,
+    query: dict[str, Any],
+    update: dict[str, Any],
+) -> None:
+    """Safely update an optional legacy fallback collection without using `'col' in db`."""
+    if isinstance(db, dict) and collection_name not in db:
+        return
+    try:
+        await db[collection_name].update_one(query, update)
+    except Exception:
+        return
+
+
 def mask_policy_number(raw_number: str) -> str:
     """Mask insurance policy numbers, keeping only the final 4 characters."""
     if not raw_number:
@@ -1063,13 +1105,17 @@ async def _fetch_claim_appointment_context(
         or (payment_doc.get("id") if payment_doc else None)
     )
 
-    fee_paise = (
+    raw_fee = (
         apt.get("total_payable_paise")
         or apt.get("fee_paise")
         or (payment_doc.get("amount_paise") if payment_doc else None)
         or (payment_doc.get("amount") if payment_doc else None)
         or 50000
     )
+    try:
+        fee_paise = int(round(float(raw_fee)))
+    except (TypeError, ValueError):
+        fee_paise = 50000
     currency = apt.get("currency") or "INR"
     curr_sym = "₹" if currency.upper() in {"INR", ""} else f"{currency} "
     fee_formatted = f"{curr_sym}{(fee_paise / 100):.2f}"
@@ -1121,7 +1167,7 @@ async def _fetch_claim_appointment_context(
         "display_id": display_id,
         "doctor_name": doctor_name,
         "specialty": specialty,
-        "appointment_date": str(raw_start),
+        "appointment_date": _as_iso_str(raw_start) or datetime.now(UTC).isoformat(),
         "appointment_status": apt.get("status", "pending"),
         "is_completed": is_completed,
         "fee_paise": fee_paise,
@@ -1286,8 +1332,8 @@ async def initiate_appointment_insurance_claim(
         ],
     }
     policy = await db["insurance_policies"].find_one(query)
-    if not policy and "patient_insurance_policies" in db:
-        policy = await db["patient_insurance_policies"].find_one(query)
+    if not policy:
+        policy = await _safe_find_one_fallback(db, "patient_insurance_policies", query)
 
     if not policy:
         raise HTTPException(status_code=404, detail="Selected insurance policy not found or does not belong to you")
@@ -1403,7 +1449,7 @@ def _generate_invoice_pdf(
     c.setFillColor(colors.black)
     c.setFont("Helvetica-Bold", 10)
     c.drawString(40, height - 100, f"Invoice No: {invoice_no}")
-    c.drawString(width - 200, height - 100, f"Date: {invoice_date[:10]}")
+    c.drawString(width - 200, height - 100, f"Date: {_date_prefix(invoice_date)}")
     c.setFont("Helvetica", 9)
     c.drawString(40, height - 115, f"Encounter Ref: {display_id}")
     c.drawString(width - 200, height - 115, f"Clinic Tenant: {tenant_id}")
@@ -1521,7 +1567,7 @@ def _generate_invoice_text(
         "                 Tax Invoice & Consultation Statement\n"
         "================================================================================\n"
         f"Invoice No:          {invoice_no}\n"
-        f"Invoice Date:        {invoice_date[:10]}\n"
+        f"Invoice Date:        {_date_prefix(invoice_date)}\n"
         f"Encounter Ref:       {display_id}\n"
         f"Clinic Tenant ID:    {tenant_id}\n"
         "Consultation Mode:   Secure High-Definition Video Teleconsultation\n"
@@ -1593,7 +1639,7 @@ def _generate_receipt_pdf(
     c.setFillColor(colors.black)
     c.setFont("Helvetica-Bold", 10)
     c.drawString(40, height - 100, f"Receipt No: {receipt_no}")
-    c.drawString(width - 200, height - 100, f"Date: {receipt_date[:10]}")
+    c.drawString(width - 200, height - 100, f"Date: {_date_prefix(receipt_date)}")
     c.setFont("Helvetica", 9)
     c.drawString(40, height - 115, f"Appointment ID: {display_id}")
     c.drawString(width - 200, height - 115, f"Txn Ref: {payment_id or 'Verified'}")
@@ -1657,7 +1703,7 @@ def _generate_receipt_text(
         "               Official Razorpay Payment Settlement Receipt\n"
         "================================================================================\n"
         f"Receipt No:          {receipt_no}\n"
-        f"Receipt Date:        {receipt_date[:10]}\n"
+        f"Receipt Date:        {_date_prefix(receipt_date)}\n"
         f"Appointment ID:      {display_id}\n"
         f"Transaction Ref:     {payment_id or 'rzp_verified_payment'}\n"
         "--------------------------------------------------------------------------------\n"
@@ -1719,7 +1765,7 @@ async def get_appointment_claim_dossier(
     p_phone = str(patient_doc.get("phone") or patient_doc.get("contact_number") or "N/A")
     p_email = str(patient_doc.get("email") or "N/A")
     p_gender = str(patient_doc.get("gender") or "N/A")
-    p_dob = str(patient_doc.get("dob") or patient_doc.get("date_of_birth") or "N/A")
+    p_dob = _as_iso_str(patient_doc.get("dob") or patient_doc.get("date_of_birth")) or "N/A"
 
     patient_profile_item = ClaimDocumentItem(
         id=f"doc-profile-{p_id}",
@@ -1746,43 +1792,47 @@ async def get_appointment_claim_dossier(
                 target_policy_id = claim_rec["policy_id"]
 
     if target_policy_id:
-        policy = await db["insurance_policies"].find_one({
+        pol_query = {
             "tenant_id": principal.tenant_id,
             "id": target_policy_id,
             "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
-        if not policy and "patient_insurance_policies" in db:
-            policy = await db["patient_insurance_policies"].find_one({
-                "tenant_id": principal.tenant_id,
-                "id": target_policy_id,
-                "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-            })
+        }
+        policy = await db["insurance_policies"].find_one(pol_query)
+        if not policy:
+            policy = await _safe_find_one_fallback(db, "patient_insurance_policies", pol_query)
     else:
         # Pick the latest active policy for this patient if available
-        policy = await db["insurance_policies"].find_one({
+        active_pol_query = {
             "tenant_id": principal.tenant_id,
             "status": "Active",
             "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
-        if not policy and "patient_insurance_policies" in db:
-            policy = await db["patient_insurance_policies"].find_one({
-                "tenant_id": principal.tenant_id,
-                "status": "Active",
-                "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-            })
+        }
+        policy = await db["insurance_policies"].find_one(active_pol_query)
+        if not policy:
+            policy = await _safe_find_one_fallback(db, "patient_insurance_policies", active_pol_query)
 
     masked_num = None
+    resolved_policy_id = None
     if policy:
-        masked_num = policy.get("policy_number_masked") or mask_policy_number(policy.get("policy_number", ""))
+        resolved_policy_id = str(policy.get("id") or policy.get("_id"))
+        masked_num = policy.get("policy_number_masked") or mask_policy_number(policy.get("policy_number") or "")
+        start_str = _date_prefix(policy.get("start_date"), "N/A")
+        expiry_str = _date_prefix(policy.get("expiry_date"), "N/A")
         policy_item = ClaimDocumentItem(
-            id=f"doc-policy-{policy['id']}",
+            id=f"doc-policy-{resolved_policy_id}",
             category="insurance_policy",
             title="Selected Insurance Policy Details",
             description=f"{policy.get('provider_name')} • Policy {masked_num}",
             status="Available",
             is_mandatory=True,
-            details=f"Provider: {policy.get('provider_name')} • Type: {policy.get('insurance_type', 'Individual')} • Valid: {policy.get('start_date', 'N/A')} to {policy.get('expiry_date', 'N/A')}",
-            metadata={"policy_id": policy["id"], "provider_name": policy.get("provider_name"), "provider_code": policy.get("provider_code"), "policy_number_masked": masked_num, "expiry_date": policy.get("expiry_date")},
+            details=f"Provider: {policy.get('provider_name')} • Type: {policy.get('insurance_type', 'Individual')} • Valid: {start_str} to {expiry_str}",
+            metadata={
+                "policy_id": resolved_policy_id,
+                "provider_name": policy.get("provider_name"),
+                "provider_code": policy.get("provider_code"),
+                "policy_number_masked": masked_num,
+                "expiry_date": expiry_str,
+            },
         )
 
         card_doc = None
@@ -1791,13 +1841,15 @@ async def get_appointment_claim_dossier(
         if not card_doc:
             card_doc = await db["insurance_documents"].find_one({
                 "tenant_id": principal.tenant_id,
-                "policy_id": policy["id"],
+                "policy_id": resolved_policy_id,
                 "document_type": "insurance_card",
             })
 
         if card_doc:
+            card_doc_id = str(card_doc.get("id") or card_doc.get("_id"))
+            card_size = card_doc.get("size_bytes") or 0
             card_item = ClaimDocumentItem(
-                id=card_doc["id"],
+                id=card_doc_id,
                 category="insurance_card",
                 title="Insurance Card / Member E-Card",
                 description=f"Policy card document: {card_doc.get('file_name', 'card')}",
@@ -1805,11 +1857,11 @@ async def get_appointment_claim_dossier(
                 is_mandatory=True,
                 file_name=card_doc.get("file_name"),
                 content_type=card_doc.get("content_type"),
-                size_bytes=card_doc.get("size_bytes"),
-                download_url=f"/api/patient/insurance/documents/{card_doc['id']}/download",
-                preview_url=f"/api/patient/insurance/documents/{card_doc['id']}/preview",
-                details=f"Uploaded on {card_doc.get('created_at', '')[:10]} ({(card_doc.get('size_bytes', 0) / 1024):.1f} KB)",
-                metadata={"document_id": card_doc["id"], "uploaded_at": card_doc.get("created_at")},
+                size_bytes=card_size,
+                download_url=f"/api/patient/insurance/documents/{card_doc_id}/download",
+                preview_url=f"/api/patient/insurance/documents/{card_doc_id}/preview",
+                details=f"Uploaded on {_date_prefix(card_doc.get('created_at'), 'N/A')} ({(card_size / 1024):.1f} KB)",
+                metadata={"document_id": card_doc_id, "uploaded_at": _as_iso_str(card_doc.get("created_at"))},
             )
         else:
             card_item = ClaimDocumentItem(
@@ -1847,10 +1899,12 @@ async def get_appointment_claim_dossier(
         "appointment_id": appointment_id,
     })
     if rx_doc:
+        rx_id = str(rx_doc.get("id") or rx_doc.get("_id"))
         rx_status = rx_doc.get("status", "")
         rx_released = str(rx_status).lower() in {"released", "finalized"}
+        rx_signed_date = _date_prefix(rx_doc.get("released_at") or rx_doc.get("created_at"), "Pending")
         rx_item = ClaimDocumentItem(
-            id=rx_doc["id"],
+            id=rx_id,
             category="prescription",
             title="Doctor-Issued Digital Prescription",
             description=f"Official digital prescription authorized by {ctx['doctor_name']}",
@@ -1858,10 +1912,10 @@ async def get_appointment_claim_dossier(
             is_mandatory=False,
             file_name=f"Prescription-{ctx['display_id']}.pdf",
             content_type="application/pdf",
-            download_url=f"/api/patient/clinical-outputs/prescriptions/{rx_doc['id']}/download",
-            preview_url=f"/api/patient/clinical-outputs/prescriptions/{rx_doc['id']}/download",
-            details=f"Prescription ID: {rx_doc['id']} • Signed: {rx_doc.get('released_at', rx_doc.get('created_at', ''))[:10]}",
-            metadata={"prescription_id": rx_doc["id"], "prescriber": rx_doc.get("prescriber_name") or ctx["doctor_name"]},
+            download_url=f"/api/patient/clinical-outputs/prescriptions/{rx_id}/download",
+            preview_url=f"/api/patient/clinical-outputs/prescriptions/{rx_id}/download",
+            details=f"Prescription ID: {rx_id} • Signed: {rx_signed_date}",
+            metadata={"prescription_id": rx_id, "prescriber": rx_doc.get("prescriber_name") or ctx["doctor_name"]},
         )
     else:
         rx_item = ClaimDocumentItem(
@@ -1886,8 +1940,10 @@ async def get_appointment_claim_dossier(
         })
 
     if sum_doc and str(sum_doc.get("status", "")).lower() in {"released", "finalized"}:
+        sum_id = str(sum_doc.get("id") or sum_doc.get("_id"))
+        sum_date = _date_prefix(sum_doc.get("released_at") or sum_doc.get("created_at"), "Pending")
         summary_item = ClaimDocumentItem(
-            id=sum_doc["id"],
+            id=sum_id,
             category="consultation_summary",
             title="Finalized Consultation Clinical Summary",
             description=f"Complete consultation summary with clinical notes from {ctx['doctor_name']}",
@@ -1895,10 +1951,10 @@ async def get_appointment_claim_dossier(
             is_mandatory=True,
             file_name=f"Consultation-Summary-{ctx['display_id']}.txt",
             content_type="text/plain",
-            download_url=f"/api/patient/clinical-outputs/summaries/{sum_doc['id']}/download",
-            preview_url=f"/api/patient/clinical-outputs/summaries/{sum_doc['id']}/download",
-            details=f"Summary ID: {sum_doc['id']} • Finalized: {sum_doc.get('released_at', sum_doc.get('created_at', ''))[:10]}",
-            metadata={"summary_id": sum_doc["id"]},
+            download_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
+            preview_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
+            details=f"Summary ID: {sum_id} • Finalized: {sum_date}",
+            metadata={"summary_id": sum_id},
         )
     else:
         summary_item = ClaimDocumentItem(
@@ -1967,9 +2023,11 @@ async def get_appointment_claim_dossier(
     }).sort("created_at", -1)
 
     async for sdoc in supp_cursor:
+        sdoc_id = str(sdoc.get("id") or sdoc.get("_id"))
+        sdoc_size = sdoc.get("size_bytes") or 0
         additional_items.append(
             ClaimDocumentItem(
-                id=sdoc["id"],
+                id=sdoc_id,
                 category="supporting_document",
                 title=sdoc.get("title") or sdoc.get("file_name") or "Supporting Document",
                 description=f"Uploaded supporting document: {sdoc.get('file_name')}",
@@ -1977,11 +2035,11 @@ async def get_appointment_claim_dossier(
                 is_mandatory=False,
                 file_name=sdoc.get("file_name"),
                 content_type=sdoc.get("content_type"),
-                size_bytes=sdoc.get("size_bytes"),
-                download_url=f"/api/patient/insurance/documents/{sdoc['id']}/download",
-                preview_url=f"/api/patient/insurance/documents/{sdoc['id']}/preview",
-                details=f"Uploaded on {sdoc.get('created_at', '')[:10]} ({(sdoc.get('size_bytes', 0) / 1024):.1f} KB)",
-                metadata={"document_id": sdoc["id"], "appointment_id": appointment_id},
+                size_bytes=sdoc_size,
+                download_url=f"/api/patient/insurance/documents/{sdoc_id}/download",
+                preview_url=f"/api/patient/insurance/documents/{sdoc_id}/preview",
+                details=f"Uploaded on {_date_prefix(sdoc.get('created_at'), 'N/A')} ({(sdoc_size / 1024):.1f} KB)",
+                metadata={"document_id": sdoc_id, "appointment_id": appointment_id},
             )
         )
 
@@ -2002,7 +2060,7 @@ async def get_appointment_claim_dossier(
     return {
         "appointment_id": appointment_id,
         "appointment_display_id": ctx["display_id"],
-        "policy_id": policy["id"] if policy else None,
+        "policy_id": resolved_policy_id,
         "provider_name": policy.get("provider_name") if policy else None,
         "policy_number_masked": masked_num if policy else None,
         "paid_amount": ctx["consultation_fee"],
@@ -2521,15 +2579,13 @@ async def get_appointment_claim_consent(
     target_policy = None
 
     if dossier.get("policy_id"):
-        target_policy = await db["insurance_policies"].find_one({
+        target_policy_query = {
             "tenant_id": principal.tenant_id,
             "id": dossier["policy_id"],
-        })
-        if not target_policy and "patient_insurance_policies" in db:
-            target_policy = await db["patient_insurance_policies"].find_one({
-                "tenant_id": principal.tenant_id,
-                "id": dossier["policy_id"],
-            })
+        }
+        target_policy = await db["insurance_policies"].find_one(target_policy_query)
+        if not target_policy:
+            target_policy = await _safe_find_one_fallback(db, "patient_insurance_policies", target_policy_query)
         if target_policy:
             current_provider_id = target_policy.get("provider_id")
             current_provider_name = target_policy.get("provider_name")
@@ -2575,11 +2631,12 @@ async def get_appointment_claim_consent(
     withdrawn_at = None
 
     if existing_consent:
-        consent_id = existing_consent.get("id")
+        raw_cid = existing_consent.get("id") or existing_consent.get("_id")
+        consent_id = str(raw_cid) if raw_cid is not None else None
         stored_status = existing_consent.get("status")
 
         if stored_status == "granted":
-            accepted_at = existing_consent.get("accepted_at")
+            accepted_at = _as_iso_str(existing_consent.get("accepted_at"))
             stored_footprint = existing_consent.get("documents_footprint")
 
             if stored_footprint != current_footprint:
@@ -2593,8 +2650,8 @@ async def get_appointment_claim_consent(
         elif stored_status == "withdrawn":
             status = "withdrawn"
             is_granted = False
-            accepted_at = existing_consent.get("accepted_at")
-            withdrawn_at = existing_consent.get("withdrawn_at")
+            accepted_at = _as_iso_str(existing_consent.get("accepted_at"))
+            withdrawn_at = _as_iso_str(existing_consent.get("withdrawn_at"))
         else:
             status = "not_granted"
             is_granted = False
@@ -2647,17 +2704,14 @@ async def grant_appointment_claim_consent(
     if not pol_id:
         raise HTTPException(status_code=400, detail="An insurance policy must be selected to grant sharing consent")
 
-    policy = await db["insurance_policies"].find_one({
+    pol_query = {
         "tenant_id": principal.tenant_id,
         "id": pol_id,
         "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-    })
-    if not policy and "patient_insurance_policies" in db:
-        policy = await db["patient_insurance_policies"].find_one({
-            "tenant_id": principal.tenant_id,
-            "id": pol_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
+    }
+    policy = await db["insurance_policies"].find_one(pol_query)
+    if not policy:
+        policy = await _safe_find_one_fallback(db, "patient_insurance_policies", pol_query)
 
     if not policy:
         raise HTTPException(status_code=404, detail="Selected insurance policy not found or access denied")
@@ -2801,11 +2855,12 @@ async def withdraw_appointment_claim_consent(
         {"id": active_consent["id"]},
         {"$set": {"status": "withdrawn", "withdrawn_at": now, "updated_at": now}},
     )
-    if "patient_consents" in db:
-        await db["patient_consents"].update_one(
-            {"id": active_consent["id"]},
-            {"$set": {"status": "withdrawn", "withdrawn_at": now, "updated_at": now}},
-        )
+    await _safe_update_one_fallback(
+        db,
+        "patient_consents",
+        {"id": active_consent["id"]},
+        {"$set": {"status": "withdrawn", "withdrawn_at": now, "updated_at": now}},
+    )
     await db["insurance_claims"].update_many(
         {"tenant_id": principal.tenant_id, "appointment_id": appointment_id},
         {"$set": {"consent_status": "withdrawn", "patient_consented": False, "updated_at": now}},
@@ -3024,17 +3079,14 @@ async def submit_or_draft_appointment_claim(
     if not pol_id:
         raise HTTPException(status_code=400, detail="An active insurance policy must be selected")
 
-    policy = await db["insurance_policies"].find_one({
+    pol_query = {
         "tenant_id": principal.tenant_id,
         "id": pol_id,
         "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-    })
-    if not policy and "patient_insurance_policies" in db:
-        policy = await db["patient_insurance_policies"].find_one({
-            "tenant_id": principal.tenant_id,
-            "id": pol_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
+    }
+    policy = await db["insurance_policies"].find_one(pol_query)
+    if not policy:
+        policy = await _safe_find_one_fallback(db, "patient_insurance_policies", pol_query)
 
     if not policy:
         raise HTTPException(status_code=404, detail="Selected insurance policy not found or does not belong to you")
@@ -4112,8 +4164,12 @@ async def get_clinic_admin_claim_document_package(
     consent_id = claim.get("consent_id")
     if consent_id and consent_id != "N/A":
         consent_record = await db["consents"].find_one({"id": consent_id, "tenant_id": principal.tenant_id})
-        if not consent_record and "patient_consents" in db:
-            consent_record = await db["patient_consents"].find_one({"id": consent_id, "tenant_id": principal.tenant_id})
+        if not consent_record:
+            consent_record = await _safe_find_one_fallback(
+                db,
+                "patient_consents",
+                {"id": consent_id, "tenant_id": principal.tenant_id},
+            )
         if consent_record:
             consent_status = consent_record.get("status", consent_status)
 
@@ -5229,11 +5285,16 @@ async def preflight_validate_claim(
             "id": policy_id,
             "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
         })
-        if not policy and "patient_insurance_policies" in db:
-            policy = await db["patient_insurance_policies"].find_one({
-                "tenant_id": principal.tenant_id,
-                "id": policy_id,
-            })
+        if not policy:
+            policy = await _safe_find_one_fallback(
+                db,
+                "patient_insurance_policies",
+                {
+                    "tenant_id": principal.tenant_id,
+                    "id": policy_id,
+                    "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
+                },
+            )
 
     if not policy_id:
         checks.append(PreflightCheckItem(
@@ -5277,7 +5338,7 @@ async def preflight_validate_claim(
         ))
 
         # Check 7: Policy Coverage Window
-        appt_date_str = str(ctx.get("appointment_date") or ctx.get("appointment_starts_at") or "")[:10]
+        appt_date_str = _date_prefix(ctx.get("appointment_date") or ctx.get("appointment_starts_at"))
         start_date = policy.get("start_date", "")
         expiry_date = policy.get("expiry_date", "")
         coverage_valid = True
