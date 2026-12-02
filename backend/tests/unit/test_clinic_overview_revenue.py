@@ -138,3 +138,68 @@ async def test_clinic_overview_net_revenue_and_booking_count(monkeypatch):
     # Total appointments = 1
     assert kpis["total_appointments"] == 1
     assert kpis["active_doctors"] == 1
+
+
+@pytest.mark.asyncio
+async def test_overview_inplace_refund_and_unrated_doctor_tiers(monkeypatch):
+    """Verify in-place refunded payments don't double-subtract and unrated doctors have no fallback ratings."""
+    from teleconsult.modules.admin.routes import get_clinic_doctor_performance_tiers
+
+    tenant_id = get_settings().default_tenant_id
+    admin_user_id = "admin_user_1"
+
+    # 4 captured payments at ₹550 (55000 paise) = ₹2,200 + 1 in-place refunded payment at ₹550
+    payments_col = MockMongoCollection([
+        {"id": f"pay-cap-{i}", "tenant_id": tenant_id, "appointment_id": f"apt-{i}", "amount_paise": 55000, "status": "captured"}
+        for i in range(4)
+    ] + [
+        {"id": "pay-ref-inplace", "tenant_id": tenant_id, "appointment_id": "apt-ref", "amount_paise": 55000, "status": "refunded"}
+    ])
+    appointments_col = MockMongoCollection([
+        {"id": "apt-0", "tenant_id": tenant_id, "doctor_id": "doc-unrated", "status": "completed"},
+        {"id": "apt-1", "tenant_id": tenant_id, "doctor_id": "doc-unrated", "status": "confirmed"},
+        {"id": "apt-2", "tenant_id": tenant_id, "doctor_id": "doc-unrated", "status": "confirmed"},
+        {"id": "apt-3", "tenant_id": tenant_id, "doctor_id": "doc-unrated", "status": "confirmed"},
+        {"id": "apt-ref", "tenant_id": tenant_id, "doctor_id": "doc-unrated", "status": "cancelled"},
+    ])
+    doctors_col = MockMongoCollection([
+        {"id": "doc-unrated", "tenant_id": tenant_id, "full_name": "Dr. Unrated", "specialty": "General", "approval_status": "approved", "active": True}
+    ])
+
+    db = MockDatabase({
+        "payments": payments_col,
+        "appointments": appointments_col,
+        "doctors": doctors_col,
+        "audit_logs": MockMongoCollection([]),
+        "support_tickets": MockMongoCollection([]),
+        "doctor_availability": MockMongoCollection([]),
+    })
+
+    import teleconsult.kernel.mongodb.client as mongo_client
+    import teleconsult.modules.admin.routes as admin_routes_mod
+
+    monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: db)
+
+    async def mock_verify_admin(request):
+        return Principal(
+            user_id=admin_user_id,
+            tenant_id=tenant_id,
+            roles=frozenset({"clinic_admin"}),
+            permissions=frozenset({"clinic:admin"}),
+        )
+
+    monkeypatch.setattr(admin_routes_mod, "_verify_admin", mock_verify_admin)
+
+    req = MockRequest()
+    overview = await get_overview(request=req, session=None)
+    assert overview["kpis"]["total_revenue"] == 2200.0
+    assert overview["kpis"]["completed_consultations"] == 1
+    assert overview["kpis"]["completion_rate"] == "20.0%"  # 1 completed out of 5 appointments
+    assert overview["kpis"]["patient_satisfaction"] == "No ratings yet"
+
+    tiers = await get_clinic_doctor_performance_tiers(request=req)
+    assert tiers.total_doctors == 1
+    assert tiers.doctors[0].avg_rating is None
+    assert tiers.doctors[0].punctuality_rate is None
+    assert tiers.doctors[0].tier == "Standard"
+

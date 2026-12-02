@@ -7,8 +7,10 @@ const ITEMS_PER_PAGE = 5;
 export default function PaymentOversightTab() {
   const { showToast } = useToast();
   const [payments, setPayments] = useState([]);
+  const [reconciliation, setReconciliation] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
+  const [timeRange, setTimeRange] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedPayment, setSelectedPayment] = useState(null);
@@ -45,9 +47,14 @@ export default function PaymentOversightTab() {
 
   const loadPayments = () => {
     setLoading(true);
-    adminApi
-      .payments(filter)
-      .then((res) => setPayments(Array.isArray(res) ? res : []))
+    Promise.all([
+      adminApi.payments(filter, timeRange),
+      adminApi.paymentReconciliation(timeRange).catch(() => null),
+    ])
+      .then(([res, recon]) => {
+        setPayments(Array.isArray(res) ? res : []);
+        setReconciliation(recon);
+      })
       .catch((err) => {
         showToast(
           err.message || "Failed to load payment transactions.",
@@ -59,11 +66,11 @@ export default function PaymentOversightTab() {
 
   useEffect(() => {
     loadPayments();
-  }, [filter]);
+  }, [filter, timeRange]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filter, searchQuery]);
+  }, [filter, searchQuery, timeRange]);
 
   const handleConfirmRefund = async () => {
     if (!refundModal || refunding) return;
@@ -91,41 +98,61 @@ export default function PaymentOversightTab() {
 
   const handleExportCSV = () => {
     if (!payments.length) return;
+    const escapeCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
     const csvRows = [
+      ["KAIZEN CARE TELEHEALTH - PAYMENT & REVENUE RECONCILIATION LEDGER"],
+      ["Time Range", timeRange],
+      ["Status Filter", filter],
+      ["Captured Payments Total (INR)", `₹${Number(reconciliation?.captured_payments_total ?? 0).toFixed(2)}`],
+      ["Refunded Amount (INR)", `₹${Number(reconciliation?.refunded_payments_total ?? 0).toFixed(2)}`],
+      ["Net Reported Revenue (INR)", `₹${Number(reconciliation?.net_revenue ?? 0).toFixed(2)}`],
+      ["Completed Visits Revenue (INR)", `₹${Number(reconciliation?.completed_consultations_revenue ?? 0).toFixed(2)}`],
+      ["Upcoming / Active Bookings Revenue (INR)", `₹${Number(reconciliation?.upcoming_or_active_consultations_revenue ?? 0).toFixed(2)}`],
+      ["--------------------------------------------------"],
       [
         "Payment ID",
+        "Appointment ID",
+        "Appointment Status",
         "Patient Name",
-        "Amount",
+        "Doctor Name",
+        "Amount (INR)",
         "Currency",
         "Status",
+        "Reconciliation Category",
         "Provider",
         "Razorpay Order ID",
         "Created At",
       ],
       ...payments.map((p) => [
         p.id,
+        p.appointment_id || "",
+        p.appointment_status || "",
         p.patient_name,
-        p.amount,
+        p.doctor_name || "",
+        Number(p.amount ?? 0).toFixed(2),
         p.currency,
         p.status,
+        p.reconciliation_status || "",
         p.provider,
         p.razorpay_order_id || p.provider_transaction_id || "",
         p.created_at || "",
       ]),
     ];
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      csvRows.map((e) => e.join(",")).join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvString = csvRows.map((row) => row.map(escapeCell).join(",")).join("\n");
+    const blob = new Blob(["\uFEFF" + csvString], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", url);
     link.setAttribute(
       "download",
-      `kaizentrix_payments_ledger_${Date.now()}.csv`,
+      `kaizentrix_payments_ledger_${timeRange}_${Date.now()}.csv`,
     );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     showToast("Payment ledger exported as CSV successfully.", "success");
   };
 
@@ -134,10 +161,11 @@ export default function PaymentOversightTab() {
     const q = searchQuery.toLowerCase();
     const idMatch = (p.id || "").toLowerCase().includes(q);
     const nameMatch = (p.patient_name || "").toLowerCase().includes(q);
+    const aptMatch = (p.appointment_id || "").toLowerCase().includes(q);
     const orderMatch = (p.razorpay_order_id || p.provider_transaction_id || "")
       .toLowerCase()
       .includes(q);
-    return idMatch || nameMatch || orderMatch;
+    return idMatch || nameMatch || aptMatch || orderMatch;
   });
 
   const totalPages = Math.ceil(filteredPayments.length / ITEMS_PER_PAGE) || 1;
@@ -146,9 +174,14 @@ export default function PaymentOversightTab() {
     currentPage * ITEMS_PER_PAGE,
   );
 
-  const totalCaptured = payments
-    .filter((p) => p.status === "captured")
+  const clientCapturedFallback = payments
+    .filter((p) => ["captured", "success", "paid"].includes(String(p.status).toLowerCase()))
     .reduce((acc, curr) => acc + (curr.amount || 0), 0);
+  const netReportedRevenue =
+    reconciliation?.net_revenue ?? clientCapturedFallback;
+  const grossCapturedRevenue =
+    reconciliation?.captured_payments_total ?? clientCapturedFallback;
+  const refundedTotal = reconciliation?.refunded_payments_total ?? 0;
 
   return (
     <div className="space-y-6 font-sans">
@@ -205,19 +238,25 @@ export default function PaymentOversightTab() {
                     e.doctor_name,
                     e.appointment_id,
                     e.gross_amount_inr,
-                    e.platform_fee_inr,
-                    e.tds_rate_percent,
+                    e.platform_fee_inr ?? e.platform_commission_inr ?? 0,
+                    e.tds_rate_percent ?? 10,
                     e.tds_withheld_inr,
                     e.net_payable_inr,
                     e.status,
                     e.created_at || "",
                   ]),
                 ];
-                const content =
-                  "data:text/csv;charset=utf-8," +
-                  rows.map((r) => r.join(",")).join("\n");
+                const escapeCell = (val) =>
+                  `"${String(val ?? "").replace(/"/g, '""')}"`;
+                const csvString = rows
+                  .map((r) => r.map(escapeCell).join(","))
+                  .join("\n");
+                const blob = new Blob(["\uFEFF" + csvString], {
+                  type: "text/csv;charset=utf-8;",
+                });
+                const url = URL.createObjectURL(blob);
                 const link = document.createElement("a");
-                link.setAttribute("href", encodeURI(content));
+                link.setAttribute("href", url);
                 link.setAttribute(
                   "download",
                   `section_194j_tds_ledger_${Date.now()}.csv`,
@@ -225,6 +264,7 @@ export default function PaymentOversightTab() {
                 document.body.appendChild(link);
                 link.click();
                 document.body.removeChild(link);
+                URL.revokeObjectURL(url);
                 showToast(
                   "Section 194J Tax Ledger CSV exported successfully.",
                   "success",
@@ -442,7 +482,7 @@ export default function PaymentOversightTab() {
           {/* Search & Filter Bar */}
           <div className="space-y-3">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between care-card p-4">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {["all", "captured", "refunded", "failed"].map((st) => (
                   <button
                     key={st}
@@ -456,13 +496,34 @@ export default function PaymentOversightTab() {
                     {st}
                   </button>
                 ))}
+                <select
+                  aria-label="Payments Time Range"
+                  value={timeRange}
+                  onChange={(e) => setTimeRange(e.target.value)}
+                  className="rounded-lg border border-[#577877]/25 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#162623] outline-none cursor-pointer"
+                >
+                  <option value="all">All Time</option>
+                  <option value="7d">Last 7 Days</option>
+                  <option value="30d">Last 30 Days</option>
+                  <option value="90d">Last 90 Days</option>
+                  <option value="ytd">Year to Date</option>
+                </select>
               </div>
 
-              <div className="text-right text-xs">
-                <span className="text-[#577877]">Net Captured Revenue: </span>
-                <span className="font-bold text-lg text-[#25836F]">
-                  ₹{totalCaptured.toLocaleString("en-IN")}
-                </span>
+              <div className="text-right text-xs space-y-0.5">
+                <div>
+                  <span className="text-[#577877]">Net Reported Revenue: </span>
+                  <span className="font-bold text-lg text-[#25836F]">
+                    ₹{netReportedRevenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#577877]">
+                  Captured: ₹{grossCapturedRevenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                  {refundedTotal > 0 ? ` • Refunded: ₹${refundedTotal.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : ""}
+                  {reconciliation?.upcoming_or_active_consultations_revenue > 0
+                    ? ` • Completed: ₹${(reconciliation.completed_consultations_revenue ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })} + Upcoming/Active: ₹${reconciliation.upcoming_or_active_consultations_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+                    : ""}
+                </div>
               </div>
             </div>
 
@@ -578,10 +639,10 @@ export default function PaymentOversightTab() {
                     <span className="font-bold text-[#162623] text-sm">
                       {typeof refundModal === "object"
                         ? refundModal.formatted_amount ||
-                          (refundModal.amount
-                            ? `₹${refundModal.amount}`
-                            : "₹400.00")
-                        : "₹400.00"}
+                          (refundModal.amount != null
+                            ? `₹${Number(refundModal.amount).toFixed(2)}`
+                            : "N/A")
+                        : "N/A"}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -727,7 +788,9 @@ export default function PaymentOversightTab() {
                         <td className="p-3">
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                              p.status === "captured"
+                              ["captured", "success", "paid"].includes(
+                                String(p.status).toLowerCase(),
+                              )
                                 ? "bg-emerald-100 text-emerald-800"
                                 : p.status === "refunded"
                                   ? "bg-amber-100 text-amber-800"
@@ -745,7 +808,9 @@ export default function PaymentOversightTab() {
                             Receipt
                           </button>
 
-                          {p.status === "captured" && (
+                          {["captured", "success", "paid"].includes(
+                            String(p.status).toLowerCase(),
+                          ) && (
                             <button
                               onClick={() => setRefundModal(p)}
                               className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 cursor-pointer"
