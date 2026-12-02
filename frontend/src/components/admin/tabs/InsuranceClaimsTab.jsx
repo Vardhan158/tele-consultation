@@ -41,6 +41,11 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   const [documentDecisions, setDocumentDecisions] = useState({});
   const [verifying, setVerifying] = useState(false);
 
+  // Secure Document Preview / Download State
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const [previewLoadingDocId, setPreviewLoadingDocId] = useState(null);
+  const [downloadingDocId, setDownloadingDocId] = useState(null);
+
   // Submit to Insurer Modal State (Checkpoint 9)
   const [submitModalClaimId, setSubmitModalClaimId] = useState(null);
   const [docPackage, setDocPackage] = useState(null);
@@ -146,9 +151,12 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       setClaimDetail(detail);
       const initialDecisions = {};
       (detail.documents || []).forEach((d) => {
+        const storedStatus =
+          d.verification_status === "verified" || d.verification_status === "rejected"
+            ? d.verification_status
+            : "pending";
         initialDecisions[d.id] = {
-          status:
-            d.verification_status === "rejected" ? "rejected" : "verified",
+          status: storedStatus,
           remarks: d.verification_remarks || "",
         };
       });
@@ -170,12 +178,93 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     }
   }, [initialClaimId]);
 
+  const handleClosePreviewDoc = () => {
+    if (previewDoc?.url) {
+      window.URL.revokeObjectURL(previewDoc.url);
+    }
+    setPreviewDoc(null);
+  };
+
   const handleCloseVerification = () => {
+    handleClosePreviewDoc();
     setSelectedClaimId(null);
     setClaimDetail(null);
     setVerificationRemarks("");
     setDocumentDecisions({});
   };
+
+  const handlePreviewClaimDoc = async (claimId, doc) => {
+    if (!claimId || !doc) return;
+    setPreviewLoadingDocId(doc.id);
+    try {
+      const result = await insuranceApi.fetchClinicAdminClaimDocPreviewBlob(
+        claimId,
+        doc.id,
+        doc.preview_url || null,
+      );
+      if (previewDoc?.url) {
+        window.URL.revokeObjectURL(previewDoc.url);
+      }
+      setPreviewDoc({
+        claimId,
+        doc,
+        id: doc.id,
+        title: doc.title || "Supporting Document",
+        name: doc.file_name || doc.title || "Supporting Document",
+        url: result.objectUrl,
+        contentType: result.contentType,
+        textContent: result.textContent,
+      });
+    } catch (err) {
+      showToast(err.message || "Unable to preview supporting document.", "error");
+    } finally {
+      setPreviewLoadingDocId(null);
+    }
+  };
+
+  const handleDownloadClaimDoc = async (claimId, doc) => {
+    if (!claimId || !doc) return;
+    setDownloadingDocId(doc.id);
+    try {
+      await insuranceApi.downloadClinicAdminClaimDoc(
+        claimId,
+        doc.id,
+        doc.file_name || doc.title || `claim-document-${doc.id}`,
+        doc.download_url || null,
+      );
+      showToast(`Downloaded "${doc.file_name || doc.title}".`, "success");
+    } catch (err) {
+      showToast(err.message || "Unable to download supporting document.", "error");
+    } finally {
+      setDownloadingDocId(null);
+    }
+  };
+
+  // Document Verification Progress Summary
+  const verificationSummary = (() => {
+    const docs = claimDetail?.documents || [];
+    const totalCount = docs.length;
+    let verifiedCount = 0;
+    let rejectedCount = 0;
+    let pendingCount = 0;
+    docs.forEach((d) => {
+      const st =
+        documentDecisions[d.id]?.status ??
+        (d.verification_status === "verified" || d.verification_status === "rejected"
+          ? d.verification_status
+          : "pending");
+      if (st === "verified") verifiedCount += 1;
+      else if (st === "rejected") rejectedCount += 1;
+      else pendingCount += 1;
+    });
+    return {
+      totalCount,
+      verifiedCount,
+      rejectedCount,
+      pendingCount,
+      allVerified: totalCount > 0 && pendingCount === 0 && rejectedCount === 0,
+    };
+  })();
 
   // Toggle Document Verification Status
   const handleToggleDocStatus = (docId, newStatus) => {
@@ -213,27 +302,23 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     }
 
     if (action === "mark_ready") {
-      const hasRejected = Object.values(documentDecisions).some(
-        (d) => d.status === "rejected",
-      );
-      if (hasRejected) {
-        showToast(
-          "Cannot mark claim as Ready for Submission while one or more documents are marked as Rejected. Please request corrections instead.",
-          "error",
-        );
+      if (verificationSummary.rejectedCount > 0) {
+        showToast("Cannot mark claim as Ready for Submission while one or more documents are marked as Needs Correction. Please request corrections instead.", "error");
+        return;
+      }
+      if (!verificationSummary.allVerified) {
+        showToast("Please explicitly verify all supporting documents before marking this claim Ready for Submission.", "error");
         return;
       }
     }
 
     setVerifying(true);
     try {
-      const payloadDecisions = Object.entries(documentDecisions).map(
-        ([document_id, decision]) => ({
-          document_id,
-          status: decision.status,
-          remarks: decision.remarks ? decision.remarks.trim() : null,
-        }),
-      );
+      const payloadDecisions = Object.entries(documentDecisions).map(([document_id, decision]) => ({
+        document_id,
+        status: decision.status || "pending",
+        remarks: decision.remarks ? decision.remarks.trim() : null,
+      }));
 
       const res = await insuranceApi.verifyClinicAdminClaim(claimDetail.id, {
         action,
@@ -1264,15 +1349,25 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                               </span>
                             </div>
                           </div>
-                          {doc.preview_url && (
-                            <a
-                              href={doc.preview_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2 py-1 rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 text-[10px] font-semibold shrink-0"
-                            >
-                              Preview
-                            </a>
+                          {(doc.status === "Available" || doc.preview_url || doc.download_url) && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={previewLoadingDocId === doc.id}
+                                onClick={() => handlePreviewClaimDoc(submitModalClaimId, doc)}
+                                className="px-2 py-1 rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-50 text-[10px] font-semibold cursor-pointer"
+                              >
+                                {previewLoadingDocId === doc.id ? "Loading..." : "Preview"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={downloadingDocId === doc.id}
+                                onClick={() => handleDownloadClaimDoc(submitModalClaimId, doc)}
+                                className="px-2 py-1 rounded bg-white border border-zinc-200 text-[#185A4D] hover:bg-zinc-50 disabled:opacity-50 text-[10px] font-semibold cursor-pointer"
+                              >
+                                {downloadingDocId === doc.id ? "..." : "Download"}
+                              </button>
+                            </div>
                           )}
                         </div>
                       ))}
@@ -1920,7 +2015,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                   {/* Section 2: Supporting Documents Verification */}
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-sm">
                           folder_open
@@ -1928,19 +2023,37 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                         2. Supporting Documents Checklist (
                         {claimDetail.documents?.length || 0})
                       </h4>
-                      <span className="text-[11px] text-zinc-500">
-                        Audit individual documents before insurer submission
-                      </span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            verificationSummary.allVerified
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-amber-50 text-amber-800 border-amber-200"
+                          }`}
+                        >
+                          {verificationSummary.verifiedCount} / {verificationSummary.totalCount} Verified
+                        </span>
+                        {verificationSummary.pendingCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                            {verificationSummary.pendingCount} Pending Verification
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-2.5">
                       {claimDetail.documents?.map((doc) => {
                         const decision = documentDecisions[doc.id] || {
-                          status: "verified",
-                          remarks: "",
+                          status:
+                            doc.verification_status === "verified" || doc.verification_status === "rejected"
+                              ? doc.verification_status
+                              : "pending",
+                          remarks: doc.verification_remarks || "",
                         };
                         const isVerified = decision.status === "verified";
                         const isRejected = decision.status === "rejected";
+                        const isPending = !isVerified && !isRejected;
+                        const canAccessFile = doc.status === "Available" || Boolean(doc.preview_url) || Boolean(doc.download_url);
 
                         return (
                           <div
@@ -1949,8 +2062,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                               isRejected
                                 ? "bg-rose-50/40 border-rose-200"
                                 : isVerified
-                                  ? "bg-white border-zinc-200 hover:border-emerald-300"
-                                  : "bg-white border-zinc-200"
+                                ? "bg-white border-emerald-200 hover:border-emerald-300"
+                                : "bg-amber-50/20 border-amber-200/80 hover:border-amber-300"
                             }`}
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1959,7 +2072,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                   className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                                     isRejected
                                       ? "bg-rose-100 text-rose-700"
-                                      : "bg-[#F0F5F7] text-[#185A4D]"
+                                      : isVerified
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-amber-100 text-amber-800"
                                   }`}
                                 >
                                   <span className="material-symbols-outlined text-base">
@@ -1973,12 +2088,27 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                   </span>
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-bold text-xs text-zinc-900 truncate">
                                       {doc.title}
                                     </span>
                                     <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-zinc-100 text-zinc-700 font-mono">
                                       {doc.category}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.2 rounded-full text-[9px] font-bold border ${
+                                        isVerified
+                                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                          : isRejected
+                                          ? "bg-rose-50 text-rose-800 border-rose-200"
+                                          : "bg-amber-50 text-amber-800 border-amber-200"
+                                      }`}
+                                    >
+                                      {isVerified
+                                        ? "Verified"
+                                        : isRejected
+                                        ? "Needs Correction"
+                                        : "Pending Verification"}
                                     </span>
                                   </div>
                                   <span className="text-[11px] text-zinc-500 block">
@@ -1988,19 +2118,30 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                                {doc.preview_url && (
-                                  <a
-                                    href={doc.preview_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-2.5 py-1 text-[11px] font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg flex items-center gap-1 transition"
-                                  >
-                                    <span className="material-symbols-outlined text-xs">
-                                      visibility
-                                    </span>
-                                    Preview
-                                  </a>
+                              <div className="flex items-center gap-2 flex-wrap self-end sm:self-auto shrink-0">
+                                {canAccessFile && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={previewLoadingDocId === doc.id}
+                                      onClick={() => handlePreviewClaimDoc(claimDetail.id, doc)}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 disabled:opacity-50 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">
+                                        {previewLoadingDocId === doc.id ? "progress_activity" : "visibility"}
+                                      </span>
+                                      <span>{previewLoadingDocId === doc.id ? "Loading..." : "View / Preview"}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={downloadingDocId === doc.id}
+                                      onClick={() => handleDownloadClaimDoc(claimDetail.id, doc)}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] bg-white border border-[#185A4D]/25 hover:bg-[#F0F5F7] disabled:opacity-50 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                                    >
+                                      <span className="material-symbols-outlined text-xs">download</span>
+                                      <span>{downloadingDocId === doc.id ? "Saving..." : "Download"}</span>
+                                    </button>
+                                  </>
                                 )}
 
                                 <div className="inline-flex rounded-lg border border-zinc-200 p-0.5 bg-zinc-100">
@@ -2039,6 +2180,13 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                                 </div>
                               </div>
                             </div>
+
+                            {isPending && (
+                              <p className="mt-2 text-[10px] text-amber-800/90 flex items-center gap-1">
+                                <span className="material-symbols-outlined text-xs">info</span>
+                                Review document via Preview/Download, then mark Verified or Needs Correction.
+                              </p>
+                            )}
 
                             {isRejected && (
                               <div className="mt-2.5 pt-2 border-t border-rose-200/80">
@@ -2161,13 +2309,23 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                 {/* Modal Footer */}
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-zinc-200 bg-zinc-50/80 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleCloseVerification}
-                    className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 border border-zinc-200 bg-white rounded-xl shadow-2xs hover:bg-zinc-50 transition cursor-pointer w-full sm:w-auto"
-                  >
-                    Cancel / Close
-                  </button>
+                  <div className="flex items-center gap-3 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={handleCloseVerification}
+                      className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 border border-zinc-200 bg-white rounded-xl shadow-2xs hover:bg-zinc-50 transition cursor-pointer w-full sm:w-auto"
+                    >
+                      Cancel / Close
+                    </button>
+                    {(claimDetail.status === "pending_document_verification" || claimDetail.status === "correction_required") &&
+                      !verificationSummary.allVerified && (
+                        <span className="text-[11px] font-medium text-amber-800 hidden md:inline">
+                          {verificationSummary.rejectedCount > 0
+                            ? `${verificationSummary.rejectedCount} document(s) marked Needs Correction.`
+                            : `Verify all ${verificationSummary.pendingCount} pending document(s) to enable Mark Ready for Submission.`}
+                        </span>
+                      )}
+                  </div>
 
                   <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
                     {(claimDetail.status === "pending_document_verification" ||
@@ -2189,11 +2347,14 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                         <button
                           type="button"
-                          disabled={verifying}
-                          onClick={() =>
-                            handleExecuteVerification("mark_ready")
+                          disabled={verifying || !verificationSummary.allVerified}
+                          title={
+                            verificationSummary.allVerified
+                              ? "Mark claim Ready for Submission"
+                              : "All supporting documents must be explicitly verified first"
                           }
-                          className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                          onClick={() => handleExecuteVerification("mark_ready")}
+                          className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                         >
                           <span className="material-symbols-outlined text-sm">
                             verified
@@ -2693,6 +2854,102 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 border border-zinc-200 bg-white rounded-xl shadow-2xs hover:bg-zinc-50 transition cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 5: SECURE IN-MEMORY SUPPORTING DOCUMENT PREVIEW MODAL               */}
+      {/* ========================================================================= */}
+      {previewDoc && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-zinc-200 overflow-hidden my-6 flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0 gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-[#185A4D] text-xl shrink-0">
+                  {previewDoc.contentType?.includes("pdf")
+                    ? "picture_as_pdf"
+                    : previewDoc.contentType?.includes("image")
+                    ? "image"
+                    : "description"}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-zinc-900 truncate">{previewDoc.title}</h3>
+                  <p className="text-[11px] text-zinc-500 truncate">
+                    {previewDoc.name} &bull; {previewDoc.contentType}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={downloadingDocId === previewDoc.id}
+                  onClick={() => handleDownloadClaimDoc(previewDoc.claimId, previewDoc.doc)}
+                  className="px-3 py-1.5 text-xs font-semibold text-[#185A4D] bg-white border border-[#185A4D]/30 hover:bg-[#F0F5F7] disabled:opacity-50 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-sm">download</span>
+                  <span>{downloadingDocId === previewDoc.id ? "Downloading..." : "Download"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClosePreviewDoc}
+                  className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg">close</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Viewer Content */}
+            <div className="p-4 overflow-auto flex-1 bg-zinc-900/5 flex items-center justify-center min-h-[360px]">
+              {previewDoc.contentType?.includes("image") ? (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.name}
+                  className="max-h-[68vh] max-w-full rounded-lg object-contain shadow-md"
+                />
+              ) : previewDoc.contentType?.includes("pdf") ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.name}
+                  className="w-full h-[65vh] rounded-lg border border-zinc-200 bg-white"
+                />
+              ) : previewDoc.textContent != null ? (
+                <pre className="w-full max-h-[65vh] overflow-auto rounded-xl border border-zinc-200 bg-white p-5 text-xs font-mono text-zinc-800 whitespace-pre-wrap leading-relaxed shadow-2xs">
+                  {previewDoc.textContent}
+                </pre>
+              ) : (
+                <div className="text-center space-y-3 p-6">
+                  <span className="material-symbols-outlined text-4xl text-zinc-400">description</span>
+                  <p className="text-xs text-zinc-600">
+                    Inline preview is not supported for this file format ({previewDoc.contentType}).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadClaimDoc(previewDoc.claimId, previewDoc.doc)}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] rounded-xl cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-sm">download</span>
+                    <span>Download File</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between px-6 py-3 border-t border-zinc-200 bg-zinc-50/80 shrink-0">
+              <span className="text-[11px] text-zinc-500">
+                Audited Clinic Admin Document Viewer
+              </span>
+              <button
+                type="button"
+                onClick={handleClosePreviewDoc}
+                className="px-4 py-2 text-xs font-semibold text-zinc-700 bg-white border border-zinc-300 rounded-xl hover:bg-zinc-50 transition cursor-pointer"
+              >
+                Close Preview
               </button>
             </div>
           </div>

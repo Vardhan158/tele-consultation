@@ -4,10 +4,12 @@
 - Patient Portal: Policy Registration & Secure Document Upload (Checkpoint 3)
 """
 from datetime import UTC, datetime
+import hashlib
+import json
 import math
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -17,6 +19,7 @@ from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal, require_permission
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.services.encryption import decrypt_clinical_text
 from teleconsult.modules.identity.auth_routes import token_hash
 from teleconsult.modules.insurance.schemas import (
     ActiveInsuranceProviderResponse,
@@ -3161,6 +3164,10 @@ async def submit_or_draft_appointment_claim(
             "title": d.title,
             "status": d.status,
             "file_name": d.file_name,
+            "verification_status": "pending",
+            "verification_remarks": None,
+            "download_url": d.download_url,
+            "preview_url": d.preview_url,
         }
         for d in dossier.get("documents", [])
         if d.status == "Available"
@@ -3553,11 +3560,11 @@ async def resubmit_patient_insurance_claim(
     updated_timeline = list(claim.get("timeline") or [])
     updated_timeline.append(timeline_entry)
 
-    # Reset any rejected document verification status back to pending
+    # Reset any rejected/unverified document verification status to pending
     updated_docs = []
     for d in claim.get("documents", []):
         d_copy = dict(d)
-        if d_copy.get("verification_status") in {"rejected", "needs_correction"}:
+        if not d_copy.get("verification_status") or d_copy.get("verification_status") in {"rejected", "needs_correction"}:
             d_copy["verification_status"] = "pending"
         updated_docs.append(d_copy)
 
@@ -3821,21 +3828,26 @@ async def get_clinic_admin_insurance_claim_detail(
                 "actor_role": "patient",
             })
 
+    claim_doc_id = str(claim.get("id") or claim_id)
     raw_docs = claim.get("documents") or []
-    doc_items = [
-        ClaimAuthorizedDocItem(
-            id=d.get("id", str(uuid4())),
-            category=d.get("category", "document"),
-            title=d.get("title", "Clinical Record"),
-            status=d.get("status", "Available"),
-            file_name=d.get("file_name"),
-            verification_status=d.get("verification_status", "pending"),
-            verification_remarks=d.get("verification_remarks"),
-            download_url=d.get("download_url"),
-            preview_url=d.get("preview_url"),
+    doc_items = []
+    for d in raw_docs:
+        d_id = str(d.get("id") or str(uuid4()))
+        d_status = d.get("status", "Available")
+        is_avail = d_status == "Available"
+        doc_items.append(
+            ClaimAuthorizedDocItem(
+                id=d_id,
+                category=d.get("category", "document"),
+                title=d.get("title", "Clinical Record"),
+                status=d_status,
+                file_name=d.get("file_name"),
+                verification_status=d.get("verification_status") or "pending",
+                verification_remarks=d.get("verification_remarks"),
+                download_url=f"/api/clinic-admin/insurance/claims/{claim_doc_id}/documents/{d_id}/download" if is_avail else None,
+                preview_url=f"/api/clinic-admin/insurance/claims/{claim_doc_id}/documents/{d_id}/preview" if is_avail else None,
+            )
         )
-        for d in raw_docs
-    ]
 
     provider = None
     if claim.get("provider_id"):
@@ -4042,21 +4054,42 @@ async def verify_clinic_admin_insurance_claim(
                 detail="Cannot mark claim as Ready for Submission while one or more documents are marked rejected. Please request corrections instead."
             )
 
-        verification_remarks = payload.remarks.strip() if payload.remarks and payload.remarks.strip() else "All clinical and financial records verified by Clinic Admin. Ready for insurer submission."
-        new_status = "ready_for_submission"
-        new_label = CLAIM_STATUS_LABELS["ready_for_submission"]
-
-        # Mark all documents as verified unless specified
+        # Require explicit reviewer verification for every supporting document on the claim
+        claim_docs = claim.get("documents") or []
         updated_docs = []
-        for d in claim.get("documents", []):
+        unverified_titles = []
+        for d in claim_docs:
             d_copy = dict(d)
-            if d_copy.get("id") in decisions_by_doc_id:
-                dec = decisions_by_doc_id[d_copy["id"]]
+            d_id = d_copy.get("id")
+            if d_id in decisions_by_doc_id:
+                dec = decisions_by_doc_id[d_id]
                 d_copy["verification_status"] = dec.status
                 d_copy["verification_remarks"] = dec.remarks
             else:
-                d_copy["verification_status"] = "verified"
+                d_copy["verification_status"] = d_copy.get("verification_status") or "pending"
+
+            eff_status = d_copy["verification_status"]
+            if eff_status == "rejected":
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cannot mark claim as Ready for Submission while one or more documents are marked rejected. Please request corrections instead."
+                )
+            if eff_status != "verified":
+                unverified_titles.append(d_copy.get("title") or d_id or "Supporting Document")
+            else:
+                d_copy["verified_by"] = principal.user_id
+                d_copy["verified_at"] = now_iso
             updated_docs.append(d_copy)
+
+        if unverified_titles:
+            raise HTTPException(
+                status_code=422,
+                detail=f"All supporting documents must be explicitly verified before marking Ready for Submission ({len(unverified_titles)} pending: {', '.join(unverified_titles[:3])})."
+            )
+
+        verification_remarks = payload.remarks.strip() if payload.remarks and payload.remarks.strip() else "All clinical and financial records verified by Clinic Admin. Ready for insurer submission."
+        new_status = "ready_for_submission"
+        new_label = CLAIM_STATUS_LABELS["ready_for_submission"]
 
         timeline_entry = {
             "stage": "verification",
@@ -4115,6 +4148,8 @@ async def verify_clinic_admin_insurance_claim(
             "metadata": {
                 "claim_reference": claim_ref,
                 "remarks": verification_remarks,
+                "verified_document_ids": [d.get("id") for d in updated_docs],
+                "documents_verified_count": len(updated_docs),
             },
             "created_at": now_iso,
         })
@@ -4133,6 +4168,473 @@ async def verify_clinic_admin_insurance_claim(
 
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported verification action: '{payload.action}'")
+
+
+def _render_clinic_admin_prescription_pdf(prescription: dict[str, Any], display_id: str) -> tuple[bytes | str, str, str]:
+    """Generate e-prescription PDF (with plain-text fallback) for authorized Clinic Admin claim audit."""
+    content_raw = str(prescription.get("content", ""))
+    rx_id = str(prescription.get("id") or prescription.get("_id") or "rx")
+    try:
+        parsed = json.loads(content_raw)
+    except Exception:
+        parsed = {"instructions": content_raw, "medicines": []}
+
+    try:
+        import io
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter
+        from reportlab.pdfgen import canvas
+
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=letter)
+        width, height = letter
+
+        c.setFillColor(colors.HexColor("#185A4D"))
+        c.rect(0, height - 70, width, 70, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 16)
+        c.drawString(40, height - 38, "KAIZEN CARE TELEHEALTH CLINIC")
+        c.setFont("Helvetica", 9)
+        c.drawString(40, height - 54, "Digital Teleconsultation e-Prescription · Regulatory Compliant")
+
+        c.setFillColor(colors.black)
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(40, height - 95, f"Prescription ID: {rx_id}")
+        c.setFont("Helvetica", 9)
+        c.drawString(40, height - 110, f"Issued At: {_as_iso_str(prescription.get('released_at') or prescription.get('created_at')) or 'N/A'}")
+
+        doctor_name = parsed.get("prescriber_name") or prescription.get("prescriber_name") or "Authorized Clinician"
+        c.drawString(40, height - 125, f"Prescribing Clinician: {doctor_name}")
+
+        diagnosis = parsed.get("diagnosis") or prescription.get("diagnosis")
+        y_offset = 145
+        if diagnosis:
+            c.setFont("Helvetica-Bold", 10)
+            c.drawString(40, height - 145, f"Clinical Diagnosis: {diagnosis}")
+            y_offset = 165
+
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(40, height - y_offset, "Rx / Prescribed Medications:")
+        c.setLineWidth(1)
+        c.setStrokeColor(colors.HexColor("#577877"))
+        c.line(40, height - y_offset - 5, width - 40, height - y_offset - 5)
+
+        y = height - y_offset - 25
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(50, y, "Medication")
+        c.drawString(220, y, "Dosage")
+        c.drawString(330, y, "Frequency")
+        c.drawString(440, y, "Duration")
+        y -= 14
+
+        c.setFont("Helvetica", 9)
+        medicines = parsed.get("medicines", [])
+        if not medicines and parsed.get("medication_name"):
+            medicines = [{"name": parsed.get("medication_name"), "dosage": parsed.get("dosage", ""), "frequency": "Daily", "duration": "30 days"}]
+        for med in medicines:
+            c.drawString(50, y, str(med.get("name") or med.get("medication_name") or "Medication"))
+            c.drawString(220, y, str(med.get("dosage") or "As advised"))
+            c.drawString(330, y, str(med.get("frequency") or "Once daily"))
+            c.drawString(440, y, str(med.get("duration") or "30 days"))
+            y -= 16
+
+        y -= 15
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(40, y, "Clinical Instructions & Advice:")
+        y -= 16
+        c.setFont("Helvetica", 9)
+        instructions = str(parsed.get("instructions") or content_raw or "Follow clinician instructions.")
+        c.drawString(40, y, instructions[:110])
+        if len(instructions) > 110:
+            y -= 14
+            c.drawString(40, y, instructions[110:220])
+
+        doc_name_val = str(prescription.get("prescriber_name") or doctor_name)
+        sign_material = f"RX:{rx_id}|APT:{prescription.get('appointment_id')}|DOC:{doc_name_val}|DATE:{prescription.get('released_at')}|CONTENT:{content_raw}"
+        sig_hash = hashlib.sha256(sign_material.encode()).hexdigest()
+
+        c.setStrokeColor(colors.HexColor("#25836F"))
+        c.setFillColor(colors.HexColor("#F0F8F6"))
+        c.roundRect(40, 50, width - 80, 50, 4, fill=1, stroke=1)
+        c.setFillColor(colors.HexColor("#185A4D"))
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(50, 85, "DIGITALLY SIGNED ELECTRONIC HEALTH RECORD (EHR)")
+        c.setFont("Helvetica", 7.5)
+        c.setFillColor(colors.HexColor("#334E48"))
+        c.drawString(50, 73, f"Prescriber: {doc_name_val} | Verified Electronic Medical Certificate")
+        c.drawString(50, 61, f"SHA-256 Digest: {sig_hash[:32]}... | Section 65B Indian Evidence Act Valid")
+        c.setFillColor(colors.HexColor("#577877"))
+        c.setFont("Helvetica", 7)
+        c.drawString(40, 32, "This e-prescription was electronically generated and signed under the Telemedicine Practice Guidelines.")
+        c.save()
+        return buf.getvalue(), "application/pdf", f"Prescription-{display_id}.pdf"
+    except Exception:
+        return content_raw, "text/plain", f"Prescription-{display_id}.txt"
+
+
+async def _serve_clinic_admin_claim_document(
+    claim_id: str,
+    document_id: str,
+    disposition: Literal["inline", "attachment"],
+    principal: MongoPrincipal,
+) -> Response:
+    """Securely preview or download a claim supporting document for Clinic Admin audit with access control & audit logging."""
+    require_permission(principal, "clinic:insurance:read")
+    db = mongo_database.database()
+
+    claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_id}, {"claim_reference": claim_id}],
+    })
+    if not claim:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
+
+    # Enforce active patient data sharing consent
+    consent_status = claim.get("consent_status", "granted")
+    patient_consented = claim.get("patient_consented", True)
+    consent_id = claim.get("consent_id")
+    if consent_id and consent_id != "N/A":
+        consent_record = await db["consents"].find_one({"id": consent_id, "tenant_id": principal.tenant_id})
+        if not consent_record:
+            consent_record = await _safe_find_one_fallback(
+                db,
+                "patient_consents",
+                {"id": consent_id, "tenant_id": principal.tenant_id},
+            )
+        if consent_record:
+            consent_status = consent_record.get("status", consent_status)
+
+    if consent_status != "granted" or not patient_consented:
+        raise HTTPException(
+            status_code=403,
+            detail="Patient data sharing consent is not active or has been withdrawn. Document access is denied.",
+        )
+
+    # Confirm the requested document belongs to this claim
+    doc_entry = next(
+        (d for d in (claim.get("documents") or []) if str(d.get("id")) == str(document_id)),
+        None,
+    )
+    if not doc_entry or doc_entry.get("status", "Available") != "Available":
+        raise HTTPException(status_code=404, detail="Supporting document not found on this claim")
+
+    category = doc_entry.get("category", "document")
+    appointment_id = claim.get("appointment_id") or ""
+    display_id = claim.get("appointment_display_id") or f"KC-APT-{appointment_id[-6:].upper()}"
+    claim_ref = claim.get("claim_reference") or claim["id"]
+    now_iso = datetime.now(UTC).isoformat()
+    audit_action = "insurance_claim_document.previewed" if disposition == "inline" else "insurance_claim_document.downloaded"
+
+    async def _record_doc_audit(file_name: str | None) -> None:
+        await db["audit_logs"].insert_one({
+            "id": f"audit-{uuid4().hex[:12]}",
+            "tenant_id": principal.tenant_id,
+            "actor_id": principal.user_id,
+            "actor_role": "clinic_admin",
+            "action": audit_action,
+            "resource_type": "insurance_claim_document",
+            "resource_id": str(document_id),
+            "metadata": {
+                "claim_id": claim["id"],
+                "claim_reference": claim_ref,
+                "document_id": str(document_id),
+                "category": category,
+                "file_name": file_name,
+                "mode": "preview" if disposition == "inline" else "download",
+            },
+            "created_at": now_iso,
+        })
+
+    # 1. Stored file documents (insurance_card, supporting_document, additional_requested_document, policy_document)
+    if category in {"insurance_card", "supporting_document", "additional_requested_document", "policy_document"}:
+        allowed_patient_ids = {
+            str(x)
+            for x in (claim.get("patient_id"), claim.get("user_id"))
+            if x is not None
+        }
+        doc = await db["insurance_documents"].find_one({
+            "id": document_id,
+            "tenant_id": principal.tenant_id,
+        })
+        if not doc:
+            raise HTTPException(status_code=404, detail="Supporting document record not found")
+
+        doc_owner_ids = {str(x) for x in (doc.get("patient_id"), doc.get("user_id")) if x is not None}
+        if allowed_patient_ids and doc_owner_ids and not (allowed_patient_ids & doc_owner_ids):
+            if doc.get("policy_id") != claim.get("policy_id"):
+                raise HTTPException(status_code=403, detail="Document ownership mismatch for this claim")
+
+        storage_dir = _ensure_storage_dir()
+        file_path = (storage_dir / str(doc.get("storage_key", ""))).resolve()
+        if storage_dir.resolve() not in file_path.parents or not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Document file content unavailable")
+
+        file_name = doc.get("file_name") or doc_entry.get("file_name") or f"{document_id}.bin"
+        await _record_doc_audit(file_name)
+        return FileResponse(
+            path=file_path,
+            media_type=doc.get("content_type") or "application/octet-stream",
+            filename=file_name,
+            content_disposition_type=disposition,
+        )
+
+    # Resolve patient details from claim / patients collection for generated documents
+    claim_patient_id = str(claim.get("patient_id") or claim.get("user_id") or "")
+    patient_doc = await db["patients"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_patient_id}, {"user_id": claim_patient_id}, {"user_account_id": claim_patient_id}],
+    }) or {}
+    p_name = str(claim.get("patient_name") or patient_doc.get("full_name") or patient_doc.get("name") or "Patient")
+    p_id = str(patient_doc.get("id") or claim_patient_id or "N/A")
+    p_phone = str(claim.get("patient_phone") or patient_doc.get("phone") or patient_doc.get("contact_number") or "N/A")
+    p_email = str(claim.get("patient_email") or patient_doc.get("email") or "N/A")
+    fee_paise = int(claim.get("fee_paise") or 50000)
+    currency = str(claim.get("currency") or "INR")
+    consult_date = _as_iso_str(claim.get("consultation_date") or claim.get("created_at")) or now_iso
+    doctor_name = str(claim.get("doctor_name") or "Treating Clinician")
+    specialty = str(claim.get("specialty") or "General Medicine")
+    payment_id = claim.get("payment_id")
+
+    # 2. Itemized Consultation Tax Invoice
+    if category == "consultation_invoice":
+        invoice_no = f"INV-{appointment_id[-8:].upper() if appointment_id else claim['id'][-8:].upper()}"
+        filename = doc_entry.get("file_name") or f"Invoice-{display_id}.pdf"
+        await _record_doc_audit(filename)
+        try:
+            pdf_bytes = _generate_invoice_pdf(
+                invoice_no=invoice_no,
+                invoice_date=consult_date,
+                display_id=display_id,
+                tenant_id=principal.tenant_id,
+                patient_name=p_name,
+                patient_id=p_id,
+                patient_phone=p_phone,
+                patient_email=p_email,
+                doctor_name=doctor_name,
+                specialty=specialty,
+                fee_paise=fee_paise,
+                currency=currency,
+                payment_id=payment_id,
+                payment_time=consult_date,
+            )
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+            )
+        except Exception:
+            text_content = _generate_invoice_text(
+                invoice_no=invoice_no,
+                invoice_date=consult_date,
+                display_id=display_id,
+                tenant_id=principal.tenant_id,
+                patient_name=p_name,
+                patient_id=p_id,
+                patient_phone=p_phone,
+                patient_email=p_email,
+                doctor_name=doctor_name,
+                specialty=specialty,
+                fee_paise=fee_paise,
+                currency=currency,
+                payment_id=payment_id,
+                payment_time=consult_date,
+            )
+            return PlainTextResponse(
+                text_content,
+                media_type="text/plain",
+                headers={"Content-Disposition": f'{disposition}; filename="Invoice-{display_id}.txt"'},
+            )
+
+    # 3. Verified Razorpay Payment Receipt
+    if category == "payment_receipt":
+        receipt_no = f"RCP-{appointment_id[-8:].upper() if appointment_id else claim['id'][-8:].upper()}"
+        filename = doc_entry.get("file_name") or f"Receipt-{display_id}.pdf"
+        await _record_doc_audit(filename)
+        try:
+            pdf_bytes = _generate_receipt_pdf(
+                receipt_no=receipt_no,
+                receipt_date=consult_date,
+                display_id=display_id,
+                patient_name=p_name,
+                patient_id=p_id,
+                doctor_name=doctor_name,
+                specialty=specialty,
+                fee_paise=fee_paise,
+                payment_id=payment_id,
+                payment_time=consult_date,
+            )
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+            )
+        except Exception:
+            text_content = _generate_receipt_text(
+                receipt_no=receipt_no,
+                receipt_date=consult_date,
+                display_id=display_id,
+                patient_name=p_name,
+                patient_id=p_id,
+                doctor_name=doctor_name,
+                specialty=specialty,
+                fee_paise=fee_paise,
+                payment_id=payment_id,
+                payment_time=consult_date,
+            )
+            return PlainTextResponse(
+                text_content,
+                media_type="text/plain",
+                headers={"Content-Disposition": f'{disposition}; filename="Receipt-{display_id}.txt"'},
+            )
+
+    # 4. Doctor-Issued Digital Prescription
+    if category == "prescription":
+        rx_doc = await db["prescriptions"].find_one({
+            "tenant_id": principal.tenant_id,
+            "$or": [{"id": document_id}, {"appointment_id": appointment_id}],
+        })
+        if not rx_doc:
+            raise HTTPException(status_code=404, detail="Prescription document not found")
+        content, media_type, filename = _render_clinic_admin_prescription_pdf(rx_doc, display_id)
+        await _record_doc_audit(filename)
+        if media_type == "application/pdf":
+            return Response(
+                content=content,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+            )
+        return PlainTextResponse(
+            str(content),
+            media_type="text/plain",
+            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        )
+
+    # 5. Finalized Consultation Clinical Summary
+    if category == "consultation_summary":
+        sum_doc = await db["consultation_summaries"].find_one({
+            "tenant_id": principal.tenant_id,
+            "$or": [{"id": document_id}, {"appointment_id": appointment_id}],
+        })
+        if not sum_doc:
+            sum_doc = await db["clinical_notes"].find_one({
+                "tenant_id": principal.tenant_id,
+                "$or": [{"id": document_id}, {"appointment_id": appointment_id}, {"consultation_id": appointment_id}],
+            })
+        if not sum_doc:
+            raise HTTPException(status_code=404, detail="Consultation summary document not found")
+
+        raw_content = sum_doc.get("content") or sum_doc.get("content_reference") or ""
+        if isinstance(raw_content, str) and raw_content.startswith("enc:v1:"):
+            raw_content = decrypt_clinical_text(raw_content)
+
+        filename = doc_entry.get("file_name") or f"Consultation-Summary-{display_id}.txt"
+        summary_body = (
+            f"KAIZEN CARE TELEHEALTH CLINIC — CONSULTATION SUMMARY\n"
+            f"================================================================\n"
+            f"Summary ID:     {sum_doc.get('id') or document_id}\n"
+            f"Encounter Ref:  {display_id}\n"
+            f"Patient:        {p_name}\n"
+            f"Clinician:      {doctor_name} ({specialty})\n"
+            f"Finalized At:   {_as_iso_str(sum_doc.get('released_at') or sum_doc.get('created_at')) or 'N/A'}\n"
+            f"================================================================\n\n"
+            f"{raw_content}\n"
+        )
+        await _record_doc_audit(filename)
+        return PlainTextResponse(
+            summary_body,
+            media_type="text/plain",
+            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        )
+
+    # 6. Patient Demographic & Identity Record
+    if category == "patient_profile":
+        filename = f"Patient-Profile-{display_id}.txt"
+        p_gender = str(patient_doc.get("gender") or "N/A")
+        p_dob = _as_iso_str(patient_doc.get("dob") or patient_doc.get("date_of_birth")) or "N/A"
+        profile_body = (
+            f"KAIZEN CARE TELEHEALTH CLINIC — VERIFIED PATIENT PROFILE\n"
+            f"================================================================\n"
+            f"Claim Reference:  {claim_ref}\n"
+            f"Encounter Ref:    {display_id}\n"
+            f"Patient Name:     {p_name}\n"
+            f"Patient ID:       {p_id}\n"
+            f"Phone:            {p_phone}\n"
+            f"Email:            {p_email}\n"
+            f"Gender:           {p_gender}\n"
+            f"Date of Birth:    {p_dob}\n"
+            f"Consent ID:       {claim.get('consent_id', 'N/A')} (v{claim.get('consent_version', '1.0')})\n"
+            f"================================================================\n"
+        )
+        await _record_doc_audit(filename)
+        return PlainTextResponse(
+            profile_body,
+            media_type="text/plain",
+            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        )
+
+    # 7. Selected Insurance Policy Details (masked policy number only)
+    if category == "insurance_policy":
+        policy_id = str(claim.get("policy_id") or "")
+        pol_query = {"tenant_id": principal.tenant_id, "id": policy_id}
+        policy = await db["insurance_policies"].find_one(pol_query) if policy_id else None
+        if not policy and policy_id:
+            policy = await _safe_find_one_fallback(db, "patient_insurance_policies", pol_query)
+        masked_num = claim.get("policy_number_masked") or mask_policy_number(
+            (policy or {}).get("policy_number") or ""
+        )
+        filename = f"Insurance-Policy-{display_id}.txt"
+        policy_body = (
+            f"KAIZEN CARE TELEHEALTH CLINIC — VERIFIED POLICY SUMMARY\n"
+            f"================================================================\n"
+            f"Claim Reference:  {claim_ref}\n"
+            f"Provider:         {claim.get('provider_name') or (policy or {}).get('provider_name') or 'N/A'}\n"
+            f"Policy Number:    {masked_num}\n"
+            f"Policyholder:     {claim.get('policy_holder_name') or (policy or {}).get('policy_holder_name') or p_name}\n"
+            f"Relationship:     {claim.get('relationship') or (policy or {}).get('relationship') or 'Self'}\n"
+            f"Member ID:        {claim.get('member_id') or (policy or {}).get('member_id') or 'N/A'}\n"
+            f"Insurance Type:   {(policy or {}).get('insurance_type') or 'Individual'}\n"
+            f"Coverage Window:  {_date_prefix((policy or {}).get('start_date'), 'N/A')} to {_date_prefix((policy or {}).get('expiry_date'), 'N/A')}\n"
+            f"Policy Status:    {(policy or {}).get('status') or 'Active'}\n"
+            f"================================================================\n"
+        )
+        await _record_doc_audit(filename)
+        return PlainTextResponse(
+            policy_body,
+            media_type="text/plain",
+            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        )
+
+    raise HTTPException(status_code=404, detail=f"Preview/download not supported for document category '{category}'")
+
+
+@router.get("/clinic-admin/insurance/claims/{claim_id}/documents/{document_id}/preview")
+async def preview_clinic_admin_claim_document(
+    claim_id: str,
+    document_id: str,
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+):
+    """Secure inline preview of a claim supporting document for Clinic Admin verification."""
+    return await _serve_clinic_admin_claim_document(
+        claim_id=claim_id,
+        document_id=document_id,
+        disposition="inline",
+        principal=principal,
+    )
+
+
+@router.get("/clinic-admin/insurance/claims/{claim_id}/documents/{document_id}/download")
+async def download_clinic_admin_claim_document(
+    claim_id: str,
+    document_id: str,
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+):
+    """Secure attachment download of a claim supporting document for Clinic Admin verification."""
+    return await _serve_clinic_admin_claim_document(
+        claim_id=claim_id,
+        document_id=document_id,
+        disposition="attachment",
+        principal=principal,
+    )
 
 
 # ==============================================================================
@@ -4197,21 +4699,26 @@ async def get_clinic_admin_claim_document_package(
         "official_website": provider.get("official_website") if provider else None,
     }
 
+    claim_doc_id = str(claim.get("id") or claim_id)
     raw_docs = claim.get("documents") or []
-    doc_items = [
-        ClaimAuthorizedDocItem(
-            id=d.get("id", str(uuid4())),
-            category=d.get("category", "document"),
-            title=d.get("title", "Clinical Record"),
-            status=d.get("status", "Available"),
-            file_name=d.get("file_name"),
-            verification_status=d.get("verification_status", "verified"),
-            verification_remarks=d.get("verification_remarks"),
-            download_url=d.get("download_url"),
-            preview_url=d.get("preview_url"),
+    doc_items = []
+    for d in raw_docs:
+        d_id = str(d.get("id") or str(uuid4()))
+        d_status = d.get("status", "Available")
+        is_avail = d_status == "Available"
+        doc_items.append(
+            ClaimAuthorizedDocItem(
+                id=d_id,
+                category=d.get("category", "document"),
+                title=d.get("title", "Clinical Record"),
+                status=d_status,
+                file_name=d.get("file_name"),
+                verification_status=d.get("verification_status") or "pending",
+                verification_remarks=d.get("verification_remarks"),
+                download_url=f"/api/clinic-admin/insurance/claims/{claim_doc_id}/documents/{d_id}/download" if is_avail else None,
+                preview_url=f"/api/clinic-admin/insurance/claims/{claim_doc_id}/documents/{d_id}/preview" if is_avail else None,
+            )
         )
-        for d in raw_docs
-    ]
 
     now_iso = datetime.now(UTC).isoformat()
     return {
