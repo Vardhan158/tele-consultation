@@ -524,15 +524,56 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   };
 
   // Reimbursement Handlers (Checkpoint 10)
+  const getReimbursementMetrics = (summary, fallbackClaim = null) => {
+    const parseRupeesToPaise = (val) => {
+      if (val === null || val === undefined || val === "") return 0;
+      const cleaned = String(val)
+        .replace(/\b(?:INR|RS\.?)\b/gi, "")
+        .replace(/[₹,\s]/g, "")
+        .trim();
+      const num = parseFloat(cleaned);
+      return Number.isFinite(num) && num > 0 ? Math.round(num * 100) : 0;
+    };
+
+    const approvedPaise =
+      summary?.approved_amount_paise ??
+      parseRupeesToPaise(
+        summary?.approved_amount ?? fallbackClaim?.approved_amount,
+      );
+    const totalReimbursedPaise =
+      summary?.reimbursed_amount_paise ??
+      parseRupeesToPaise(summary?.reimbursed_amount);
+    const pendingBalancePaise =
+      summary?.pending_balance_paise ??
+      summary?.pending_reimbursement_amount_paise ??
+      summary?.pending_amount_paise ??
+      Math.max(0, approvedPaise - totalReimbursedPaise);
+
+    return {
+      approvedPaise,
+      totalReimbursedPaise,
+      pendingBalancePaise,
+      pendingRupeesFormatted: (pendingBalancePaise / 100).toFixed(2),
+      approvedRupeesFormatted: (approvedPaise / 100).toFixed(2),
+      reimbursedRupeesFormatted: (totalReimbursedPaise / 100).toFixed(2),
+    };
+  };
+
   const handleOpenReimbursementModal = async (claim) => {
     setReimbursementModalClaim(claim);
+    setReimbursementSummary(null);
     setReimbursementLoading(true);
     setEvidenceFileName("");
     try {
       const summary = await insuranceApi.getClaimReimbursements(claim.id);
       setReimbursementSummary(summary);
+      const { pendingBalancePaise, pendingRupeesFormatted } =
+        getReimbursementMetrics(summary, claim);
       setReimbursementForm({
-        reimbursement_amount: summary.pending_reimbursement_amount || "",
+        reimbursement_amount:
+          pendingBalancePaise > 0
+            ? summary.pending_reimbursement_amount || pendingRupeesFormatted
+            : "",
         reimbursement_date: new Date().toISOString().slice(0, 10),
         payment_reference: "",
         payment_method: "direct_bank_transfer",
@@ -588,6 +629,55 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     }
   };
 
+  const handlePreviewReimbursementEvidence = async (claimId, tx) => {
+    if (!tx?.supporting_evidence_id) return;
+    setPreviewLoadingDocId(tx.supporting_evidence_id);
+    try {
+      const { objectUrl, contentType, textContent } =
+        await insuranceApi.fetchReimbursementEvidenceBlob(
+          claimId,
+          tx.supporting_evidence_id,
+          tx.supporting_evidence_preview_url || null,
+        );
+      setPreviewDoc({
+        id: tx.supporting_evidence_id,
+        claimId,
+        doc: {
+          id: tx.supporting_evidence_id,
+          file_name: tx.supporting_evidence_name || "Settlement_Evidence.pdf",
+          download_url: tx.supporting_evidence_url || tx.evidence_url,
+          isReimbursementEvidence: true,
+        },
+        title: "Settlement Evidence",
+        name: tx.supporting_evidence_name || "Settlement_Evidence.pdf",
+        url: objectUrl,
+        contentType,
+        textContent,
+      });
+    } catch (err) {
+      showToast(err.message || "Failed to preview settlement evidence.", "error");
+    } finally {
+      setPreviewLoadingDocId(null);
+    }
+  };
+
+  const handleDownloadReimbursementEvidence = async (claimId, tx) => {
+    if (!tx?.supporting_evidence_id) return;
+    setDownloadingDocId(tx.supporting_evidence_id);
+    try {
+      await insuranceApi.downloadReimbursementEvidence(
+        claimId,
+        tx.supporting_evidence_id,
+        tx.supporting_evidence_name || "Settlement_Evidence.pdf",
+        tx.supporting_evidence_url || tx.evidence_url || null,
+      );
+    } catch (err) {
+      showToast(err.message || "Failed to download settlement evidence.", "error");
+    } finally {
+      setDownloadingDocId(null);
+    }
+  };
+
   const handleSubmitReimbursement = async (e) => {
     e.preventDefault();
     if (!reimbursementModalClaim) return;
@@ -601,30 +691,44 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       return;
     }
 
-    if (reimbursementSummary) {
-      const pending = parseFloat(
-        reimbursementSummary.pending_reimbursement_amount || "0",
+    const { pendingBalancePaise, pendingRupeesFormatted } =
+      getReimbursementMetrics(reimbursementSummary, reimbursementModalClaim);
+    const amtPaise = Math.round(amt * 100);
+    if (reimbursementSummary && amtPaise > pendingBalancePaise) {
+      showToast(
+        `Amount exceeds remaining pending balance of ₹${pendingRupeesFormatted}.`,
+        "error",
       );
-      if (amt > pending) {
-        showToast(
-          `Amount exceeds remaining pending balance of ₹${pending.toFixed(2)}.`,
-          "error",
-        );
-        return;
-      }
-    }
-
-    if (!reimbursementForm.payment_reference.trim()) {
-      showToast("Transaction / Payment reference is mandatory.", "error");
       return;
     }
+
+    const cleanRef = reimbursementForm.payment_reference.trim();
+    if (!cleanRef) {
+      showToast("Transaction reference number is mandatory.", "error");
+      return;
+    }
+
+    const duplicateTx = reimbursementSummary?.transactions?.some(
+      (tx) =>
+        String(tx.payment_reference || "")
+          .trim()
+          .toLowerCase() === cleanRef.toLowerCase(),
+    );
+    if (duplicateTx) {
+      showToast(
+        `Transaction reference '${cleanRef}' has already been recorded for this claim.`,
+        "error",
+      );
+      return;
+    }
+
     if (!reimbursementForm.reimbursement_date) {
-      showToast("Reimbursement date is required.", "error");
+      showToast("Settlement date is required.", "error");
       return;
     }
     if (!reimbursementForm.supporting_evidence_id) {
       showToast(
-        "Supporting evidence document (bank remittance advice or insurer payment receipt) is mandatory.",
+        "Settlement evidence document (bank remittance advice or insurer payment receipt) is mandatory.",
         "error",
       );
       return;
@@ -637,7 +741,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         {
           reimbursement_amount: amt.toFixed(2),
           reimbursement_date: reimbursementForm.reimbursement_date,
-          payment_reference: reimbursementForm.payment_reference.trim(),
+          payment_reference: cleanRef,
           payment_method: reimbursementForm.payment_method,
           supporting_evidence_id:
             reimbursementForm.supporting_evidence_id || null,
@@ -654,8 +758,16 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
         reimbursementModalClaim.id,
       );
       setReimbursementSummary(updatedSummary);
+      const updatedMetrics = getReimbursementMetrics(
+        updatedSummary,
+        reimbursementModalClaim,
+      );
       setReimbursementForm({
-        reimbursement_amount: updatedSummary.pending_reimbursement_amount || "",
+        reimbursement_amount:
+          updatedMetrics.pendingBalancePaise > 0
+            ? updatedSummary.pending_reimbursement_amount ||
+              updatedMetrics.pendingRupeesFormatted
+            : "",
         reimbursement_date: new Date().toISOString().slice(0, 10),
         payment_reference: "",
         payment_method: "direct_bank_transfer",
@@ -2463,388 +2575,446 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                   Loading reimbursement reconciliation summary...
                 </p>
               </div>
-            ) : (
-              <div className="p-6 overflow-y-auto flex-1 space-y-6 text-xs text-zinc-800 leading-relaxed">
-                {/* Financial Overview Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/80 p-4 rounded-xl border border-[#25836F]/20">
-                  <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                      Original Paid
-                    </span>
-                    <span className="font-bold text-sm text-[#185A4D]">
-                      {reimbursementSummary?.consultation_fee ||
-                        reimbursementModalClaim.consultation_fee}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                      Insurer Approved
-                    </span>
-                    <span className="font-bold text-sm text-emerald-800">
-                      ₹
-                      {reimbursementSummary?.approved_amount ||
-                        reimbursementModalClaim.approved_amount ||
-                        "0.00"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                      Total Reimbursed
-                    </span>
-                    <span className="font-bold text-sm text-teal-900">
-                      ₹{reimbursementSummary?.reimbursed_amount || "0.00"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
-                      Pending Balance
-                    </span>
-                    <span
-                      className={`font-bold text-sm ${reimbursementSummary?.pending_balance_paise > 0 ? "text-amber-700" : "text-emerald-700"}`}
-                    >
-                      ₹
-                      {reimbursementSummary?.pending_reimbursement_amount ||
-                        "0.00"}
-                    </span>
-                  </div>
-                </div>
+            ) : (() => {
+              const {
+                approvedPaise,
+                pendingBalancePaise,
+                approvedRupeesFormatted,
+                reimbursedRupeesFormatted,
+                pendingRupeesFormatted,
+              } = getReimbursementMetrics(
+                reimbursementSummary,
+                reimbursementModalClaim,
+              );
+              const transactions = reimbursementSummary?.transactions || [];
+              const displayApproved =
+                reimbursementSummary?.approved_amount || approvedRupeesFormatted;
+              const displayReimbursed =
+                reimbursementSummary?.reimbursed_amount ||
+                reimbursedRupeesFormatted;
+              const displayPending =
+                reimbursementSummary?.pending_reimbursement_amount ||
+                pendingRupeesFormatted;
 
-                {/* Previous Transactions List */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-sm">
-                        receipt_long
+              return (
+                <div className="p-6 overflow-y-auto flex-1 space-y-6 text-xs text-zinc-800 leading-relaxed">
+                  {/* Financial Overview Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F0F5F7]/80 p-4 rounded-xl border border-[#25836F]/20">
+                    <div>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Original Paid
                       </span>
-                      Reimbursement Transactions (
-                      {reimbursementSummary?.transactions?.length || 0})
-                    </h4>
-                    <span className="text-[11px] text-zinc-500">
-                      Verified settlement transactions credited to patient
-                    </span>
+                      <span className="font-bold text-sm text-[#185A4D]">
+                        {reimbursementSummary?.original_consultation_fee ||
+                          reimbursementSummary?.consultation_fee ||
+                          reimbursementModalClaim.consultation_fee}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Insurer Approved
+                      </span>
+                      <span className="font-bold text-sm text-emerald-800">
+                        ₹{displayApproved}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Total Reimbursed
+                      </span>
+                      <span className="font-bold text-sm text-teal-900">
+                        ₹{displayReimbursed}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-500 block text-[10px] uppercase font-bold tracking-wider">
+                        Pending Balance
+                      </span>
+                      <span
+                        className={`font-bold text-sm ${pendingBalancePaise > 0 ? "text-amber-700" : "text-emerald-700"}`}
+                      >
+                        ₹{displayPending}
+                      </span>
+                    </div>
                   </div>
 
-                  {reimbursementSummary?.transactions &&
-                  reimbursementSummary.transactions.length > 0 ? (
-                    <div className="space-y-2">
-                      {reimbursementSummary.transactions.map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
-                        >
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-bold text-xs text-emerald-800">
-                                ₹{tx.amount}
-                              </span>
-                              <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-zinc-100 text-zinc-700 border border-zinc-200 font-mono">
-                                {tx.payment_method_label || tx.payment_method}
-                              </span>
-                              <span className="font-mono text-xs font-semibold text-zinc-800">
-                                Ref: {tx.payment_reference}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-zinc-500 flex items-center gap-2 flex-wrap">
-                              <span>
-                                Date: <strong>{tx.reimbursement_date}</strong>
-                              </span>
-                              <span>&bull;</span>
-                              <span>
-                                Recorded by: {tx.recorded_by_name || "Admin"}
-                              </span>
-                              {tx.notes && (
-                                <>
-                                  <span>&bull;</span>
-                                  <span className="italic">{tx.notes}</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                            {tx.evidence_url && (
-                              <a
-                                href={tx.evidence_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition"
-                              >
-                                <span className="material-symbols-outlined text-xs">
-                                  attach_file
-                                </span>
-                                <span>Evidence</span>
-                              </a>
-                            )}
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-0.5">
-                              <span className="material-symbols-outlined text-[11px]">
-                                verified
-                              </span>
-                              Recorded
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-4 rounded-xl border border-dashed border-zinc-300 text-center text-zinc-500 bg-zinc-50/50">
-                      No reimbursement payments recorded yet. Use the form below
-                      to enter the verified settlement.
-                    </div>
-                  )}
-                </div>
-
-                {/* Form to Record New Reimbursement if Pending Balance > 0 */}
-                {reimbursementSummary &&
-                reimbursementSummary.pending_balance_paise > 0 ? (
-                  <form
-                    onSubmit={handleSubmitReimbursement}
-                    className="space-y-4 pt-4 border-t border-zinc-200"
-                  >
+                  {/* Previous Transactions List */}
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-sm">
-                          add_card
+                          receipt_long
                         </span>
-                        Record New Reimbursement Transaction
+                        Reimbursement Transactions ({transactions.length})
                       </h4>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setReimbursementForm((prev) => ({
-                            ...prev,
-                            reimbursement_amount:
-                              reimbursementSummary.pending_reimbursement_amount ||
-                              "",
-                          }))
-                        }
-                        className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 underline cursor-pointer"
-                      >
-                        Fill Full Pending (₹
-                        {reimbursementSummary.pending_reimbursement_amount})
-                      </button>
+                      <span className="text-[11px] text-zinc-500">
+                        Verified settlement transactions credited to patient
+                      </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {/* Amount */}
-                      <div className="space-y-1">
-                        <label className="font-semibold text-xs text-zinc-700 block">
-                          Reimbursement Amount (₹){" "}
-                          <span className="text-rose-500">*</span>
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-3 top-2 text-zinc-400 font-bold">
-                            ₹
+                    {transactions.length > 0 ? (
+                      <div className="space-y-2">
+                        {transactions.map((tx) => (
+                          <div
+                            key={tx.id}
+                            className="p-3.5 rounded-xl border border-zinc-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-xs text-emerald-800">
+                                  ₹{tx.reimbursement_amount || tx.amount || "0.00"}
+                                </span>
+                                <span className="px-2 py-0.2 rounded text-[10px] font-bold bg-zinc-100 text-zinc-700 border border-zinc-200 font-mono">
+                                  {tx.payment_method_label || tx.payment_method}
+                                </span>
+                                <span className="font-mono text-xs font-semibold text-zinc-800">
+                                  Ref: {tx.payment_reference}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-zinc-500 flex items-center gap-2 flex-wrap">
+                                <span>
+                                  Date: <strong>{tx.reimbursement_date}</strong>
+                                </span>
+                                <span>&bull;</span>
+                                <span>
+                                  Recorded by:{" "}
+                                  {tx.recorded_by_name || tx.recorded_by || "Admin"}
+                                </span>
+                                {tx.notes && (
+                                  <>
+                                    <span>&bull;</span>
+                                    <span className="italic">{tx.notes}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                              {tx.supporting_evidence_id && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      previewLoadingDocId ===
+                                      tx.supporting_evidence_id
+                                    }
+                                    onClick={() =>
+                                      handlePreviewReimbursementEvidence(
+                                        reimbursementModalClaim.id,
+                                        tx,
+                                      )
+                                    }
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-xs">
+                                      visibility
+                                    </span>
+                                    <span>
+                                      {previewLoadingDocId ===
+                                      tx.supporting_evidence_id
+                                        ? "Loading..."
+                                        : "View"}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      downloadingDocId ===
+                                      tx.supporting_evidence_id
+                                    }
+                                    onClick={() =>
+                                      handleDownloadReimbursementEvidence(
+                                        reimbursementModalClaim.id,
+                                        tx,
+                                      )
+                                    }
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-[#185A4D] bg-white hover:bg-zinc-50 disabled:opacity-50 rounded-lg border border-zinc-200 flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <span className="material-symbols-outlined text-xs">
+                                      download
+                                    </span>
+                                    <span>Evidence</span>
+                                  </button>
+                                </>
+                              )}
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-0.5">
+                                <span className="material-symbols-outlined text-[11px]">
+                                  verified
+                                </span>
+                                Recorded
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl border border-dashed border-zinc-300 text-center text-zinc-500 bg-zinc-50/50">
+                        No reimbursement payments recorded yet. Use the form below
+                        to enter the verified settlement.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Form to Record New Reimbursement whenever Pending Balance > 0 */}
+                  {pendingBalancePaise > 0 ? (
+                    <form
+                      onSubmit={handleSubmitReimbursement}
+                      className="space-y-4 pt-4 border-t border-zinc-200"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="font-bold text-xs text-[#185A4D] uppercase tracking-wider flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-sm">
+                            add_card
                           </span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            max={
-                              reimbursementSummary.pending_reimbursement_amount
-                            }
-                            required
-                            value={reimbursementForm.reimbursement_amount}
+                          Record New Reimbursement Transaction
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReimbursementForm((prev) => ({
+                              ...prev,
+                              reimbursement_amount: displayPending,
+                            }))
+                          }
+                          className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 underline cursor-pointer"
+                        >
+                          Fill Full Pending (₹{displayPending})
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {/* Reimbursement Amount */}
+                        <div className="space-y-1">
+                          <label className="font-semibold text-xs text-zinc-700 block">
+                            Reimbursement Amount (₹){" "}
+                            <span className="text-rose-500">*</span>
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-2 text-zinc-400 font-bold">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              max={displayPending}
+                              required
+                              value={reimbursementForm.reimbursement_amount}
+                              onChange={(e) =>
+                                setReimbursementForm({
+                                  ...reimbursementForm,
+                                  reimbursement_amount: e.target.value,
+                                })
+                              }
+                              placeholder="0.00"
+                              className="w-full pl-7 pr-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
+                            />
+                          </div>
+                          <span className="text-[10px] text-zinc-500 block">
+                            Max remaining: ₹{displayPending}
+                          </span>
+                        </div>
+
+                        {/* Payment Method */}
+                        <div className="space-y-1">
+                          <label className="font-semibold text-xs text-zinc-700 block">
+                            Payment Method{" "}
+                            <span className="text-rose-500">*</span>
+                          </label>
+                          <select
+                            value={reimbursementForm.payment_method}
                             onChange={(e) =>
                               setReimbursementForm({
                                 ...reimbursementForm,
-                                reimbursement_amount: e.target.value,
+                                payment_method: e.target.value,
                               })
                             }
-                            placeholder="0.00"
-                            className="w-full pl-7 pr-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D] cursor-pointer"
+                          >
+                            <option value="direct_bank_transfer">
+                              Direct Bank Transfer
+                            </option>
+                            <option value="neft_rtgs">NEFT / RTGS</option>
+                            <option value="upi">
+                              UPI / Virtual Payment Address
+                            </option>
+                            <option value="cheque">
+                              Bank Demand Draft / Cheque
+                            </option>
+                            <option value="nach_ecs">NACH / ECS</option>
+                            <option value="other">Other Settlement</option>
+                          </select>
+                        </div>
+
+                        {/* Transaction Reference Number */}
+                        <div className="space-y-1">
+                          <label className="font-semibold text-xs text-zinc-700 block">
+                            Transaction Reference Number{" "}
+                            <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={reimbursementForm.payment_reference}
+                            onChange={(e) =>
+                              setReimbursementForm({
+                                ...reimbursementForm,
+                                payment_reference: e.target.value,
+                              })
+                            }
+                            placeholder="e.g. UTR-20261126-8899 or CHQ-402910"
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs font-mono font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
+                          />
+                          <span className="text-[10px] text-zinc-500 block">
+                            Must be unique per reimbursement transaction on this
+                            claim
+                          </span>
+                        </div>
+
+                        {/* Settlement Date */}
+                        <div className="space-y-1">
+                          <label className="font-semibold text-xs text-zinc-700 block">
+                            Settlement Date{" "}
+                            <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="date"
+                            required
+                            value={reimbursementForm.reimbursement_date}
+                            onChange={(e) =>
+                              setReimbursementForm({
+                                ...reimbursementForm,
+                                reimbursement_date: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
                           />
                         </div>
-                        <span className="text-[10px] text-zinc-500 block">
-                          Max remaining: ₹
-                          {reimbursementSummary.pending_reimbursement_amount}
-                        </span>
                       </div>
 
-                      {/* Payment Method */}
+                      {/* Settlement Evidence Upload */}
                       <div className="space-y-1">
                         <label className="font-semibold text-xs text-zinc-700 block">
-                          Payment Method{" "}
-                          <span className="text-rose-500">*</span>
+                          Settlement Evidence Upload{" "}
+                          <span className="text-rose-500">* (Mandatory)</span>
                         </label>
-                        <select
-                          value={reimbursementForm.payment_method}
-                          onChange={(e) =>
-                            setReimbursementForm({
-                              ...reimbursementForm,
-                              payment_method: e.target.value,
-                            })
-                          }
-                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D] cursor-pointer"
-                        >
-                          <option value="direct_bank_transfer">
-                            Direct Bank Transfer (NEFT / RTGS)
-                          </option>
-                          <option value="imps">IMPS Instant Transfer</option>
-                          <option value="upi">
-                            UPI / Virtual Payment Address
-                          </option>
-                          <option value="cheque">
-                            Bank Demand Draft / Cheque
-                          </option>
-                          <option value="insurer_direct_credit">
-                            Insurer Direct TPA Credit
-                          </option>
-                        </select>
+                        <div className="flex items-center gap-3">
+                          <label className="px-3 py-2 bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-700 cursor-pointer flex items-center gap-1.5 transition">
+                            <span className="material-symbols-outlined text-sm">
+                              upload_file
+                            </span>
+                            <span>
+                              {uploadingEvidence
+                                ? "Uploading..."
+                                : "Upload Settlement Evidence"}
+                            </span>
+                            <input
+                              type="file"
+                              accept=".pdf,.jpg,.jpeg,.png"
+                              disabled={uploadingEvidence}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleUploadReimbursementEvidence(f);
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                          {evidenceFileName && (
+                            <div className="flex items-center gap-1 text-xs text-emerald-800 font-semibold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                              <span className="material-symbols-outlined text-sm">
+                                check_circle
+                              </span>
+                              <span>{evidenceFileName}</span>
+                            </div>
+                          )}
+                          {!evidenceFileName && (
+                            <span className="text-[11px] text-zinc-500">
+                              Mandatory proof (PDF, JPG, PNG &le; 10MB)
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      {/* Payment Reference */}
+                      {/* Remarks */}
                       <div className="space-y-1">
                         <label className="font-semibold text-xs text-zinc-700 block">
-                          Payment Reference / UTR Number{" "}
-                          <span className="text-rose-500">*</span>
+                          Remarks (Optional)
                         </label>
                         <input
                           type="text"
-                          required
-                          value={reimbursementForm.payment_reference}
+                          value={reimbursementForm.notes}
                           onChange={(e) =>
                             setReimbursementForm({
                               ...reimbursementForm,
-                              payment_reference: e.target.value,
+                              notes: e.target.value,
                             })
                           }
-                          placeholder="e.g. UTR-20261126-8899 or CHQ-402910"
-                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs font-mono font-bold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
-                        />
-                        <span className="text-[10px] text-zinc-500 block">
-                          Must be unique per reimbursement transaction on this
-                          claim
-                        </span>
-                      </div>
-
-                      {/* Date */}
-                      <div className="space-y-1">
-                        <label className="font-semibold text-xs text-zinc-700 block">
-                          Reimbursement Date{" "}
-                          <span className="text-rose-500">*</span>
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          value={reimbursementForm.reimbursement_date}
-                          onChange={(e) =>
-                            setReimbursementForm({
-                              ...reimbursementForm,
-                              reimbursement_date: e.target.value,
-                            })
-                          }
+                          placeholder="e.g. Verified against insurer remittance advice statement."
                           className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
                         />
                       </div>
-                    </div>
 
-                    {/* Supporting Evidence File Upload */}
-                    <div className="space-y-1">
-                      <label className="font-semibold text-xs text-zinc-700 block">
-                        Reimbursement Supporting Evidence{" "}
-                        <span className="text-rose-500">* (Mandatory)</span>
-                      </label>
-                      <div className="flex items-center gap-3">
-                        <label className="px-3 py-2 bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-700 cursor-pointer flex items-center gap-1.5 transition">
+                      <div className="flex justify-end pt-2">
+                        <button
+                          type="submit"
+                          disabled={recordingReimbursement}
+                          className="px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                        >
                           <span className="material-symbols-outlined text-sm">
-                            upload_file
+                            save
                           </span>
                           <span>
-                            {uploadingEvidence
-                              ? "Uploading..."
-                              : "Upload Bank / Insurer Receipt"}
+                            {recordingReimbursement
+                              ? "Recording..."
+                              : "Record Reimbursement"}
                           </span>
-                          <input
-                            type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
-                            disabled={uploadingEvidence}
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleUploadReimbursementEvidence(f);
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                        {evidenceFileName && (
-                          <div className="flex items-center gap-1 text-xs text-emerald-800 font-semibold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                            <span className="material-symbols-outlined text-sm">
-                              check_circle
-                            </span>
-                            <span>{evidenceFileName}</span>
-                          </div>
-                        )}
-                        {!evidenceFileName && (
-                          <span className="text-[11px] text-zinc-500">
-                            Mandatory proof (PDF, JPG, PNG &le; 10MB)
-                          </span>
-                        )}
+                        </button>
+                      </div>
+                    </form>
+                  ) : approvedPaise > 0 ? (
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex items-center gap-3">
+                      <span className="material-symbols-outlined text-2xl text-emerald-600">
+                        check_circle
+                      </span>
+                      <div>
+                        <span className="font-bold block">
+                          Reimbursement Fully Reconciled
+                        </span>
+                        <p className="text-[11px] text-emerald-900">
+                          All approved funds (₹{displayApproved}) have been fully
+                          reimbursed to the patient.
+                        </p>
                       </div>
                     </div>
-
-                    {/* Reconciliation Notes */}
-                    <div className="space-y-1">
-                      <label className="font-semibold text-xs text-zinc-700 block">
-                        Reconciliation Notes (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={reimbursementForm.notes}
-                        onChange={(e) =>
-                          setReimbursementForm({
-                            ...reimbursementForm,
-                            notes: e.target.value,
-                          })
-                        }
-                        placeholder="e.g. Verified against insurer remittance advice statement."
-                        className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#185A4D]/20 focus:border-[#185A4D]"
-                      />
-                    </div>
-
-                    <div className="flex justify-end pt-2">
-                      <button
-                        type="submit"
-                        disabled={recordingReimbursement}
-                        className="px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
-                      >
-                        <span className="material-symbols-outlined text-sm">
-                          save
-                        </span>
-                        <span>
-                          {recordingReimbursement
-                            ? "Recording..."
-                            : "Save Reimbursement Record"}
-                        </span>
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex items-center gap-3">
-                    <span className="material-symbols-outlined text-2xl text-emerald-600">
-                      check_circle
-                    </span>
-                    <div>
-                      <span className="font-bold block">
-                        Reimbursement Fully Reconciled
+                  ) : (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-center gap-3">
+                      <span className="material-symbols-outlined text-2xl text-amber-600">
+                        info
                       </span>
-                      <p className="text-[11px] text-emerald-900">
-                        All approved funds (₹
-                        {reimbursementSummary?.approved_amount}) have been fully
-                        reimbursed to the patient.
-                      </p>
+                      <div>
+                        <span className="font-bold block">
+                          Approved Amount Required
+                        </span>
+                        <p className="text-[11px] text-amber-900">
+                          Update the insurer adjudication status with a valid
+                          approved settlement amount before recording
+                          reimbursements.
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* Compliance & Financial Guardrail Notice */}
-                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-500 leading-relaxed">
-                  <strong>Financial Ledger Notice: </strong>
-                  Insurance reimbursements are disbursed directly by the
-                  insurer/TPA to the patient. Recording here updates the clinic
-                  reconciliation ledger and notifies the patient in-app.
-                  Razorpay refunds are not initiated.
+                  {/* Compliance & Financial Guardrail Notice */}
+                  <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-500 leading-relaxed">
+                    <strong>Financial Ledger Notice: </strong>
+                    Insurance reimbursements are disbursed directly by the
+                    insurer/TPA to the patient. Recording here updates the clinic
+                    reconciliation ledger and notifies the patient in-app.
+                    Razorpay refunds are not initiated.
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Footer */}
             <div className="flex items-center justify-between px-6 py-4 border-t border-zinc-200 bg-zinc-50/80 shrink-0">
@@ -2887,7 +3057,15 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 <button
                   type="button"
                   disabled={downloadingDocId === previewDoc.id}
-                  onClick={() => handleDownloadClaimDoc(previewDoc.claimId, previewDoc.doc)}
+                  onClick={() =>
+                    previewDoc.doc?.isReimbursementEvidence
+                      ? handleDownloadReimbursementEvidence(previewDoc.claimId, {
+                          supporting_evidence_id: previewDoc.id,
+                          supporting_evidence_name: previewDoc.name,
+                          supporting_evidence_url: previewDoc.doc?.download_url,
+                        })
+                      : handleDownloadClaimDoc(previewDoc.claimId, previewDoc.doc)
+                  }
                   className="px-3 py-1.5 text-xs font-semibold text-[#185A4D] bg-white border border-[#185A4D]/30 hover:bg-[#F0F5F7] disabled:opacity-50 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-sm">download</span>

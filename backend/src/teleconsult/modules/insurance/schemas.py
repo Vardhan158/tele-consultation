@@ -773,9 +773,11 @@ class ReimbursementTransactionItem(BaseModel):
     supporting_evidence_id: str | None = None
     supporting_evidence_name: str | None = None
     supporting_evidence_url: str | None = None
+    supporting_evidence_preview_url: str | None = None
     notes: str | None = None
     created_at: str
     recorded_by: str | None = None
+    recorded_by_name: str | None = None
 
 
 class RecordReimbursementRequest(BaseModel):
@@ -845,6 +847,8 @@ class ClaimReimbursementSummaryResponse(BaseModel):
     reimbursed_amount: str
     reimbursed_amount_paise: int
     pending_reimbursement_amount: str
+    pending_reimbursement_amount_paise: int
+    pending_balance_paise: int
     pending_amount_paise: int
     currency: str = "INR"
     reimbursement_status: Literal["awaiting_reimbursement", "partially_reimbursed", "fully_reimbursed"]

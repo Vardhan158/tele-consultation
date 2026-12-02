@@ -3017,7 +3017,16 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                         {viewingClaim.reimbursements &&
                         viewingClaim.reimbursements.length > 0 ? (
                           <div className="space-y-2">
-                            {viewingClaim.reimbursements.map((tx) => (
+                            {viewingClaim.reimbursements.map((tx) => {
+                              const evidenceDocId =
+                                tx.supporting_evidence_id || tx.evidence_doc_id;
+                              const evidenceDocName =
+                                tx.supporting_evidence_name ||
+                                tx.evidence_file_name ||
+                                "Reimbursement_Evidence.pdf";
+                              const evidenceUrl =
+                                tx.supporting_evidence_url || tx.evidence_url;
+                              return (
                               <div
                                 key={tx.id}
                                 className="p-3 rounded-lg border border-teal-100 bg-white/95 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs"
@@ -3025,7 +3034,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                 <div className="space-y-0.5 min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-bold text-xs text-emerald-800">
-                                      ₹{tx.amount}
+                                      ₹
+                                      {tx.reimbursement_amount ||
+                                        tx.amount ||
+                                        "0.00"}
                                     </span>
                                     <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-zinc-100 text-zinc-700 font-mono">
                                       {tx.payment_method_label ||
@@ -3054,16 +3066,14 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                 </div>
 
                                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                                  {tx.evidence_doc_id && (
+                                  {evidenceDocId && (
                                     <>
                                       <button
                                         type="button"
                                         onClick={() =>
                                           handlePreviewDocument({
-                                            id: tx.evidence_doc_id,
-                                            file_name:
-                                              tx.evidence_file_name ||
-                                              "Reimbursement_Evidence.pdf",
+                                            id: evidenceDocId,
+                                            file_name: evidenceDocName,
                                           })
                                         }
                                         className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
@@ -3077,10 +3087,8 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                         type="button"
                                         onClick={() =>
                                           handleDownloadDocument({
-                                            id: tx.evidence_doc_id,
-                                            file_name:
-                                              tx.evidence_file_name ||
-                                              "Reimbursement_Evidence.pdf",
+                                            id: evidenceDocId,
+                                            file_name: evidenceDocName,
                                           })
                                         }
                                         className="p-1 text-teal-700 hover:text-teal-950 rounded-lg hover:bg-teal-100 transition cursor-pointer"
@@ -3092,9 +3100,9 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                       </button>
                                     </>
                                   )}
-                                  {!tx.evidence_doc_id && tx.evidence_url && (
+                                  {!evidenceDocId && evidenceUrl && (
                                     <a
-                                      href={tx.evidence_url}
+                                      href={evidenceUrl}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition"
@@ -3107,7 +3115,8 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                   )}
                                 </div>
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         ) : (
                           <div className="p-3 rounded-lg border border-dashed border-teal-200 text-center text-teal-800/80 bg-white/50 text-[11px]">

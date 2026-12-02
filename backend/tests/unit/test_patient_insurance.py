@@ -44,6 +44,8 @@ from teleconsult.modules.insurance.routes import (
     upload_patient_additional_document,
     submit_patient_additional_documents,
     upload_reimbursement_evidence,
+    preview_clinic_admin_reimbursement_evidence,
+    download_clinic_admin_reimbursement_evidence,
     record_claim_reimbursement,
     get_clinic_admin_claim_reimbursements,
     get_patient_claim_reimbursements,
@@ -3359,4 +3361,193 @@ async def test_clinic_admin_claim_document_preview_download_and_pending_defaults
     with pytest.raises(HTTPException) as exc_consent:
         await preview_clinic_admin_claim_document(claim_id=claim_id, document_id=card_doc_id, principal=clinic_admin_principal)
     assert exc_consent.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_reimbursement_550_pending_balance_calculation_and_reconciliation_flow(
+    mock_db, clinic_admin_principal, patient_principal
+):
+    """Verify approved ₹550 with ₹0 reimbursed calculates ₹550 pending balance dynamically from MongoDB,
+    never returns stale/hardcoded Fully Reimbursed status, and handles partial/full/duplicate/excess rules."""
+    from fastapi.responses import FileResponse
+
+    claim_id = "claim-reimb-550"
+    now_iso = datetime.now(UTC).isoformat()
+
+    mock_db["insurance_claims"].docs.append({
+        "id": claim_id,
+        "claim_reference": "CLM-2026-550",
+        "tenant_id": "tenant-1",
+        "clinic_id": "clinic-1",
+        "patient_id": "patient-user-101",
+        "appointment_id": "apt-550",
+        "appointment_display_id": "KC-APT-000550",
+        "doctor_name": "Dr. Ananya Hegde",
+        "provider_name": "Kaizen Test Health Insurance",
+        "policy_number_masked": "•••• •••• 1122",
+        "consultation_fee": "₹550.00",
+        "fee_paise": 55000,
+        "status": "submitted_to_insurer",
+        "insurer_claim_reference": "INS-REF-550",
+        "reimbursement_status": "fully_reimbursed",  # Deliberately stale/wrong cached status to prove dynamic DB calc
+        "timeline": [],
+        "created_at": now_iso,
+        "submitted_at": now_iso,
+    })
+
+    # 1. Approve claim with "₹550" string without passing approved_amount_paise
+    upd = await update_insurer_claim_status(
+        claim_id=claim_id,
+        payload=InsurerStatusUpdateRequest(
+            status="approved",
+            approved_amount="₹550",
+            settlement_reference="SETTL-550-001",
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert upd["status"] == "approved"
+    stored_claim = await mock_db["insurance_claims"].find_one({"id": claim_id})
+    assert stored_claim["approved_amount_paise"] == 55000
+    assert stored_claim["reimbursement_status"] == "awaiting_reimbursement"
+    assert stored_claim["pending_reimbursement_amount"] == "550.00"
+
+    # 2. Fetch reimbursement summary with 0 MongoDB transactions -> must be Awaiting Reimbursement, ₹550 pending
+    admin_summary = await get_clinic_admin_claim_reimbursements(
+        claim_id=claim_id,
+        principal=clinic_admin_principal,
+    )
+    assert admin_summary["approved_amount"] == "550.00"
+    assert admin_summary["approved_amount_paise"] == 55000
+    assert admin_summary["reimbursed_amount"] == "0.00"
+    assert admin_summary["reimbursed_amount_paise"] == 0
+    assert admin_summary["pending_reimbursement_amount"] == "550.00"
+    assert admin_summary["pending_reimbursement_amount_paise"] == 55000
+    assert admin_summary["pending_balance_paise"] == 55000
+    assert admin_summary["pending_amount_paise"] == 55000
+    assert admin_summary["reimbursement_status"] == "awaiting_reimbursement"
+    assert admin_summary["reimbursement_status_label"] == "Awaiting Reimbursement"
+
+    # Also verify list endpoints compute dynamically from MongoDB even if claim doc had stale fields
+    await mock_db["insurance_claims"].update_one(
+        {"id": claim_id},
+        {"$set": {"reimbursement_status": "fully_reimbursed", "pending_reimbursement_amount": "0.00"}},
+    )
+    admin_list = await list_clinic_admin_insurance_claims(principal=clinic_admin_principal)
+    item = next(i for i in admin_list["items"] if i["id"] == claim_id)
+    assert item["reimbursement_status"] == "awaiting_reimbursement"
+    assert item["reimbursed_amount"] == "0.00"
+    assert item["pending_reimbursement_amount"] == "550.00"
+    assert admin_list["stats"]["awaiting_reimbursement"] == 1
+    assert admin_list["stats"]["fully_reimbursed"] == 0
+
+    patient_list = await list_patient_insurance_claims(principal=patient_principal)
+    p_item = next(i for i in patient_list if i["id"] == claim_id)
+    assert p_item["reimbursement_status"] == "awaiting_reimbursement"
+    assert p_item["pending_reimbursement_amount"] == "550.00"
+
+    # 3. Upload settlement evidence and test Clinic Admin preview/download endpoints
+    evid_file = UploadFile(
+        filename="settlement_receipt_550.pdf",
+        file=BytesIO(b"%PDF-1.4 settlement advice 550"),
+        headers={"content-type": "application/pdf"},
+    )
+    evid_res = await upload_reimbursement_evidence(
+        claim_id=claim_id,
+        file=evid_file,
+        principal=clinic_admin_principal,
+    )
+    evid_prev = await preview_clinic_admin_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=evid_res["id"],
+        principal=clinic_admin_principal,
+    )
+    assert isinstance(evid_prev, FileResponse)
+    evid_dl = await download_clinic_admin_reimbursement_evidence(
+        claim_id=claim_id,
+        document_id=evid_res["id"],
+        principal=clinic_admin_principal,
+    )
+    assert isinstance(evid_dl, FileResponse)
+
+    # 4. Record partial reimbursement ₹250.00 -> Partially Reimbursed, ₹300.00 pending
+    rec1 = await record_claim_reimbursement(
+        claim_id=claim_id,
+        payload=RecordReimbursementRequest(
+            reimbursement_amount="250.00",
+            reimbursement_date="2026-12-01",
+            payment_reference="UTR-550-PART-1",
+            payment_method="neft_rtgs",
+            supporting_evidence_id=evid_res["id"],
+            notes="First installment",
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert rec1["reimbursement_status"] == "partially_reimbursed"
+    assert rec1["pending_reimbursement_amount"] == "300.00"
+
+    summary_mid = await get_clinic_admin_claim_reimbursements(
+        claim_id=claim_id,
+        principal=clinic_admin_principal,
+    )
+    assert summary_mid["pending_balance_paise"] == 30000
+    assert summary_mid["reimbursed_amount_paise"] == 25000
+    assert summary_mid["reimbursement_status"] == "partially_reimbursed"
+    assert summary_mid["reimbursement_status_label"] == "Partially Reimbursed"
+
+    # 5. Case-insensitive duplicate transaction reference blocked (409)
+    with pytest.raises(HTTPException) as dup_exc:
+        await record_claim_reimbursement(
+            claim_id=claim_id,
+            payload=RecordReimbursementRequest(
+                reimbursement_amount="100.00",
+                reimbursement_date="2026-12-02",
+                payment_reference="utr-550-part-1",
+                payment_method="upi",
+                supporting_evidence_id=evid_res["id"],
+            ),
+            principal=clinic_admin_principal,
+        )
+    assert dup_exc.value.status_code == 409
+
+    # 6. Amount exceeding remaining ₹300.00 blocked (400)
+    with pytest.raises(HTTPException) as over_exc:
+        await record_claim_reimbursement(
+            claim_id=claim_id,
+            payload=RecordReimbursementRequest(
+                reimbursement_amount="350.00",
+                reimbursement_date="2026-12-02",
+                payment_reference="UTR-550-OVER",
+                payment_method="upi",
+                supporting_evidence_id=evid_res["id"],
+            ),
+            principal=clinic_admin_principal,
+        )
+    assert over_exc.value.status_code == 400
+
+    # 7. Record final ₹300.00 -> Fully Reimbursed, ₹0.00 pending
+    rec2 = await record_claim_reimbursement(
+        claim_id=claim_id,
+        payload=RecordReimbursementRequest(
+            reimbursement_amount="300.00",
+            reimbursement_date="2026-12-02",
+            payment_reference="UTR-550-PART-2",
+            payment_method="direct_bank_transfer",
+            supporting_evidence_id=evid_res["id"],
+            notes="Final balance settled",
+        ),
+        principal=clinic_admin_principal,
+    )
+    assert rec2["reimbursement_status"] == "fully_reimbursed"
+    assert rec2["is_fully_reimbursed"] is True
+    assert rec2["pending_reimbursement_amount"] == "0.00"
+
+    summary_end = await get_clinic_admin_claim_reimbursements(
+        claim_id=claim_id,
+        principal=clinic_admin_principal,
+    )
+    assert summary_end["pending_balance_paise"] == 0
+    assert summary_end["reimbursed_amount_paise"] == 55000
+    assert summary_end["reimbursement_status"] == "fully_reimbursed"
+    assert summary_end["reimbursement_status_label"] == "Fully Reimbursed"
+
 
