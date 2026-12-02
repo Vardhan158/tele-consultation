@@ -1163,6 +1163,84 @@ export const insuranceApi = {
     apiRequest(`/clinic-admin/insurance/claims/${claimId}/reimbursements`),
   getPatientClaimReimbursements: (claimId) =>
     apiRequest(`/patient/insurance/claims/${claimId}/reimbursements`),
+  fetchPatientReimbursementEvidenceBlob: async (
+    claimId,
+    evidenceId,
+    previewUrl = null,
+  ) => {
+    const rawPath = previewUrl
+      ? previewUrl.startsWith("/api/v1")
+        ? previewUrl
+        : previewUrl.replace(/^\/api(?=\/)/, "")
+      : `/patient/insurance/claims/${encodeURIComponent(claimId)}/reimbursement-evidence/${encodeURIComponent(evidenceId)}/preview`;
+    const fullUrl = rawPath.startsWith("http")
+      ? rawPath
+      : `${API_BASE_URL}${rawPath}`;
+    const res = await fetch(fullUrl, { credentials: "include" });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(
+        errJson.detail ||
+          `Failed to load settlement evidence preview (${res.status})`,
+      );
+    }
+    const rawType = (
+      res.headers.get("content-type") || "application/octet-stream"
+    ).toLowerCase();
+    if (rawType.includes("text/html")) {
+      throw new Error(
+        "Unexpected HTML response when loading settlement evidence preview.",
+      );
+    }
+    const contentType = rawType === "image/jpg" ? "image/jpeg" : rawType;
+    const blob = await res.blob();
+    const objectUrl = window.URL.createObjectURL(blob);
+    return { objectUrl, contentType };
+  },
+  downloadPatientReimbursementEvidence: async (
+    claimId,
+    evidenceId,
+    fileName = null,
+    downloadUrl = null,
+  ) => {
+    const rawPath = downloadUrl
+      ? downloadUrl.startsWith("/api/v1")
+        ? downloadUrl
+        : downloadUrl.replace(/^\/api(?=\/)/, "")
+      : `/patient/insurance/claims/${encodeURIComponent(claimId)}/reimbursement-evidence/${encodeURIComponent(evidenceId)}/download`;
+    const fullUrl = rawPath.startsWith("http")
+      ? rawPath
+      : `${API_BASE_URL}${rawPath}`;
+    const res = await fetch(fullUrl, { credentials: "include" });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(
+        errJson.detail ||
+          `Failed to download settlement evidence (${res.status})`,
+      );
+    }
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/html")) {
+      throw new Error(
+        "Unexpected HTML response when downloading settlement evidence.",
+      );
+    }
+    const disposition = res.headers.get("content-disposition") || "";
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+    const resolvedName =
+      fileName ||
+      (match ? decodeURIComponent(match[1].trim()) : null) ||
+      `reimbursement-evidence-${evidenceId}.pdf`;
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = resolvedName;
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(link);
+  },
   fetchReimbursementEvidenceBlob: async (claimId, evidenceId, previewUrl = null) => {
     const rawPath = previewUrl
       ? (previewUrl.startsWith("/api/v1") ? previewUrl : previewUrl.replace(/^\/api(?=\/)/, ""))

@@ -137,8 +137,11 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [viewingPolicy, setViewingPolicy] = useState(null);
   const [editingPolicy, setEditingPolicy] = useState(null);
-  const [previewDoc, setPreviewDoc] = useState(null); // { id, name, url, type }
+  const [previewDoc, setPreviewDoc] = useState(null); // { id, name, url, contentType, isReimbursementEvidence, claimId, downloadUrl }
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewLoadingDocId, setPreviewLoadingDocId] = useState(null);
+  const [downloadingDocId, setDownloadingDocId] = useState(null);
+  const [reimbursementDocError, setReimbursementDocError] = useState("");
 
   // Toast state
   const [toast, setToast] = useState({ message: "", type: "info" }); // "success" | "error" | "info"
@@ -244,6 +247,7 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
       insuranceApi
         .getPatientClaimDetail(navParams.claimId)
         .then((detail) => {
+          setReimbursementDocError("");
           setViewingClaim(detail);
           setClaimPreflight(null);
           if (detail?.appointment_id) {
@@ -545,35 +549,131 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
     }
   };
 
-  // Handle Secure Document Preview
+  // Handle Secure Document Preview (Policy & General Documents)
   const handlePreviewDocument = async (doc) => {
     if (!doc || !doc.id) return;
     setPreviewLoading(true);
+    setPreviewLoadingDocId(doc.id);
     try {
       const { objectUrl, contentType } =
         await insuranceApi.fetchDocumentPreviewBlob(doc.id);
+      if (previewDoc?.url) {
+        window.URL.revokeObjectURL(previewDoc.url);
+      }
       setPreviewDoc({
         id: doc.id,
         name: doc.file_name,
         url: objectUrl,
         contentType,
         sizeBytes: doc.size_bytes,
+        isReimbursementEvidence: false,
       });
     } catch (err) {
       showToast(err.message || "Unable to load document preview.", "error");
     } finally {
       setPreviewLoading(false);
+      setPreviewLoadingDocId(null);
     }
   };
 
-  // Handle Secure Document Download
+  // Handle Secure Document Download (Policy & General Documents)
   const handleDownloadDocument = async (doc) => {
     if (!doc || !doc.id) return;
+    setDownloadingDocId(doc.id);
     try {
       showToast(`Downloading "${doc.file_name}"...`, "info");
       await insuranceApi.downloadDocument(doc.id, doc.file_name);
     } catch (err) {
       showToast(err.message || "Download failed. Please retry.", "error");
+    } finally {
+      setDownloadingDocId(null);
+    }
+  };
+
+  // Handle Secure Settlement Evidence Preview (Reimbursement Transactions)
+  const handlePreviewReimbursementEvidence = async (claimId, tx) => {
+    const evidenceDocId = tx?.supporting_evidence_id || tx?.evidence_doc_id;
+    const evidenceDocName =
+      tx?.supporting_evidence_name ||
+      tx?.evidence_file_name ||
+      "Settlement_Evidence.pdf";
+    const loadKey = tx?.id || evidenceDocId;
+    setReimbursementDocError("");
+    if (!claimId || !evidenceDocId) {
+      const msg =
+        "Settlement evidence document ID is unavailable for this transaction.";
+      setReimbursementDocError(msg);
+      showToast(msg, "error");
+      return;
+    }
+
+    setPreviewLoading(true);
+    setPreviewLoadingDocId(loadKey);
+    try {
+      const { objectUrl, contentType } =
+        await insuranceApi.fetchPatientReimbursementEvidenceBlob(
+          claimId,
+          evidenceDocId,
+          tx?.supporting_evidence_preview_url || null,
+        );
+      if (previewDoc?.url) {
+        window.URL.revokeObjectURL(previewDoc.url);
+      }
+      setPreviewDoc({
+        id: evidenceDocId,
+        claimId,
+        isReimbursementEvidence: true,
+        previewUrl: tx?.supporting_evidence_preview_url || null,
+        downloadUrl:
+          tx?.supporting_evidence_url || tx?.evidence_url || null,
+        name: evidenceDocName,
+        url: objectUrl,
+        contentType,
+      });
+    } catch (err) {
+      const msg =
+        err.message || "Unable to load settlement evidence preview.";
+      setReimbursementDocError(msg);
+      showToast(msg, "error");
+    } finally {
+      setPreviewLoading(false);
+      setPreviewLoadingDocId(null);
+    }
+  };
+
+  // Handle Secure Settlement Evidence Download (Reimbursement Transactions)
+  const handleDownloadReimbursementEvidence = async (claimId, tx) => {
+    const evidenceDocId = tx?.supporting_evidence_id || tx?.evidence_doc_id;
+    const evidenceDocName =
+      tx?.supporting_evidence_name ||
+      tx?.evidence_file_name ||
+      "Settlement_Evidence.pdf";
+    const loadKey = tx?.id || evidenceDocId;
+    setReimbursementDocError("");
+    if (!claimId || !evidenceDocId) {
+      const msg =
+        "Settlement evidence document ID is unavailable for this transaction.";
+      setReimbursementDocError(msg);
+      showToast(msg, "error");
+      return;
+    }
+
+    setDownloadingDocId(loadKey);
+    try {
+      showToast(`Downloading "${evidenceDocName}"...`, "info");
+      await insuranceApi.downloadPatientReimbursementEvidence(
+        claimId,
+        evidenceDocId,
+        evidenceDocName,
+        tx?.supporting_evidence_url || tx?.evidence_url || null,
+      );
+    } catch (err) {
+      const msg =
+        err.message || "Failed to download settlement evidence. Please retry.";
+      setReimbursementDocError(msg);
+      showToast(msg, "error");
+    } finally {
+      setDownloadingDocId(null);
     }
   };
 
@@ -1139,6 +1239,7 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                 await insuranceApi.getPatientClaimDetail(
                                   claim.id,
                                 );
+                              setReimbursementDocError("");
                               setViewingClaim(detail);
                               setClaimPreflight(null);
                               if (detail?.appointment_id) {
@@ -2293,110 +2394,7 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 4: DOCUMENT PREVIEW MODAL                                           */}
-      {/* ========================================================================= */}
-      {previewDoc && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-zinc-200 overflow-hidden my-6 flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-200">
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="material-symbols-outlined text-[#185A4D] text-xl shrink-0">
-                  {previewDoc.contentType?.includes("pdf")
-                    ? "picture_as_pdf"
-                    : "image"}
-                </span>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-zinc-900 truncate">
-                    {previewDoc.name}
-                  </h3>
-                  <p className="text-[11px] text-zinc-500">
-                    Secure In-Memory Preview &bull; {previewDoc.contentType}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleDownloadDocument({
-                      id: previewDoc.id,
-                      file_name: previewDoc.name,
-                    })
-                  }
-                  className="px-3 py-1.5 text-xs font-semibold text-[#185A4D] bg-[#F0F5F7] rounded-lg hover:bg-[#e0ecef] transition flex items-center gap-1 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-sm">
-                    download
-                  </span>
-                  <span>Download</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClosePreview}
-                  className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-lg">
-                    close
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Viewer Content */}
-            <div className="p-4 overflow-auto flex-1 bg-zinc-900/5 flex items-center justify-center min-h-[350px]">
-              {previewDoc.contentType?.includes("image") ? (
-                <img
-                  src={previewDoc.url}
-                  alt={previewDoc.name}
-                  className="max-h-[70vh] max-w-full rounded-lg object-contain shadow-md"
-                />
-              ) : previewDoc.contentType?.includes("pdf") ? (
-                <iframe
-                  src={previewDoc.url}
-                  title={previewDoc.name}
-                  className="w-full h-[65vh] rounded-lg border border-zinc-200 bg-white"
-                />
-              ) : (
-                <div className="text-center p-8 space-y-3">
-                  <span className="material-symbols-outlined text-zinc-400 text-4xl">
-                    draft
-                  </span>
-                  <p className="text-xs text-zinc-600 font-medium">
-                    Inline preview not supported for this format.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleDownloadDocument({
-                        id: previewDoc.id,
-                        file_name: previewDoc.name,
-                      })
-                    }
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#185A4D] rounded-xl hover:bg-[#13493E] transition cursor-pointer"
-                  >
-                    Download to View
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="px-6 py-3 bg-zinc-50 border-t border-zinc-200 text-right shrink-0">
-              <button
-                type="button"
-                onClick={handleClosePreview}
-                className="px-4 py-1.5 text-xs font-semibold text-zinc-700 bg-zinc-200/80 hover:bg-zinc-300 rounded-xl transition cursor-pointer"
-              >
-                Close Preview
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODAL 5: CLAIM DETAILS & STATUS TIMELINE MODAL (CHECKPOINTS 7, 8, 9)     */}
+      {/* MODAL 5: CLAIM DETAILS & STATUS TIMELINE MODAL                            */}
       {/* ========================================================================= */}
       {viewingClaim &&
         (() => {
@@ -2444,7 +2442,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setViewingClaim(null)}
+                    onClick={() => {
+                      setReimbursementDocError("");
+                      setViewingClaim(null);
+                    }}
                     className="text-zinc-400 hover:text-zinc-600 p-1.5 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-lg">
@@ -3242,6 +3243,26 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                           </span>
                         </div>
 
+                        {reimbursementDocError && (
+                          <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700 flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-medium">
+                              <span className="material-symbols-outlined text-sm shrink-0">
+                                error
+                              </span>
+                              <span>{reimbursementDocError}</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setReimbursementDocError("")}
+                              className="text-red-500 hover:text-red-800 cursor-pointer shrink-0"
+                            >
+                              <span className="material-symbols-outlined text-sm">
+                                close
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
                         {viewingClaim.reimbursements &&
                         viewingClaim.reimbursements.length > 0 ? (
                           <div className="space-y-2">
@@ -3251,9 +3272,12 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                               const evidenceDocName =
                                 tx.supporting_evidence_name ||
                                 tx.evidence_file_name ||
-                                "Reimbursement_Evidence.pdf";
-                              const evidenceUrl =
-                                tx.supporting_evidence_url || tx.evidence_url;
+                                "Settlement_Evidence.pdf";
+                              const txLoadKey = tx.id || evidenceDocId;
+                              const isPreviewLoading =
+                                previewLoadingDocId === txLoadKey;
+                              const isDownloading =
+                                downloadingDocId === txLoadKey;
                               return (
                                 <div
                                   key={tx.id}
@@ -3301,52 +3325,54 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                   </div>
 
                                   <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                                    {evidenceDocId && (
+                                    {evidenceDocId ? (
                                       <>
                                         <button
                                           type="button"
+                                          disabled={isPreviewLoading}
                                           onClick={() =>
-                                            handlePreviewDocument({
-                                              id: evidenceDocId,
-                                              file_name: evidenceDocName,
-                                            })
+                                            handlePreviewReimbursementEvidence(
+                                              viewingClaim.id,
+                                              tx,
+                                            )
                                           }
-                                          className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
+                                          title={`Preview ${evidenceDocName}`}
+                                          className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 disabled:opacity-60 disabled:cursor-wait rounded-lg border border-teal-200 flex items-center gap-1 transition cursor-pointer"
                                         >
                                           <span className="material-symbols-outlined text-xs">
-                                            visibility
+                                            {isPreviewLoading
+                                              ? "hourglass_top"
+                                              : "visibility"}
                                           </span>
-                                          <span>Preview</span>
+                                          <span>
+                                            {isPreviewLoading
+                                              ? "Loading..."
+                                              : "Preview"}
+                                          </span>
                                         </button>
                                         <button
                                           type="button"
+                                          disabled={isDownloading}
                                           onClick={() =>
-                                            handleDownloadDocument({
-                                              id: evidenceDocId,
-                                              file_name: evidenceDocName,
-                                            })
+                                            handleDownloadReimbursementEvidence(
+                                              viewingClaim.id,
+                                              tx,
+                                            )
                                           }
-                                          className="p-1 text-teal-700 hover:text-teal-950 rounded-lg hover:bg-teal-100 transition cursor-pointer"
-                                          title="Download Evidence"
+                                          className="p-1 text-teal-700 hover:text-teal-950 disabled:opacity-60 disabled:cursor-wait rounded-lg hover:bg-teal-100 transition cursor-pointer"
+                                          title={`Download ${evidenceDocName}`}
                                         >
                                           <span className="material-symbols-outlined text-sm">
-                                            download
+                                            {isDownloading
+                                              ? "hourglass_top"
+                                              : "download"}
                                           </span>
                                         </button>
                                       </>
-                                    )}
-                                    {!evidenceDocId && evidenceUrl && (
-                                      <a
-                                        href={evidenceUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 flex items-center gap-1 transition"
-                                      >
-                                        <span className="material-symbols-outlined text-xs">
-                                          attach_file
-                                        </span>
-                                        <span>Evidence</span>
-                                      </a>
+                                    ) : (
+                                      <span className="text-[10px] text-zinc-400 italic">
+                                        Evidence unavailable
+                                      </span>
                                     )}
                                   </div>
                                 </div>
@@ -3518,7 +3544,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                 <div className="flex items-center justify-end px-6 py-3 border-t border-zinc-200 bg-zinc-50/80 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setViewingClaim(null)}
+                    onClick={() => {
+                      setReimbursementDocError("");
+                      setViewingClaim(null);
+                    }}
                     className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] rounded-xl shadow-xs transition cursor-pointer"
                   >
                     Close
@@ -3528,6 +3557,135 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
             </div>
           );
         })()}
+
+      {/* ========================================================================= */}
+      {/* MODAL 4: DOCUMENT PREVIEW MODAL (z-[60] ABOVE CLAIM & POLICY MODALS)      */}
+      {/* ========================================================================= */}
+      {previewDoc && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-zinc-200 overflow-hidden my-6 flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/80 shrink-0 gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-[#185A4D] text-xl shrink-0">
+                  {previewDoc.contentType?.includes("pdf")
+                    ? "picture_as_pdf"
+                    : "image"}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-zinc-900 truncate">
+                    {previewDoc.name}
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Secure In-Memory Preview &bull; {previewDoc.contentType}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={
+                    downloadingDocId === previewDoc.id ||
+                    downloadingDocId != null
+                  }
+                  onClick={() =>
+                    previewDoc.isReimbursementEvidence
+                      ? handleDownloadReimbursementEvidence(
+                          previewDoc.claimId,
+                          {
+                            id: previewDoc.id,
+                            supporting_evidence_id: previewDoc.id,
+                            supporting_evidence_name: previewDoc.name,
+                            supporting_evidence_url: previewDoc.downloadUrl,
+                          },
+                        )
+                      : handleDownloadDocument({
+                          id: previewDoc.id,
+                          file_name: previewDoc.name,
+                        })
+                  }
+                  className="px-3 py-1.5 text-xs font-semibold text-[#185A4D] bg-[#F0F5F7] rounded-lg hover:bg-[#e0ecef] disabled:opacity-60 transition flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-sm">
+                    {downloadingDocId ? "hourglass_top" : "download"}
+                  </span>
+                  <span>
+                    {downloadingDocId ? "Downloading..." : "Download"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClosePreview}
+                  className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg">
+                    close
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Viewer Content */}
+            <div className="p-4 overflow-auto flex-1 bg-zinc-900/5 flex items-center justify-center min-h-[350px]">
+              {previewDoc.contentType?.includes("image") ? (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.name}
+                  className="max-h-[70vh] max-w-full rounded-lg object-contain shadow-md"
+                />
+              ) : previewDoc.contentType?.includes("pdf") ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.name}
+                  className="w-full h-[65vh] rounded-lg border border-zinc-200 bg-white"
+                />
+              ) : (
+                <div className="text-center p-8 space-y-3">
+                  <span className="material-symbols-outlined text-zinc-400 text-4xl">
+                    draft
+                  </span>
+                  <p className="text-xs text-zinc-600 font-medium">
+                    Inline preview not supported for this format.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      previewDoc.isReimbursementEvidence
+                        ? handleDownloadReimbursementEvidence(
+                            previewDoc.claimId,
+                            {
+                              id: previewDoc.id,
+                              supporting_evidence_id: previewDoc.id,
+                              supporting_evidence_name: previewDoc.name,
+                              supporting_evidence_url: previewDoc.downloadUrl,
+                            },
+                          )
+                        : handleDownloadDocument({
+                            id: previewDoc.id,
+                            file_name: previewDoc.name,
+                          })
+                    }
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#185A4D] rounded-xl hover:bg-[#13493E] transition cursor-pointer"
+                  >
+                    Download to View
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-3 bg-zinc-50 border-t border-zinc-200 text-right shrink-0">
+              <button
+                type="button"
+                onClick={handleClosePreview}
+                className="px-4 py-1.5 text-xs font-semibold text-zinc-700 bg-zinc-200/80 hover:bg-zinc-300 rounded-xl transition cursor-pointer"
+              >
+                Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
