@@ -107,10 +107,9 @@ texture, and the paper feed and pickup use absolute scroll progress.
 
 The travel chapter uses the free Hosted 3D Jutsu asset project
 https://higgsfield.ai/3d-jutsu/e8e47d07-f8d2-4ad4-a57f-aedf2d38888b.
-The Meshopt GLB preserves separate pivots for the driver door and four wheels.
-The patient uses the existing rig and walk clip and carries the existing paper.
-The route follows the front entrance to the car, then tracks the car along the
-street to its parking bay. That asset contains the exterior only.
+The street asset is separate from `journey-suv.glb`, which contains the cabin,
+four door pivots, four wheel pivots, and two steering-wheel grip anchors. The
+companion carries the prescription from the entrance and drives to the pharmacy.
 
 The next chapter uses the free Hosted 3D Jutsu pharmacy interior and bag at
 https://higgsfield.ai/3d-jutsu/9a1082d6-b30a-4a31-bb54-d40c75e610ca.
@@ -120,11 +119,17 @@ of the CC0 Grab3D rig already used for the consultation. The paper and bag are
 passed by scroll-driven poses. The drive and walk back reuse the existing car and
 patient, ending inside the existing living room.
 
-The finale adds the water cup and care-plan card from the free Hosted 3D Jutsu
+The finale adds the care-plan card from the free Hosted 3D Jutsu
 project https://higgsfield.ai/3d-jutsu/40753ced-5823-4854-ac3c-184d7cadcb15.
+The separate `water-glass.glb` contains a thick-walled glass and its liquid mesh.
 The scroll samples drive bag placement, water, rest, time-of-day lighting and the
 garden pullback on the original Canvas. The end-card link uses the existing
 Find Doctors route and remains available in reduced-motion mode.
+
+The SUV, water glass, and `medicine-packages.glb` are native Blender geometry.
+Run `blender -b --python scripts/house/build-journey-props.py` from the frontend
+directory to regenerate all three standalone GLBs. The packages contain
+separately movable cartons and a blister tray with linked cavity meshes.
 
 ## Character motion calibration
 

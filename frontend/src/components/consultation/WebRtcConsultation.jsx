@@ -13,6 +13,7 @@ import {
   patientApi,
 } from "../../lib/api";
 import InCallChat from "./InCallChat";
+import MobileCallView from "./MobileCallView";
 import TeleconsentModal from "./TeleconsentModal";
 
 const fallbackIceServers = [
@@ -37,6 +38,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
     role = "patient",
     onEnded,
     onPrescriptionPublished,
+    mobile = false,
   },
   ref,
 ) {
@@ -705,6 +707,43 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
     onEnded?.();
   };
 
+  const retryMedia = (audioOnly) => {
+    setError("");
+    setStatus("connecting");
+    startRef.current?.(audioOnly);
+  };
+
+  const toggleChat = () => {
+    setShowChat(!showChat);
+    if (!showChat) setUnreadCount(0);
+  };
+
+  if (mobile) {
+    return (
+      <MobileCallView
+        appointmentId={appointmentId}
+        localVideo={localVideo}
+        remoteVideo={remoteVideo}
+        remoteMedia={remoteMedia}
+        status={status}
+        error={error}
+        hasStream={hasStream}
+        hasCameraTrack={Boolean(streamRef.current?.getVideoTracks().length)}
+        muted={muted}
+        cameraOff={cameraOff}
+        audioOnlyAvailable={audioOnlyAvailable}
+        retryMedia={retryMedia}
+        toggleTrack={toggleTrack}
+        showChat={showChat}
+        toggleChat={toggleChat}
+        closeChat={() => setShowChat(false)}
+        unreadCount={unreadCount}
+        socket={socketRef.current}
+        end={end}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4 font-sans text-[#162623]">
       {/* Top Live Status Bar */}
@@ -947,22 +986,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => {
-                setError("");
-                setStatus("connecting");
-                startRef.current?.(false);
-              }}
+              onClick={() => retryMedia(false)}
               className="rounded-xl border border-[#25836F] px-4 py-2 text-xs font-bold text-[#25836F]"
             >
               Retry Camera
             </button>
             <button
               type="button"
-              onClick={() => {
-                setError("");
-                setStatus("connecting");
-                startRef.current?.(true);
-              }}
+              onClick={() => retryMedia(true)}
               className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white"
             >
               Continue audio only
@@ -1000,10 +1031,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
 
           <button
             type="button"
-            onClick={() => {
-              setShowChat(!showChat);
-              if (!showChat) setUnreadCount(0);
-            }}
+            onClick={toggleChat}
             className={`relative px-4 py-2 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer flex items-center gap-1.5 ${
               showChat
                 ? "bg-[#25836F] text-white"

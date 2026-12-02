@@ -25,7 +25,6 @@ import {
 } from "./travelTimeline";
 import {
   homeEntry,
-  bagCounter,
   counterPaper,
   pharmacyFrame,
   pharmacyProgress,
@@ -545,7 +544,7 @@ function poseFingers(rig, side, amount, pinch = false) {
   }
 }
 
-// All transfer targets are in sedan coordinates (+X forward, driver on -Z).
+// All transfer targets are in vehicle coordinates (+X forward, driver on -Z).
 // Sample the same poses in reverse for an exit, including after the car turns.
 function cabinTransfer(
   actor,
@@ -645,6 +644,21 @@ function pullDoor(scene, rig, scratch, contact, transfer) {
   }
 }
 
+function gripSteering(scene, rig, scratch, amount) {
+  if (amount <= 0) return;
+  scratch.pole.set(0, -1, 0);
+  for (const [index, name, arm] of [
+    [0, "SteeringGripLeft", rig.left],
+    [1, "SteeringGripRight", rig.right],
+  ]) {
+    const anchor = scene.getObjectByName(name);
+    if (!anchor) continue;
+    anchor.getWorldPosition(scratch.hand);
+    reach(arm, scratch.hand, scratch.pole, amount);
+    poseFingers(rig, index, 0.66 * amount);
+  }
+}
+
 function pharmacyPose(t, actor, rig, scratch, scene) {
   const state = pharmacyFrame(t);
   const motion = samplePharmacyPatient(
@@ -715,6 +729,12 @@ function pharmacyPose(t, actor, rig, scratch, scene) {
       (1 - MathUtils.smoothstep(t, 0.9, 0.908)),
   );
   pullDoor(scene, rig, scratch, doorContact, transfer);
+  if (t < 0.055 || (t >= 0.611 && t < 0.898)) {
+    gripSteering(
+      scene, rig, scratch,
+      MathUtils.smoothstep(transfer, 0.84, 1) * (1 - doorContact),
+    );
+  }
   if (t > 0.95) {
     const grip = homeEntry(t).grip;
     const pull = scene.getObjectByName("EntranceDoor_Handle");
@@ -904,7 +924,7 @@ function finalePose(t, actor, rig, scratch, scene) {
   if (cup && holdCup > 0) {
     // Lip landmark in the exported head bone's centimetre coordinates.
     rig.head.rotateX(0.045 * sip - 0.18 * state.drinkTilt);
-    rig.head.localToWorld(scratch.hand.set(0.49, 8.62, 12.44));
+    rig.head.localToWorld(scratch.hand.set(0.49, 8.62, 10.6));
     const pitch = -0.64 * state.drinkTilt;
     cup.rotation.set(0, motion.heading, 0);
     cup.rotateX(pitch);
@@ -1067,7 +1087,7 @@ function makePatientRig(scene, animations) {
 
 export default function PatientScene({ controller, finaleController, chair }) {
   const { scene, animations } = useGLTF(
-    "/assets/house/elderly_patient.glb?v=3",
+    "/assets/house/elderly_patient.glb?v=4",
     false,
   );
   const { scene: laptopSource } = useGLTF(
@@ -1489,6 +1509,10 @@ export default function PatientScene({ controller, finaleController, chair }) {
         gripPrescription(sheet, companionRig.left, -1, scratch.pole, grasp);
       }
       pullDoor(world, companionRig, scratch, contact, delivery.enter);
+      gripSteering(
+        world, companionRig, scratch,
+        MathUtils.smoothstep(delivery.enter, 0.84, 1) * (1 - contact),
+      );
       updatePatientShadow(gl, companionRig, helper, finaleController.progress);
     }
     updatePatientShadow(gl, rig, actor, finaleController.progress);
