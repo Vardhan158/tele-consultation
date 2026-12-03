@@ -20,19 +20,26 @@ export default function PaymentOversightTab() {
   );
   const [refunding, setRefunding] = useState(false);
 
-  // Section 194J Statutory Payout Ledger State
+  // Doctor Earnings, TDS & Payout Ledger State
   const [viewMode, setViewMode] = useState("transactions"); // "transactions" | "section_194j"
   const [payoutLedgerData, setPayoutLedgerData] = useState(null);
   const [loadingLedger, setLoadingLedger] = useState(false);
+  const [ledgerFy, setLedgerFy] = useState("all");
+  const [ledgerDoctor, setLedgerDoctor] = useState("all");
+  const [ledgerRange, setLedgerRange] = useState("all");
 
   const loadPayoutLedger = () => {
     setLoadingLedger(true);
     adminApi
-      .payoutLedger()
+      .payoutLedger({
+        financial_year: ledgerFy,
+        doctor_id: ledgerDoctor,
+        time_range: ledgerRange,
+      })
       .then((data) => setPayoutLedgerData(data))
       .catch((err) => {
         showToast(
-          err.message || "Failed to load Section 194J payout ledger.",
+          err.message || "Failed to load doctor earnings & payout ledger.",
           "error",
         );
       })
@@ -43,7 +50,7 @@ export default function PaymentOversightTab() {
     if (viewMode === "section_194j") {
       loadPayoutLedger();
     }
-  }, [viewMode]);
+  }, [viewMode, ledgerFy, ledgerDoctor, ledgerRange]);
 
   const loadPayments = () => {
     setLoading(true);
@@ -199,12 +206,12 @@ export default function PaymentOversightTab() {
           </span>
           <h1 className="text-2xl font-bold text-[#162623]">
             {viewMode === "section_194j"
-              ? "Section 194J 10% TDS Ledger & Clinician Payouts"
+              ? "Doctor Earnings, TDS & Payout Ledger"
               : "Financial Transactions, Razorpay Receipts & Refunds"}
           </h1>
           <p className="text-xs text-[#577877]">
             {viewMode === "section_194j"
-              ? "Reconciled statutory tax deduction ledger under Section 194J of the Indian Income Tax Act for quarterly Form 26Q filing."
+              ? "Settlement-ready earnings from completed consultations with verified payments, configured commercial terms, validated TDS rules, and actual payout tracking."
               : "Monitor gateway transactions, view receipts, handle failed payments, and process refunds."}
           </p>
         </div>
@@ -222,66 +229,43 @@ export default function PaymentOversightTab() {
             </button>
           ) : (
             <button
-              onClick={() => {
+              onClick={async () => {
                 if (!payoutLedgerData?.entries?.length) return;
-                const rows = [
-                  [
-                    "Ledger ID",
-                    "Financial Year",
-                    "Doctor Name",
-                    "Appointment ID",
-                    "Gross Fee (INR)",
-                    "Platform Cut (INR)",
-                    "TDS Rate (%)",
-                    "TDS Withheld (INR)",
-                    "Net Payable (INR)",
-                    "Status",
-                    "Date",
-                  ],
-                  ...payoutLedgerData.entries.map((e) => [
-                    e.id,
-                    e.financial_year,
-                    e.doctor_name,
-                    e.appointment_id,
-                    e.gross_amount_inr,
-                    e.platform_fee_inr ?? e.platform_commission_inr ?? 0,
-                    e.tds_rate_percent ?? 10,
-                    e.tds_withheld_inr,
-                    e.net_payable_inr,
-                    e.status,
-                    e.created_at || "",
-                  ]),
-                ];
-                const escapeCell = (val) =>
-                  `"${String(val ?? "").replace(/"/g, '""')}"`;
-                const csvString = rows
-                  .map((r) => r.map(escapeCell).join(","))
-                  .join("\n");
-                const blob = new Blob(["\uFEFF" + csvString], {
-                  type: "text/csv;charset=utf-8;",
-                });
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement("a");
-                link.setAttribute("href", url);
-                link.setAttribute(
-                  "download",
-                  `section_194j_tds_ledger_${Date.now()}.csv`,
-                );
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                URL.revokeObjectURL(url);
-                showToast(
-                  "Section 194J Tax Ledger CSV exported successfully.",
-                  "success",
-                );
+                try {
+                  const blob = await adminApi.exportPayoutLedgerCsv({
+                    financial_year: ledgerFy,
+                    doctor_id: ledgerDoctor,
+                    time_range: ledgerRange,
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.setAttribute("href", url);
+                  link.setAttribute(
+                    "download",
+                    `doctor_earnings_tds_payout_ledger_${payoutLedgerData?.financial_year || "all"}_${Date.now()}.csv`,
+                  );
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                  URL.revokeObjectURL(url);
+                  showToast(
+                    "Verified Payout & TDS Ledger CSV exported successfully.",
+                    "success",
+                  );
+                } catch (err) {
+                  showToast(
+                    err.message || "Failed to export payout ledger CSV.",
+                    "error",
+                  );
+                }
               }}
-              className="btn-primary !px-3.5 !py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              disabled={!payoutLedgerData?.entries?.length}
+              className="btn-primary !px-3.5 !py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-sm">
                 file_download
               </span>
-              Export Form 26Q CSV
+              Export Payout &amp; TDS CSV
             </button>
           )}
         </div>
@@ -316,20 +300,92 @@ export default function PaymentOversightTab() {
           <span className="material-symbols-outlined text-sm">
             account_balance
           </span>
-          <span>Section 194J 10% TDS Ledger</span>
+          <span>Doctor Earnings &amp; TDS Ledger</span>
           <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-            Form 26Q Ready
+            {payoutLedgerData?.financial_year
+              ? `FY ${payoutLedgerData.financial_year}`
+              : "Verified Only"}
           </span>
         </button>
       </div>
 
       {viewMode === "section_194j" ? (
         <div className="space-y-6">
-          {/* Statutory Stat Cards */}
+          {/* Ledger Filters */}
+          <div className="care-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Financial Year"
+                value={ledgerFy}
+                onChange={(e) => setLedgerFy(e.target.value)}
+                className="rounded-lg border border-[#577877]/25 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#162623] outline-none cursor-pointer"
+              >
+                <option value="all">All Financial Years</option>
+                {(payoutLedgerData?.available_financial_years || []).map((fy) => (
+                  <option key={fy} value={fy}>
+                    FY {fy}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by Doctor"
+                value={ledgerDoctor}
+                onChange={(e) => setLedgerDoctor(e.target.value)}
+                className="rounded-lg border border-[#577877]/25 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#162623] outline-none cursor-pointer"
+              >
+                <option value="all">All Doctors</option>
+                {[
+                  ...new Map(
+                    (payoutLedgerData?.doctor_fy_summaries || []).map((d) => [
+                      d.doctor_id,
+                      d.doctor_name,
+                    ]),
+                  ).entries(),
+                ].map(([did, dname]) => (
+                  <option key={did} value={did}>
+                    {dname}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Ledger Time Range"
+                value={ledgerRange}
+                onChange={(e) => setLedgerRange(e.target.value)}
+                className="rounded-lg border border-[#577877]/25 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#162623] outline-none cursor-pointer"
+              >
+                <option value="all">All Time</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="90d">Last 90 Days</option>
+                <option value="ytd">Year to Date</option>
+              </select>
+            </div>
+
+            <div className="text-[11px] text-[#577877] flex flex-wrap items-center gap-3">
+              <span>
+                Section 194J FY Threshold:{" "}
+                <strong className="text-[#162623]">
+                  ₹{(payoutLedgerData?.tds_threshold_inr ?? 50000).toLocaleString("en-IN")}
+                </strong>
+              </span>
+              <span>
+                Clinic TAN:{" "}
+                <strong className={payoutLedgerData?.clinic_tan_valid ? "text-emerald-800" : "text-amber-800"}>
+                  {payoutLedgerData?.clinic_tan_valid
+                    ? payoutLedgerData.clinic_tan_masked
+                    : "Not configured"}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {/* Earnings, Commission, TDS & Payout KPI Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
             <div className="p-4 rounded-xl bg-white border border-[#577877]/15 shadow-xs space-y-1">
               <span className="text-[#577877] font-medium block">
-                Total Consultation Volume
+                Completed Verified Gross
               </span>
               <span className="text-xl font-bold text-[#162623] block">
                 ₹
@@ -339,13 +395,14 @@ export default function PaymentOversightTab() {
                 )}
               </span>
               <span className="text-[10px] text-[#577877]">
-                FY {payoutLedgerData?.financial_year || "2026-2027"}
+                {payoutLedgerData?.total_transactions || 0} completed visits · FY{" "}
+                {payoutLedgerData?.financial_year || payoutLedgerData?.current_financial_year || "Current"}
               </span>
             </div>
 
             <div className="p-4 rounded-xl bg-white border border-[#577877]/15 shadow-xs space-y-1">
               <span className="text-[#577877] font-medium block">
-                Platform Commission (15%)
+                Configured Commission ({payoutLedgerData?.effective_commission_percent ?? 0}%)
               </span>
               <span className="text-xl font-bold text-[#25836F] block">
                 ₹
@@ -353,15 +410,15 @@ export default function PaymentOversightTab() {
                   payoutLedgerData?.total_platform_commission_inr || 0
                 ).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
               </span>
-              <span className="text-[10px] text-[#577877]">
-                Clinic net software margin
+              <span className="text-[10px] text-[#577877] line-clamp-1" title={payoutLedgerData?.commercial_terms_summary}>
+                {payoutLedgerData?.commercial_terms_summary || "From configured commercial terms"}
               </span>
             </div>
 
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 shadow-xs space-y-1">
               <span className="text-amber-800 font-bold block flex items-center gap-1">
                 <span className="material-symbols-outlined text-xs">gavel</span>
-                TDS Section 194J (10%)
+                Applicable TDS Withheld ({payoutLedgerData?.effective_tds_percent ?? 0}%)
               </span>
               <span className="text-xl font-bold text-amber-900 block">
                 ₹
@@ -371,28 +428,131 @@ export default function PaymentOversightTab() {
                 )}
               </span>
               <span className="text-[10px] text-amber-700">
-                Statutory Tax Payable to Govt
+                Taxable: ₹{(payoutLedgerData?.total_taxable_amount_inr || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
               </span>
             </div>
 
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 shadow-xs space-y-1">
               <span className="text-emerald-800 font-bold block">
-                Net Clinician Payable
+                Settlement-Ready Net Payable
               </span>
               <span className="text-xl font-bold text-emerald-900 block">
                 ₹
-                {(payoutLedgerData?.total_net_payable_inr || 0).toLocaleString(
+                {(payoutLedgerData?.settlement_ready_net_inr ?? payoutLedgerData?.total_net_payable_inr ?? 0).toLocaleString(
                   "en-IN",
                   { minimumFractionDigits: 2 },
                 )}
               </span>
               <span className="text-[10px] text-emerald-700">
-                Total doctor settlement pool
+                Disbursed: ₹{(payoutLedgerData?.disbursed_net_inr || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })} ({payoutLedgerData?.disbursed_count || 0})
               </span>
             </div>
           </div>
 
-          {/* Section 194J Ledger Table */}
+          {/* Pending Consultation Earnings vs Excluded Reconciliation Strip */}
+          {(payoutLedgerData?.pending_consultations_count > 0 || payoutLedgerData?.excluded_count > 0) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="care-card p-4 bg-sky-50/70 border border-sky-200 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sky-900">
+                    Pending Consultation Earnings ({payoutLedgerData?.pending_consultations_count || 0})
+                  </span>
+                  <span className="font-bold text-sky-900">
+                    ₹{(payoutLedgerData?.pending_net_estimated_inr || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <p className="text-[11px] text-sky-800">
+                  Verified payments for confirmed/checked-in/in-progress consultations not yet completed. Excluded from settlement-ready payouts &amp; TDS until completed.
+                </p>
+              </div>
+
+              <div className="care-card p-4 bg-amber-50/70 border border-amber-200 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-amber-900">
+                    Excluded Records ({payoutLedgerData?.excluded_count || 0})
+                  </span>
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    ₹0.00 credited to doctors
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-800">
+                  Refunded: {payoutLedgerData?.excluded_breakdown?.refunded || 0} • Cancelled/Unfulfilled:{" "}
+                  {payoutLedgerData?.excluded_breakdown?.cancelled_or_unfulfilled || 0} • Duplicate:{" "}
+                  {payoutLedgerData?.excluded_breakdown?.duplicate_capture || 0} • Unlinked/Orphaned:{" "}
+                  {(payoutLedgerData?.excluded_breakdown?.unlinked_payment || 0) +
+                    (payoutLedgerData?.excluded_breakdown?.orphaned_payment || 0) +
+                    (payoutLedgerData?.excluded_breakdown?.orphaned_ledger_entries || 0)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Per-Doctor FY Threshold & Tax Summary */}
+          {payoutLedgerData?.doctor_fy_summaries?.length > 0 && (
+            <div className="care-card overflow-hidden">
+              <div className="p-3.5 bg-[#F0F5F7] border-b border-[#577877]/15 flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#162623]">
+                  Doctor FY Threshold &amp; PAN Validation Summary
+                </h3>
+                <span className="text-[11px] text-[#577877]">
+                  Threshold: ₹{(payoutLedgerData?.tds_threshold_inr ?? 50000).toLocaleString("en-IN")} / FY
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F9FBFA] border-b border-[#577877]/15 text-[#577877] font-semibold">
+                    <tr>
+                      <th className="p-3">Doctor</th>
+                      <th className="p-3">FY</th>
+                      <th className="p-3">PAN Status</th>
+                      <th className="p-3">FY Taxable Cumulative</th>
+                      <th className="p-3">TDS Withheld</th>
+                      <th className="p-3">Settlement-Ready</th>
+                      <th className="p-3">Disbursed</th>
+                      <th className="p-3">Pending Visits</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#577877]/15">
+                    {payoutLedgerData.doctor_fy_summaries.map((d) => (
+                      <tr key={`${d.doctor_id}-${d.financial_year}`}>
+                        <td className="p-3 font-semibold text-[#162623]">{d.doctor_name}</td>
+                        <td className="p-3">{d.financial_year}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            d.pan_status === "verified" || d.pan_status === "valid_format"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}>
+                            {d.pan_masked ? `${d.pan_masked} (${d.pan_status})` : `PAN ${d.pan_status}`}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          ₹{d.fy_cumulative_taxable_inr.toLocaleString("en-IN", { minimumFractionDigits: 2 })} / ₹{d.tds_threshold_inr.toLocaleString("en-IN")}
+                          <span className="block text-[10px] text-[#577877]">
+                            {d.threshold_crossed ? "Threshold crossed" : "Below threshold"}
+                          </span>
+                        </td>
+                        <td className="p-3 font-bold text-amber-800">
+                          ₹{d.tds_withheld_inr.toFixed(2)}
+                        </td>
+                        <td className="p-3 font-bold text-emerald-800">
+                          ₹{d.settlement_ready_net_inr.toFixed(2)}
+                        </td>
+                        <td className="p-3 font-semibold text-[#25836F]">
+                          ₹{d.disbursed_net_inr.toFixed(2)}
+                        </td>
+                        <td className="p-3 text-sky-800 font-semibold">
+                          ₹{d.pending_net_estimated_inr.toFixed(2)} ({d.pending_consultations_count})
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Verified Completed Consultations Payout Ledger Table */}
           <div className="care-card overflow-hidden">
             <div className="p-4 bg-[#F0F5F7] border-b border-[#577877]/15 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -400,11 +560,11 @@ export default function PaymentOversightTab() {
                   description
                 </span>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#162623]">
-                  Statutory Tax Withholding Ledger (Form 26Q Schedule)
+                  Verified Consultation Earnings &amp; Payout Ledger
                 </h3>
               </div>
               <span className="text-[11px] font-semibold text-[#577877]">
-                {payoutLedgerData?.entries?.length || 0} Transactions Ledgered
+                {payoutLedgerData?.entries?.length || 0} Eligible Completed Consultations
               </span>
             </div>
 
@@ -420,13 +580,12 @@ export default function PaymentOversightTab() {
                   <thead className="bg-[#F9FBFA] border-b border-[#577877]/15 text-[#577877] font-semibold">
                     <tr>
                       <th className="p-3">Attending Clinician</th>
-                      <th className="p-3">Consultation Ref</th>
-                      <th className="p-3">Gross Fee</th>
-                      <th className="p-3">Platform Cut (15%)</th>
-                      <th className="p-3">TDS Section 194J (10%)</th>
-                      <th className="p-3">Net Clinician Due</th>
-                      <th className="p-3">Date</th>
-                      <th className="p-3">Statutory Status</th>
+                      <th className="p-3">Consultation &amp; Payment Ref</th>
+                      <th className="p-3">Gross / Commercial Terms</th>
+                      <th className="p-3">Taxable / TDS Applied</th>
+                      <th className="p-3">Net Payable</th>
+                      <th className="p-3">Recon &amp; Tax Status</th>
+                      <th className="p-3">Payout Status &amp; Reference</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#577877]/15">
@@ -434,33 +593,71 @@ export default function PaymentOversightTab() {
                       <tr key={entry.id} className="hover:bg-[#F0F5F7]/50">
                         <td className="p-3 font-semibold text-[#162623]">
                           {entry.doctor_name}
+                          <span className="block text-[10px] font-normal text-[#577877]">
+                            FY {entry.financial_year}
+                          </span>
                         </td>
                         <td className="p-3 font-mono text-[11px] text-[#577877]">
-                          {entry.appointment_id.slice(0, 10)}…
+                          <div>Apt: {entry.appointment_id}</div>
+                          <div>Pay: {entry.payment_id}</div>
                         </td>
-                        <td className="p-3 font-bold text-[#162623]">
-                          ₹{entry.gross_amount_inr.toFixed(2)}
+                        <td className="p-3">
+                          <div className="font-bold text-[#162623]">
+                            ₹{entry.gross_amount_inr.toFixed(2)}
+                          </div>
+                          <div className="text-[10px] text-[#577877]">
+                            Comm: ₹{entry.platform_fee_inr.toFixed(2)} ({entry.platform_fee_rate_percent}%)
+                          </div>
+                          <div className="text-[10px] text-[#577877]">
+                            {entry.commercial_terms_label}
+                          </div>
                         </td>
-                        <td className="p-3 text-[#577877]">
-                          ₹{entry.platform_fee_inr.toFixed(2)}
-                        </td>
-                        <td className="p-3 font-bold text-amber-800 bg-amber-50/50">
-                          ₹{entry.tds_withheld_inr.toFixed(2)}
+                        <td className="p-3 bg-amber-50/40">
+                          <div className="font-bold text-amber-900">
+                            ₹{entry.tds_withheld_inr.toFixed(2)} ({entry.tds_rate_percent}%)
+                          </div>
+                          <div className="text-[10px] text-amber-800">
+                            Taxable: ₹{entry.taxable_amount_inr.toFixed(2)} · {entry.tds_section}
+                          </div>
                         </td>
                         <td className="p-3 font-bold text-emerald-800">
                           ₹{entry.net_payable_inr.toFixed(2)}
                         </td>
-                        <td className="p-3 text-[11px] text-[#577877]">
-                          {entry.created_at
-                            ? new Date(entry.created_at).toLocaleDateString(
-                                "en-IN",
-                              )
-                            : "Recent"}
-                        </td>
-                        <td className="p-3">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
-                            Reconciled
+                        <td className="p-3 space-y-1">
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
+                            {String(entry.payment_reconciliation_status).replace(/_/g, " ")}
                           </span>
+                          <span
+                            title={entry.tds_rule_reason}
+                            className={`block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              entry.tds_withheld_inr > 0
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {String(entry.tax_deduction_status).replace(/_/g, " ")}
+                          </span>
+                        </td>
+                        <td className="p-3 space-y-1">
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            entry.payout_status === "settled"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : entry.payout_status === "processing"
+                                ? "bg-sky-100 text-sky-800"
+                                : "bg-amber-100 text-amber-800"
+                          }`}>
+                            {String(entry.payout_status).replace(/_/g, " ")}
+                          </span>
+                          <div className="text-[10px] text-[#577877]">
+                            {entry.payout_reference
+                              ? `Ref: ${entry.payout_reference}`
+                              : "Awaiting payout initiation"}
+                          </div>
+                          {entry.settled_at && (
+                            <div className="text-[10px] text-[#577877]">
+                              Settled: {new Date(entry.settled_at).toLocaleDateString("en-IN")}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -473,15 +670,105 @@ export default function PaymentOversightTab() {
                   account_balance_wallet
                 </span>
                 <p className="font-semibold text-[#162623]">
-                  No Section 194J TDS entries ledgered yet.
+                  No verified completed consultation earnings yet.
                 </p>
                 <p>
-                  As patient payments are captured, 10% TDS withholding records
-                  will populate here automatically.
+                  Only completed consultations with verified, non-refunded primary payments qualify for doctor earnings settlement.
                 </p>
               </div>
             )}
           </div>
+
+          {/* Pending Consultations Breakdown Table */}
+          {payoutLedgerData?.pending_entries?.length > 0 && (
+            <div className="care-card overflow-hidden">
+              <div className="p-3.5 bg-sky-50 border-b border-sky-200 flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-900">
+                  Pending Consultation Earnings (Not Yet Settlement-Ready)
+                </h3>
+                <span className="text-[11px] font-semibold text-sky-800">
+                  ₹{(payoutLedgerData?.pending_net_estimated_inr || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })} estimated
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F9FBFA] border-b border-[#577877]/15 text-[#577877] font-semibold">
+                    <tr>
+                      <th className="p-3">Doctor</th>
+                      <th className="p-3">Appointment / Payment</th>
+                      <th className="p-3">Visit Status</th>
+                      <th className="p-3">Gross Collected</th>
+                      <th className="p-3">Commission</th>
+                      <th className="p-3">Estimated Net (Pre-TDS)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#577877]/15">
+                    {payoutLedgerData.pending_entries.map((p) => (
+                      <tr key={p.id}>
+                        <td className="p-3 font-semibold text-[#162623]">{p.doctor_name}</td>
+                        <td className="p-3 font-mono text-[11px] text-[#577877]">
+                          {p.appointment_id} · {p.payment_id}
+                        </td>
+                        <td className="p-3">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-800">
+                            {p.appointment_status}
+                          </span>
+                        </td>
+                        <td className="p-3 font-semibold">₹{p.gross_amount_inr.toFixed(2)}</td>
+                        <td className="p-3 text-[#577877]">₹{p.platform_fee_inr.toFixed(2)}</td>
+                        <td className="p-3 font-bold text-sky-900">₹{p.net_payable_inr.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Excluded / Reversed Payments Audit Log */}
+          {payoutLedgerData?.excluded_entries?.length > 0 && (
+            <div className="care-card overflow-hidden">
+              <div className="p-3.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                  Excluded Payments &amp; Ledger Anomalies (₹0.00 Credited to Doctors)
+                </h3>
+                <span className="text-[11px] font-semibold text-amber-800">
+                  {payoutLedgerData.excluded_entries.length} Excluded
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F9FBFA] border-b border-[#577877]/15 text-[#577877] font-semibold">
+                    <tr>
+                      <th className="p-3">Payment / Ledger Ref</th>
+                      <th className="p-3">Doctor</th>
+                      <th className="p-3">Category</th>
+                      <th className="p-3">Raw Amount</th>
+                      <th className="p-3">Exclusion Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#577877]/15">
+                    {payoutLedgerData.excluded_entries.map((ex, idx) => (
+                      <tr key={`${ex.id}-${idx}`}>
+                        <td className="p-3 font-mono text-[11px] text-[#162623]">
+                          {ex.payment_id || ex.id}
+                          {ex.appointment_id ? ` (Apt: ${ex.appointment_id})` : ""}
+                        </td>
+                        <td className="p-3 text-[#577877]">{ex.doctor_name}</td>
+                        <td className="p-3">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
+                            {String(ex.payment_reconciliation_status).replace(/_/g, " ")}
+                          </span>
+                        </td>
+                        <td className="p-3 font-semibold text-[#162623]">₹{Number(ex.amount_inr || 0).toFixed(2)}</td>
+                        <td className="p-3 text-amber-800">{ex.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>

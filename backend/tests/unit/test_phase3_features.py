@@ -259,8 +259,16 @@ async def test_doctor_performance_linked_payout_tier(test_setup):
     db = test_setup
     tenant_id = "default"
     doctor_id = f"doc-tier-{uuid4().hex[:6]}"
+    apt_id = f"apt-tier-{uuid4().hex[:6]}"
+    pay_id = f"pay-tier-{uuid4().hex[:6]}"
+    now_iso = datetime.now(UTC).isoformat()
 
-    # Setup doctor record with high punctuality and rating
+    await db["clinic_settings"].insert_one({
+        "tenant_id": tenant_id,
+        "tax_config": {"deduct_below_threshold": True},
+    })
+
+    # Setup doctor record with high punctuality, rating, PAN, and configured 15% commission
     await db["doctors"].insert_one({
         "id": doctor_id,
         "user_id": doctor_id,
@@ -270,18 +278,27 @@ async def test_doctor_performance_linked_payout_tier(test_setup):
         "active": True,
         "punctuality_rate": 0.98,
         "avg_rating": 4.95,
+        "pan_number": "ABCDE1234F",
+        "pan_verified": True,
+        "commission_rate": 0.15,
     })
 
-    # Record payout ledger entry
-    await db["doctor_payout_ledger"].insert_one({
-        "id": f"payout-{uuid4().hex[:6]}",
+    await db["appointments"].insert_one({
+        "id": apt_id,
         "tenant_id": tenant_id,
         "doctor_id": doctor_id,
-        "gross_amount_paise": 100000,  # ₹1000
-        "platform_fee_paise": 15000,   # ₹150
-        "tds_withheld_paise": 10000,   # ₹100
-        "net_payable_paise": 75000,    # ₹750
-        "created_at": datetime.now(UTC).isoformat(),
+        "patient_id": "pat-tier-1",
+        "status": "completed",
+        "completed_at": now_iso,
+    })
+    await db["payments"].insert_one({
+        "id": pay_id,
+        "tenant_id": tenant_id,
+        "doctor_id": doctor_id,
+        "appointment_id": apt_id,
+        "amount_paise": 100000,  # ₹1000
+        "status": "captured",
+        "verified_at": now_iso,
     })
 
     app = create_app()
@@ -298,9 +315,10 @@ async def test_doctor_performance_linked_payout_tier(test_setup):
         assert tier_data["tier"] == "Platinum"
         assert tier_data["multiplier"] == 1.20
         assert tier_data["bonus_percentage"] == 20.0
-        assert tier_data["base_net_payout_inr"] == 750.0
-        assert tier_data["earned_performance_bonus_inr"] == 150.0  # 20% of 750
-        assert tier_data["total_net_payout_inr"] == 900.0          # 750 + 150
+        # Gross ₹1,000 - 15% commission (₹150) = ₹850 doctor fee; 10% TDS on ₹850 = ₹85; net = ₹765
+        assert tier_data["base_net_payout_inr"] == 765.0
+        assert tier_data["earned_performance_bonus_inr"] == 153.0  # 20% of 765
+        assert tier_data["total_net_payout_inr"] == 918.0          # 765 + 153
 
         # 2. GET /admin/payouts/doctor-tiers
         admin_res = await client.get(

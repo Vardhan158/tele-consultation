@@ -2097,6 +2097,15 @@ async def cancel_appointment(
             }},
         )
 
+        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
+        await sync_payout_ledger_reversal(
+            database,
+            str(principal.tenant_id),
+            appointment_id=str(appointment_id),
+            reason=f"Patient cancelled appointment: {reason_text}",
+            reversal_status="refunded" if new_payment_status == "refunded" else "cancelled",
+        )
+
         await database["appointment_events"].insert_one({
             "id": f"evt-{secrets.token_hex(8)}",
             "tenant_id": str(principal.tenant_id),

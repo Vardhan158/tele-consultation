@@ -1808,6 +1808,14 @@ async def cancel_appointment_admin(
         )
         if res.matched_count == 0:
             raise HTTPException(status_code=404, detail="Appointment not found")
+        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
+        await sync_payout_ledger_reversal(
+            db,
+            settings.default_tenant_id,
+            appointment_id=appointment_id,
+            reason=f"Appointment cancelled by admin: {payload.reason}",
+            reversal_status="cancelled",
+        )
         await _audit_log(
             principal,
             action="appointment.cancel",
@@ -2102,6 +2110,16 @@ async def refund_payment_admin(
                 {"tenant_id": settings.default_tenant_id, "id": str(apt_id)},
                 {"$set": {"payment_status": "refunded", "status": "cancelled"}},
             )
+
+        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
+        await sync_payout_ledger_reversal(
+            db,
+            settings.default_tenant_id,
+            payment_id=str(payment.get("id") or payment_id),
+            appointment_id=str(apt_id) if apt_id else None,
+            reason=f"Payment refunded: {payload.reason}",
+            reversal_status="refunded",
+        )
 
         await _audit_log(
             principal,
@@ -2421,69 +2439,133 @@ async def reassign_appointment_admin(
 
 
 @router.get("/payout-ledger")
-async def get_clinic_payout_ledger(request: Request):
+async def get_clinic_payout_ledger(
+    request: Request,
+    financial_year: str | None = None,
+    doctor_id: str | None = None,
+    time_range: str = "all",
+):
     principal = await _verify_admin(request)
     settings = get_settings()
     tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+    if time_range not in SUPPORTED_TIME_RANGES:
+        raise HTTPException(status_code=422, detail="Unsupported payout ledger time range")
 
     if not settings.mongodb_enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
 
-    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
-    doctor_names: dict[str, str] = {}
-    for d in raw_doctors:
-        for key_field in ("id", "user_id", "user_account_id"):
-            val = _field(d, key_field)
-            if val and _field(d, "full_name"):
-                doctor_names[str(val)] = str(_field(d, "full_name"))
+    from teleconsult.services.payout_ledger import compute_verified_payout_ledger
 
-    cursor = db["doctor_payout_ledger"].find({"tenant_id": tenant_id}).sort("created_at", -1)
+    return await compute_verified_payout_ledger(
+        db,
+        tenant_id,
+        doctor_id=doctor_id,
+        financial_year=financial_year,
+        time_range=time_range,
+    )
 
-    entries = []
-    total_gross_paise = 0
-    total_platform_paise = 0
-    total_tds_paise = 0
-    total_net_paise = 0
 
-    async for doc in cursor:
-        gross = doc.get("gross_amount_paise", 0)
-        plat = doc.get("platform_fee_paise", 0)
-        tds = doc.get("tds_withheld_paise", 0)
-        net = doc.get("net_payable_paise", 0)
+@router.get("/payout-ledger/export")
+async def export_clinic_payout_ledger_csv(
+    request: Request,
+    financial_year: str | None = None,
+    doctor_id: str | None = None,
+    time_range: str = "all",
+):
+    """Export verified Doctor Earnings, TDS, and Payout Ledger as CSV matching backend records."""
+    import csv
+    import io
+    from fastapi.responses import Response
 
-        total_gross_paise += gross
-        total_platform_paise += plat
-        total_tds_paise += tds
-        total_net_paise += net
-        doc_id_str = str(doc.get("doctor_id") or "")
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+    if time_range not in SUPPORTED_TIME_RANGES:
+        raise HTTPException(status_code=422, detail="Unsupported payout ledger time range")
+    if not settings.mongodb_enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
 
-        entries.append({
-            "id": doc.get("id", str(doc.get("_id"))),
-            "doctor_id": doc_id_str,
-            "doctor_name": doctor_names.get(doc_id_str, doc.get("doctor_name") or "Clinician"),
-            "appointment_id": str(doc.get("appointment_id") or ""),
-            "payment_id": doc.get("payment_id"),
-            "gross_amount_inr": gross / 100.0,
-            "platform_commission_inr": plat / 100.0,
-            "platform_fee_inr": plat / 100.0,
-            "tds_rate": doc.get("tds_rate", 0.10),
-            "tds_rate_percent": round(float(doc.get("tds_rate", 0.10)) * 100, 1),
-            "tds_withheld_inr": tds / 100.0,
-            "net_payable_inr": net / 100.0,
-            "status": doc.get("status", "recorded"),
-            "financial_year": doc.get("financial_year", "2026-2027"),
-            "created_at": doc.get("created_at"),
-        })
+    from teleconsult.services.payout_ledger import compute_verified_payout_ledger
 
-    return {
-        "total_gross_inr": total_gross_paise / 100.0,
-        "total_platform_commission_inr": total_platform_paise / 100.0,
-        "total_tds_withheld_inr": total_tds_paise / 100.0,
-        "total_net_payable_inr": total_net_paise / 100.0,
-        "total_transactions": len(entries),
-        "entries": entries,
-    }
+    ledger = await compute_verified_payout_ledger(
+        db,
+        tenant_id,
+        doctor_id=doctor_id,
+        financial_year=financial_year,
+        time_range=time_range,
+    )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["DOCTOR EARNINGS, TDS & PAYOUT LEDGER (VERIFIED)"])
+    writer.writerow(["Financial Year", ledger["financial_year"]])
+    writer.writerow(["Time Range", time_range])
+    writer.writerow(["Verified Completed Consultations", ledger["total_transactions"]])
+    writer.writerow(["Total Gross Collected (INR)", f"{ledger['total_gross_inr']:.2f}"])
+    writer.writerow(["Configured Platform Commission (INR)", f"{ledger['total_platform_commission_inr']:.2f}"])
+    writer.writerow(["Total Taxable Amount (INR)", f"{ledger['total_taxable_amount_inr']:.2f}"])
+    writer.writerow(["Total TDS Withheld (INR)", f"{ledger['total_tds_withheld_inr']:.2f}"])
+    writer.writerow(["Settlement-Ready Net Payable (INR)", f"{ledger['settlement_ready_net_inr']:.2f}"])
+    writer.writerow(["Disbursed Net Paid (INR)", f"{ledger['disbursed_net_inr']:.2f}"])
+    writer.writerow(["Pending Consultation Net Estimate (INR)", f"{ledger['pending_net_estimated_inr']:.2f}"])
+    writer.writerow(["Excluded Records Count", ledger["excluded_count"]])
+    writer.writerow([])
+    writer.writerow([
+        "Ledger ID",
+        "Financial Year",
+        "Doctor ID",
+        "Doctor Name",
+        "Appointment ID",
+        "Payment ID",
+        "Gross Collected (INR)",
+        "Doctor Fee (INR)",
+        "Commercial Terms",
+        "Platform Commission (INR)",
+        "Taxable Amount (INR)",
+        "TDS Section",
+        "TDS Rate (%)",
+        "TDS Withheld (INR)",
+        "Net Payable (INR)",
+        "Payment Reconciliation Status",
+        "Tax Deduction Status",
+        "Payout Status",
+        "Payout Reference",
+        "Settlement Date",
+        "Created At",
+    ])
+    for e in ledger["entries"]:
+        writer.writerow([
+            e["id"],
+            e["financial_year"],
+            e["doctor_id"],
+            e["doctor_name"],
+            e["appointment_id"],
+            e["payment_id"],
+            f"{e['gross_amount_inr']:.2f}",
+            f"{e['doctor_fee_inr']:.2f}",
+            e["commercial_terms_label"],
+            f"{e['platform_fee_inr']:.2f}",
+            f"{e['taxable_amount_inr']:.2f}",
+            e["tds_section"],
+            f"{e['tds_rate_percent']:.2f}",
+            f"{e['tds_withheld_inr']:.2f}",
+            f"{e['net_payable_inr']:.2f}",
+            e["payment_reconciliation_status"],
+            e["tax_deduction_status"],
+            e["payout_status"],
+            e.get("payout_reference") or "",
+            e.get("settled_at") or "",
+            e.get("created_at") or "",
+        ])
+
+    filename = f"doctor_earnings_tds_payout_ledger_{ledger['financial_year']}.csv"
+    return Response(
+        content="\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # =============================================================================
@@ -3042,6 +3124,14 @@ async def get_clinic_doctor_performance_tiers(
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
 
+    from teleconsult.services.payout_ledger import compute_verified_payout_ledger
+    clinic_ledger = await compute_verified_payout_ledger(db, tenant_id)
+    verified_net_by_doc: dict[str, float] = {}
+    for entry in clinic_ledger.get("entries", []):
+        did = str(entry.get("doctor_id") or "")
+        if did:
+            verified_net_by_doc[did] = round(verified_net_by_doc.get(did, 0.0) + float(entry.get("net_payable_inr") or 0.0), 2)
+
     doctors_cursor = db["doctors"].find({"tenant_id": tenant_id, "active": True})
     doctors_list: list[DoctorTierOverviewItem] = []
     distribution = {"Platinum": 0, "Gold": 0, "Silver": 0, "Standard": 0}
@@ -3060,15 +3150,8 @@ async def get_clinic_doctor_performance_tiers(
         }), 1000)
         completed_count = len(completed_apts)
 
-        # Calculate base payout from ledger
-        payouts_cursor = db["doctor_payout_ledger"].find({
-            "tenant_id": tenant_id,
-            "doctor_id": doc_id,
-        })
-        base_net_paise = 0
-        async for p in payouts_cursor:
-            base_net_paise += p.get("net_payable_paise", 0)
-        base_net_inr = base_net_paise / 100.0
+        # Calculate verified base payout from completed consultations with verified payments
+        base_net_inr = float(verified_net_by_doc.get(doc_id, 0.0))
 
         # Real punctuality & rating calculation (no hardcoded fallback ratings)
         raw_punctuality = doc.get("punctuality_rate")

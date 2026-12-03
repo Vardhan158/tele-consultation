@@ -965,56 +965,28 @@ async def create_recurring_availability(
 @router.get("/payouts")
 async def doctor_get_payouts(
     principal: Principal = Depends(require("doctor:appointment:read")),
+    financial_year: str | None = None,
+    time_range: str = "all",
 ):
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
     doctor = await _get_doctor(db, principal)
 
-    cursor = db["doctor_payout_ledger"].find({
-        "tenant_id": str(principal.tenant_id),
-        "doctor_id": str(doctor["id"]),
-    }).sort("created_at", -1)
+    from teleconsult.services.payout_ledger import compute_verified_payout_ledger
 
-    entries = []
-    total_gross_paise = 0
-    total_platform_paise = 0
-    total_tds_paise = 0
-    total_net_paise = 0
-
-    async for doc in cursor:
-        gross = doc.get("gross_amount_paise", 0)
-        plat = doc.get("platform_fee_paise", 0)
-        tds = doc.get("tds_withheld_paise", 0)
-        net = doc.get("net_payable_paise", 0)
-
-        total_gross_paise += gross
-        total_platform_paise += plat
-        total_tds_paise += tds
-        total_net_paise += net
-
-        entries.append({
-            "id": doc.get("id", str(doc.get("_id"))),
-            "appointment_id": doc.get("appointment_id"),
-            "payment_id": doc.get("payment_id"),
-            "gross_amount_inr": gross / 100.0,
-            "platform_commission_inr": plat / 100.0,
-            "tds_rate": doc.get("tds_rate", 0.10),
-            "tds_withheld_inr": tds / 100.0,
-            "net_payable_inr": net / 100.0,
-            "status": doc.get("status", "recorded"),
-            "financial_year": doc.get("financial_year", "2026-2027"),
-            "created_at": doc.get("created_at"),
-        })
+    ledger = await compute_verified_payout_ledger(
+        db,
+        str(principal.tenant_id),
+        doctor_id=str(doctor["id"]),
+        financial_year=financial_year,
+        time_range=time_range,
+    )
 
     return {
         "doctor_id": str(doctor["id"]),
         "doctor_name": str(doctor.get("full_name") or "Clinician"),
-        "total_gross_inr": total_gross_paise / 100.0,
-        "total_platform_commission_inr": total_platform_paise / 100.0,
-        "total_tds_withheld_inr": total_tds_paise / 100.0,
-        "total_net_payable_inr": total_net_paise / 100.0,
-        "entries": entries,
+        **ledger,
     }
 
 
@@ -1060,15 +1032,10 @@ async def get_doctor_performance_tier(
     }), 1000)
     completed_count = len(completed_apts)
 
-    # 2. Fetch base payout ledger totals
-    payouts_cursor = db["doctor_payout_ledger"].find({
-        "tenant_id": tenant_id,
-        "doctor_id": doc_id,
-    })
-    base_net_paise = 0
-    async for p in payouts_cursor:
-        base_net_paise += p.get("net_payable_paise", 0)
-    base_net_inr = base_net_paise / 100.0
+    # 2. Fetch verified payout ledger totals (completed & verified payments only)
+    from teleconsult.services.payout_ledger import compute_verified_payout_ledger
+    doc_ledger = await compute_verified_payout_ledger(db, tenant_id, doctor_id=doc_id)
+    base_net_inr = float(doc_ledger.get("total_net_payable_inr") or 0.0)
 
     # 3. Dynamic KPI evaluations from real records (no hardcoded fallback ratings)
     raw_punctuality = doctor.get("punctuality_rate")
