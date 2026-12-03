@@ -90,7 +90,8 @@ export default function ClinicOverviewTab({ onSelectTab }) {
     );
   }
 
-  const kpis = data?.kpis || {};
+      const kpis = data?.kpis || {};
+  const reconciliation = data?.reconciliation || {};
   const alerts = data?.alerts || [];
   const activity = data?.recent_activity || [];
 
@@ -193,6 +194,40 @@ export default function ClinicOverviewTab({ onSelectTab }) {
           </div>
         </div>
       </div>
+
+      {/* Revenue Reconciliation Breakdown (Appointment-Linked vs Unreconciled) */}
+      {(reconciliation.unreconciled_payments_total > 0 ||
+        reconciliation.upcoming_or_active_consultations_revenue > 0 ||
+        reconciliation.outside_selected_period_captured_revenue > 0) && (
+        <div className="rounded-xl bg-[#F0F5F7] border border-[#577877]/15 px-4 py-2.5 text-xs text-[#577877] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>
+              Appointment-Linked Revenue:{" "}
+              <strong className="text-[#162623]">
+                ₹{(reconciliation.appointment_linked_revenue ?? ((reconciliation.completed_consultations_revenue ?? 0) + (reconciliation.upcoming_or_active_consultations_revenue ?? 0))).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+              </strong>{" "}
+              <span className="text-[11px]">
+                (Completed: ₹{(reconciliation.completed_consultations_revenue ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                {reconciliation.upcoming_or_active_consultations_revenue > 0
+                  ? ` + Active/Upcoming: ₹${reconciliation.upcoming_or_active_consultations_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+                  : ""})
+              </span>
+            </span>
+            {reconciliation.unreconciled_payments_total > 0 && (
+              <span className="text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full text-[11px] font-semibold">
+                Unreconciled Payments: ₹{reconciliation.unreconciled_payments_total.toLocaleString("en-IN", { maximumFractionDigits: 2 })} ({reconciliation.unreconciled_payments_count || 0})
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectTab("payments")}
+            className="text-[11px] font-semibold text-[#25836F] hover:underline cursor-pointer"
+          >
+            View Payment Ledger →
+          </button>
+        </div>
+      )}
 
       {/* Action Toast Notification */}
       {actionMessage && (

@@ -1,4 +1,5 @@
 """Clinic Administrator endpoints for the 8-screen admin dashboard."""
+import math
 import os
 import secrets
 from datetime import UTC, datetime, time, timedelta
@@ -264,6 +265,7 @@ async def _compute_clinic_analytics(
     in_range_payment_apt_ids: set[str] = set()
     in_range_captured_payments: list[tuple[str, str, int, datetime | None]] = []
     outside_period_captured_payments: list[tuple[str, str, int, datetime | None]] = []
+    payment_meta_by_id: dict[str, dict[str, Any]] = {}
     all_time_captured_paise = 0
     all_time_captured_count = 0
     in_range_captured_count = 0
@@ -283,6 +285,15 @@ async def _compute_clinic_analytics(
         apt_id_key = str(raw_apt_id) if raw_apt_id else ""
         pay_id = str(_field(payment, "id") or _field(payment, "_id") or "")
         doc_id_ref = str(_field(payment, "doctor_id") or "") or None
+        pat_id_ref = str(_field(payment, "patient_id") or "") or None
+        rzp_order_ref = _field(payment, "razorpay_order_id") or _field(payment, "provider_order_id")
+        prov_tx_ref = _field(payment, "provider_transaction_id") or _field(payment, "razorpay_payment_id")
+        if pay_id:
+            payment_meta_by_id[pay_id] = {
+                "patient_id": pat_id_ref,
+                "razorpay_order_id": rzp_order_ref,
+                "provider_transaction_id": prov_tx_ref,
+            }
 
         cap_ts = _parse_dt(_field(payment, "verified_at") or _field(payment, "created_at"))
         ref_ts = _parse_dt(_field(payment, "refunded_at") or _field(payment, "updated_at") or _field(payment, "created_at"))
@@ -354,7 +365,7 @@ async def _compute_clinic_analytics(
     refunded_paise = sum(apt_refunded_paise.values()) + unlinked_refunded_paise
     net_revenue_paise = sum(apt_net_paise.values()) + unlinked_net_paise
 
-    # Reconcile every captured payment against its linked appointment lifecycle status
+    # Reconcile every captured payment into mutually exclusive appointment-linked vs unreconciled buckets
     completed_rev_paise = 0
     active_booked_rev_paise = 0
     cancelled_unrefunded_rev_paise = 0
@@ -367,6 +378,7 @@ async def _compute_clinic_analytics(
     seen_apt_capture_count: dict[str, int] = {}
 
     for pay_id, apt_id_key, amt_paise, cap_ts in in_range_captured_payments:
+        p_meta = payment_meta_by_id.get(pay_id, {})
         if apt_id_key:
             seen_apt_capture_count[apt_id_key] = seen_apt_capture_count.get(apt_id_key, 0) + 1
             effective_paise = min(amt_paise, remaining_net_by_apt.get(apt_id_key, 0))
@@ -374,14 +386,34 @@ async def _compute_clinic_analytics(
             if effective_paise <= 0:
                 continue
             is_duplicate = seen_apt_capture_count[apt_id_key] > 1
+            linked_apt = apt_by_id.get(apt_id_key)
+            apt_status = str(_field(linked_apt, "status", "unknown")).lower() if linked_apt else "missing"
+            pat_id_val = p_meta.get("patient_id") or (_field(linked_apt, "patient_id") if linked_apt else None)
+
             if is_duplicate:
                 duplicate_excess_paise += effective_paise
-            linked_apt = apt_by_id.get(apt_id_key)
+                discrepancy_items.append({
+                    "payment_id": pay_id,
+                    "patient_id": pat_id_val,
+                    "appointment_id": apt_id_key,
+                    "razorpay_order_id": p_meta.get("razorpay_order_id"),
+                    "provider_transaction_id": p_meta.get("provider_transaction_id"),
+                    "amount_inr": round(effective_paise / 100.0, 2),
+                    "appointment_status": apt_status,
+                    "category": "duplicate_capture",
+                    "captured_at": cap_ts.isoformat() if cap_ts else None,
+                    "reason": "Duplicate captured payment on the same appointment (unreconciled excess)",
+                })
+                continue
+
             if not linked_apt:
                 unlinked_or_orphan_rev_paise += effective_paise
                 discrepancy_items.append({
                     "payment_id": pay_id,
+                    "patient_id": pat_id_val,
                     "appointment_id": apt_id_key,
+                    "razorpay_order_id": p_meta.get("razorpay_order_id"),
+                    "provider_transaction_id": p_meta.get("provider_transaction_id"),
                     "amount_inr": round(effective_paise / 100.0, 2),
                     "appointment_status": "missing",
                     "category": "orphaned_payment",
@@ -390,39 +422,30 @@ async def _compute_clinic_analytics(
                 })
                 continue
 
-            apt_status = str(_field(linked_apt, "status", "unknown")).lower()
             if apt_status in COMPLETED_STATUSES:
                 completed_rev_paise += effective_paise
-                if is_duplicate:
-                    discrepancy_items.append({
-                        "payment_id": pay_id,
-                        "appointment_id": apt_id_key,
-                        "amount_inr": round(effective_paise / 100.0, 2),
-                        "appointment_status": apt_status,
-                        "category": "duplicate_capture",
-                        "captured_at": cap_ts.isoformat() if cap_ts else None,
-                        "reason": "Additional captured payment on the same completed appointment",
-                    })
             elif apt_status in BOOKED_ACTIVE_STATUSES:
                 active_booked_rev_paise += effective_paise
                 discrepancy_items.append({
                     "payment_id": pay_id,
+                    "patient_id": pat_id_val,
                     "appointment_id": apt_id_key,
+                    "razorpay_order_id": p_meta.get("razorpay_order_id"),
+                    "provider_transaction_id": p_meta.get("provider_transaction_id"),
                     "amount_inr": round(effective_paise / 100.0, 2),
                     "appointment_status": apt_status,
-                    "category": "duplicate_capture" if is_duplicate else "upcoming_or_active_booking",
+                    "category": "upcoming_or_active_booking",
                     "captured_at": cap_ts.isoformat() if cap_ts else None,
-                    "reason": (
-                        "Additional captured payment on active appointment"
-                        if is_duplicate
-                        else f"Paid consultation is '{apt_status}' (not yet completed)"
-                    ),
+                    "reason": f"Paid consultation is '{apt_status}' (not yet completed)",
                 })
             else:
                 cancelled_unrefunded_rev_paise += effective_paise
                 discrepancy_items.append({
                     "payment_id": pay_id,
+                    "patient_id": pat_id_val,
                     "appointment_id": apt_id_key,
+                    "razorpay_order_id": p_meta.get("razorpay_order_id"),
+                    "provider_transaction_id": p_meta.get("provider_transaction_id"),
                     "amount_inr": round(effective_paise / 100.0, 2),
                     "appointment_status": apt_status,
                     "category": "cancelled_or_unfulfilled_capture",
@@ -437,7 +460,10 @@ async def _compute_clinic_analytics(
             unlinked_or_orphan_rev_paise += effective_paise
             discrepancy_items.append({
                 "payment_id": pay_id,
+                "patient_id": p_meta.get("patient_id"),
                 "appointment_id": None,
+                "razorpay_order_id": p_meta.get("razorpay_order_id"),
+                "provider_transaction_id": p_meta.get("provider_transaction_id"),
                 "amount_inr": round(effective_paise / 100.0, 2),
                 "appointment_status": None,
                 "category": "unlinked_payment",
@@ -447,11 +473,15 @@ async def _compute_clinic_analytics(
 
     for pay_id, apt_id_key, amt_paise, cap_ts in outside_period_captured_payments:
         outside_period_captured_paise += amt_paise
+        p_meta = payment_meta_by_id.get(pay_id, {})
         linked_apt = apt_by_id.get(apt_id_key) if apt_id_key else None
         apt_status = str(_field(linked_apt, "status", "unknown")).lower() if linked_apt else ("missing" if apt_id_key else None)
         discrepancy_items.append({
             "payment_id": pay_id,
+            "patient_id": p_meta.get("patient_id") or (_field(linked_apt, "patient_id") if linked_apt else None),
             "appointment_id": apt_id_key or None,
+            "razorpay_order_id": p_meta.get("razorpay_order_id"),
+            "provider_transaction_id": p_meta.get("provider_transaction_id"),
             "amount_inr": round(amt_paise / 100.0, 2),
             "appointment_status": apt_status,
             "category": "outside_selected_period",
@@ -548,13 +578,17 @@ async def _compute_clinic_analytics(
             month["revenue"] = round(month["revenue"] + revenue, 2)
 
     # Attribute any net payments whose appointments are outside the appointment list or unlinked,
-    # so summary.net_revenue matches sum(by_specialty.revenue) and sum(monthly_revenue.revenue).
+    # so summary.net_revenue matches sum(by_specialty.revenue) and sum(monthly_revenue.revenue),
+    # while keeping unlinked/orphaned payments visibly separated from clinical specialties.
     for aid, p_paise in apt_net_paise.items():
         if aid not in included_apt_ids and p_paise > 0:
             rev = round(p_paise / 100.0, 2)
             doc_id = apt_payment_doctor.get(aid, "")
             doctor = doctors.get(doc_id, {})
-            specialty = _field(doctor, "specialty") or "Direct / Other Payments"
+            if aid not in apt_by_id:
+                specialty = "Unreconciled / Unlinked Payments"
+            else:
+                specialty = _field(doctor, "specialty") or "Direct / Other Payments"
             row = by_specialty.setdefault(specialty, {"specialty": specialty, "count": 0, "revenue": 0.0})
             row["revenue"] = round(row["revenue"] + rev, 2)
             p_ts = apt_payment_ts.get(aid) or ref_now
@@ -564,7 +598,7 @@ async def _compute_clinic_analytics(
 
     if unlinked_net_paise > 0:
         unlinked_rev = round(unlinked_net_paise / 100.0, 2)
-        row = by_specialty.setdefault("Direct / Unlinked Payments", {"specialty": "Direct / Unlinked Payments", "count": 0, "revenue": 0.0})
+        row = by_specialty.setdefault("Unreconciled / Unlinked Payments", {"specialty": "Unreconciled / Unlinked Payments", "count": 0, "revenue": 0.0})
         row["revenue"] = round(row["revenue"] + unlinked_rev, 2)
         ts_candidates = [ts for amt, ts, _ in unlinked_payments_detail if amt > 0 and ts is not None]
         p_ts = ts_candidates[0] if ts_candidates else ref_now
@@ -574,21 +608,26 @@ async def _compute_clinic_analytics(
 
     # 4. Calculate Doctor Utilization dynamically within the exact same period
     included_slot_starts: set[tuple[str, str]] = set()
+    included_slot_ids: set[str] = set()
     for apt in appointments:
         if str(_field(apt, "status", "")).lower() in BOOKED_ACTIVE_STATUSES:
             d_key = str(_field(apt, "doctor_id") or "")
             s_dt = _parse_dt(_field(apt, "starts_at"))
             if d_key and s_dt:
-                included_slot_starts.add((d_key, s_dt.isoformat()))
+                included_slot_starts.add((d_key, s_dt.astimezone(UTC).isoformat()))
+            s_id = _field(apt, "slot_id")
+            if s_id:
+                included_slot_ids.add(str(s_id))
 
     slots_in_range = 0
     for slot in raw_slots:
-        if str(_field(slot, "status", "")).lower() == "blocked" or _field(slot, "active") is False:
+        if str(_field(slot, "status", "")).lower() in {"blocked", "deleted", "cancelled"} or _field(slot, "active") is False:
             continue
         if start_at is None or end_at is None:
             slots_in_range += 1
             continue
         slot_dt = _parse_dt(_field(slot, "starts_at") or _field(slot, "date"))
+        slot_id_val = str(_field(slot, "id") or _field(slot, "_id") or "")
         if slot_dt is None:
             slots_in_range += 1
         elif start_at <= slot_dt <= end_at:
@@ -600,12 +639,24 @@ async def _compute_clinic_analytics(
                 or bool(_field(slot, "is_booked"))
                 or bool(_field(slot, "booked"))
             )
-            if slot_booked and (slot_doc, slot_dt.isoformat()) in included_slot_starts:
+            if slot_booked and (
+                (slot_id_val and slot_id_val in included_slot_ids)
+                or (slot_doc, slot_dt.astimezone(UTC).isoformat()) in included_slot_starts
+            ):
                 slots_in_range += 1
 
     total = len(appointments)
-    utilization_denominator = max(slots_in_range, booked_slots)
-    utilization_rate = _format_percent(booked_slots, utilization_denominator)
+    if slots_in_range > 0:
+        utilization_denominator = max(slots_in_range, booked_slots)
+        utilization_rate = _format_percent(booked_slots, utilization_denominator)
+        utilization_definition = (
+            f"{booked_slots} active/completed booked consultation(s) / "
+            f"{utilization_denominator} eligible availability slot(s)"
+        )
+    else:
+        utilization_denominator = 0
+        utilization_rate = "0.0%"
+        utilization_definition = "0.0% (no eligible doctor availability slots in period)"
 
     # 5. Calculate Patient Satisfaction dynamically from actual rating records
     ratings = await _collect_real_ratings(db, tenant_id, appointments, start_at, end_at)
@@ -616,6 +667,20 @@ async def _compute_clinic_analytics(
     else:
         patient_satisfaction = "No ratings yet"
         patient_satisfaction_score = None
+
+    appointment_linked_paise = completed_rev_paise + active_booked_rev_paise
+    unreconciled_paise = (
+        unlinked_or_orphan_rev_paise + duplicate_excess_paise + cancelled_unrefunded_rev_paise
+    )
+    unreconciled_categories = {
+        "unlinked_payment",
+        "orphaned_payment",
+        "duplicate_capture",
+        "cancelled_or_unfulfilled_capture",
+    }
+    unreconciled_items = [
+        item for item in discrepancy_items if item.get("category") in unreconciled_categories
+    ]
 
     return {
         "time_range": time_range,
@@ -634,6 +699,7 @@ async def _compute_clinic_analytics(
         "total_slots_in_range": slots_in_range,
         "utilization_denominator": utilization_denominator,
         "doctor_utilization_rate": utilization_rate,
+        "utilization_definition": utilization_definition,
         "completion_rate": _format_percent(completed, total),
         "completion_rate_definition": "completed_consultations / total_consultations (completed_statuses=['completed'])",
         "cancellation_rate": _format_percent(cancelled, total),
@@ -649,6 +715,9 @@ async def _compute_clinic_analytics(
         "net_revenue": round(net_revenue_paise / 100.0, 2),
         "gross_revenue": round(gross_paise / 100.0, 2),
         "refunded_amount": round(refunded_paise / 100.0, 2),
+        "appointment_linked_revenue": round(appointment_linked_paise / 100.0, 2),
+        "unreconciled_payments_total": round(unreconciled_paise / 100.0, 2),
+        "unreconciled_payments_count": len(unreconciled_items),
         "reconciliation": {
             "time_range": time_range,
             "captured_payments_count": in_range_captured_count,
@@ -656,14 +725,18 @@ async def _compute_clinic_analytics(
             "refunded_payments_count": in_range_refunded_count,
             "refunded_payments_total": round(refunded_paise / 100.0, 2),
             "net_revenue": round(net_revenue_paise / 100.0, 2),
+            "appointment_linked_revenue": round(appointment_linked_paise / 100.0, 2),
             "completed_consultations_revenue": round(completed_rev_paise / 100.0, 2),
             "upcoming_or_active_consultations_revenue": round(active_booked_rev_paise / 100.0, 2),
+            "unreconciled_payments_total": round(unreconciled_paise / 100.0, 2),
+            "unreconciled_payments_count": len(unreconciled_items),
             "cancelled_or_unfulfilled_unrefunded_revenue": round(cancelled_unrefunded_rev_paise / 100.0, 2),
             "unlinked_or_orphaned_payments_revenue": round(unlinked_or_orphan_rev_paise / 100.0, 2),
             "duplicate_capture_excess_revenue": round(duplicate_excess_paise / 100.0, 2),
             "all_time_captured_payments_count": all_time_captured_count,
             "all_time_captured_payments_total": round(all_time_captured_paise / 100.0, 2),
             "outside_selected_period_captured_revenue": round(outside_period_captured_paise / 100.0, 2),
+            "unreconciled_items": unreconciled_items,
             "discrepancy_count": len(discrepancy_items),
             "discrepancy_items": discrepancy_items,
         },
@@ -785,11 +858,17 @@ async def get_overview(
                 "completion_rate": analytics["completion_rate"],
                 "completion_rate_definition": analytics["completion_rate_definition"],
                 "doctor_utilization_rate": analytics["doctor_utilization_rate"],
+                "utilization_definition": analytics["utilization_definition"],
+                "booked_slots": analytics["booked_slots"],
+                "available_capacity_slots": analytics["total_slots_in_range"],
                 "today_appointments": today_appointments,
                 "total_revenue": analytics["net_revenue"],
                 "net_revenue": analytics["net_revenue"],
                 "gross_revenue": analytics["gross_revenue"],
                 "refunded_amount": analytics["refunded_amount"],
+                "appointment_linked_revenue": analytics["appointment_linked_revenue"],
+                "unreconciled_payments_total": analytics["unreconciled_payments_total"],
+                "unreconciled_payments_count": analytics["unreconciled_payments_count"],
                 "patient_satisfaction": analytics["patient_satisfaction"],
                 "patient_ratings_count": analytics["patient_ratings_count"],
                 "by_status": analytics["by_status"],
@@ -1798,6 +1877,21 @@ async def get_payments(
 
         records.sort(key=_pay_sort_key, reverse=True)
 
+        # Count non-refunded captures per appointment across all tenant payments for duplicate detection
+        all_captured_by_apt: dict[str, list[str]] = {}
+        for rec in records:
+            rec_status = str(rec.get("status", "")).lower()
+            rec_apt = str(rec.get("appointment_id") or "")
+            rec_id = str(rec.get("id") or rec.get("_id") or "")
+            if rec_status in CAPTURED_PAYMENT_STATUSES and rec_apt:
+                all_captured_by_apt.setdefault(rec_apt, []).append(rec_id)
+        # Earliest captured payment is primary; subsequent captures on same appointment are duplicate excess
+        duplicate_pay_ids: set[str] = set()
+        for apt_key, pay_ids_desc in all_captured_by_apt.items():
+            if len(pay_ids_desc) > 1:
+                for dup_pid in pay_ids_desc[:-1]:
+                    duplicate_pay_ids.add(dup_pid)
+
         result: list[dict[str, Any]] = []
         for r in records:
             p_status = str(r.get("status", "captured")).lower()
@@ -1808,6 +1902,7 @@ async def get_payments(
                 if ref_dt is None or not (start_at <= ref_dt <= end_at):
                     continue
 
+            pay_id_str = str(r.get("id") or r.get("_id") or "")
             amount_paise = max(0, int(r.get("amount_paise") or r.get("amount") or 0))
             base_fee_paise = int(r.get("base_fee_paise") or 0)
             platform_fee_paise = int(r.get("platform_fee_paise") or 0)
@@ -1818,23 +1913,36 @@ async def get_payments(
             pat_id = str(r.get("patient_id") or (_field(linked_apt, "patient_id") if linked_apt else "") or "") or None
             currency = str(r.get("currency", "INR"))
             symbol = "₹" if currency == "INR" else "$" if currency == "USD" else f"{currency} "
+            is_dup = pay_id_str in duplicate_pay_ids
 
             if p_status in CAPTURED_PAYMENT_STATUSES:
-                if not linked_apt:
-                    recon_status = "unlinked_or_orphaned"
+                if is_dup:
+                    recon_status = "duplicate_capture"
+                    reconciled_flag = False
+                elif not apt_id:
+                    recon_status = "unlinked_payment"
+                    reconciled_flag = False
+                elif not linked_apt:
+                    recon_status = "orphaned_payment"
+                    reconciled_flag = False
                 elif apt_status in COMPLETED_STATUSES:
                     recon_status = "completed_visit"
+                    reconciled_flag = True
                 elif apt_status in BOOKED_ACTIVE_STATUSES:
                     recon_status = "upcoming_or_active_visit"
+                    reconciled_flag = True
                 else:
                     recon_status = "unrefunded_cancelled_or_expired"
+                    reconciled_flag = False
             elif p_status == "refunded":
                 recon_status = "refunded"
+                reconciled_flag = True
             else:
                 recon_status = p_status
+                reconciled_flag = False
 
             result.append({
-                "id": r.get("id") or str(r.get("_id")),
+                "id": pay_id_str,
                 "appointment_id": apt_id,
                 "appointment_status": apt_status,
                 "appointment_starts_at": _field(linked_apt, "starts_at") if linked_apt else None,
@@ -1849,10 +1957,12 @@ async def get_payments(
                 "platform_fee_inr": round(platform_fee_paise / 100.0, 2) if platform_fee_paise else None,
                 "currency": currency,
                 "status": r.get("status", "captured"),
+                "reconciled": reconciled_flag,
+                "is_duplicate_capture": is_dup,
                 "reconciliation_status": recon_status,
                 "provider": r.get("provider", "razorpay"),
-                "provider_transaction_id": r.get("provider_transaction_id"),
-                "razorpay_order_id": r.get("razorpay_order_id"),
+                "provider_transaction_id": r.get("provider_transaction_id") or r.get("razorpay_payment_id"),
+                "razorpay_order_id": r.get("razorpay_order_id") or r.get("provider_order_id"),
                 "refund_reason": r.get("refund_reason"),
                 "refunded_at": r.get("refunded_at"),
                 "verified_at": r.get("verified_at"),
@@ -1881,14 +1991,18 @@ async def get_payments_reconciliation(
             "refunded_payments_count": 0,
             "refunded_payments_total": 0.0,
             "net_revenue": 0.0,
+            "appointment_linked_revenue": 0.0,
             "completed_consultations_revenue": 0.0,
             "upcoming_or_active_consultations_revenue": 0.0,
+            "unreconciled_payments_total": 0.0,
+            "unreconciled_payments_count": 0,
             "cancelled_or_unfulfilled_unrefunded_revenue": 0.0,
             "unlinked_or_orphaned_payments_revenue": 0.0,
             "duplicate_capture_excess_revenue": 0.0,
             "all_time_captured_payments_count": 0,
             "all_time_captured_payments_total": 0.0,
             "outside_selected_period_captured_revenue": 0.0,
+            "unreconciled_items": [],
             "discrepancy_count": 0,
             "discrepancy_items": [],
         }
@@ -2043,7 +2157,11 @@ async def get_reports(
             "net_revenue": 0.0,
             "gross_revenue": 0.0,
             "refunded_amount": 0.0,
+            "appointment_linked_revenue": 0.0,
+            "unreconciled_payments_total": 0.0,
+            "unreconciled_payments_count": 0,
             "doctor_utilization_rate": "0.0%",
+            "utilization_definition": "0.0% (database disabled)",
             "completion_rate": "0.0%",
             "completion_rate_definition": "completed_consultations / total_consultations (completed_statuses=['completed'])",
             "cancellation_rate": "0.0%",
@@ -2059,14 +2177,18 @@ async def get_reports(
                 "refunded_payments_count": 0,
                 "refunded_payments_total": 0.0,
                 "net_revenue": 0.0,
+                "appointment_linked_revenue": 0.0,
                 "completed_consultations_revenue": 0.0,
                 "upcoming_or_active_consultations_revenue": 0.0,
+                "unreconciled_payments_total": 0.0,
+                "unreconciled_payments_count": 0,
                 "cancelled_or_unfulfilled_unrefunded_revenue": 0.0,
                 "unlinked_or_orphaned_payments_revenue": 0.0,
                 "duplicate_capture_excess_revenue": 0.0,
                 "all_time_captured_payments_count": 0,
                 "all_time_captured_payments_total": 0.0,
                 "outside_selected_period_captured_revenue": 0.0,
+                "unreconciled_items": [],
                 "discrepancy_count": 0,
                 "discrepancy_items": [],
             },
@@ -2094,7 +2216,11 @@ async def get_reports(
             "net_revenue": analytics["net_revenue"],
             "gross_revenue": analytics["gross_revenue"],
             "refunded_amount": analytics["refunded_amount"],
+            "appointment_linked_revenue": analytics["appointment_linked_revenue"],
+            "unreconciled_payments_total": analytics["unreconciled_payments_total"],
+            "unreconciled_payments_count": analytics["unreconciled_payments_count"],
             "doctor_utilization_rate": analytics["doctor_utilization_rate"],
+            "utilization_definition": analytics["utilization_definition"],
             "completion_rate": analytics["completion_rate"],
             "completion_rate_definition": analytics["completion_rate_definition"],
             "cancellation_rate": analytics["cancellation_rate"],
@@ -2457,22 +2583,75 @@ class NudgeDoctorRequest(BaseModel):
     message: str = "Urgent: Patient wait time approaching clinical SLA limit. Please admit consultation."
 
 
-def _evaluate_sla_wait(wait_mins: float, target_mins: int = 15) -> tuple[str, float, str]:
-    if wait_mins < 10.0:
+def _evaluate_sla_wait(
+    wait_mins: float,
+    target_mins: int = 15,
+    *,
+    waiting_count: int = 1,
+    available_doctors: int = 0,
+    active_clinicians: int = 0,
+    has_assigned_doctor: bool = True,
+) -> tuple[str, float, str]:
+    safe_target = max(1, int(target_mins))
+    warn_threshold = safe_target * (2.0 / 3.0)
+    breach_threshold = safe_target * (4.0 / 3.0)
+
+    effective_capacity = available_doctors if available_doctors > 0 else active_clinicians
+    if effective_capacity <= 0:
+        queue_load_factor = 0.06
+    else:
+        queue_load_factor = min(
+            0.06,
+            max(0.0, ((waiting_count - effective_capacity) / max(1, effective_capacity)) * 0.02),
+        )
+    unassigned_factor = 0.03 if not has_assigned_doctor else 0.0
+
+    if wait_mins <= 0.0:
         return (
             "normal",
-            round(min(0.40, (wait_mins / target_mins) * 0.40), 2),
+            0.0,
             "Routine intake: monitoring active queue.",
         )
-    if wait_mins < 20.0:
+
+    if wait_mins < warn_threshold:
+        wait_ratio = wait_mins / float(safe_target)
+        prob = round(
+            min(
+                0.45,
+                max(0.01, wait_ratio * 0.40 + (queue_load_factor * 0.5) + (unassigned_factor * 0.5)),
+            ),
+            2,
+        )
+        return (
+            "normal",
+            prob,
+            "Routine intake: monitoring active queue.",
+        )
+
+    if wait_mins < breach_threshold:
+        progress = (wait_mins - warn_threshold) / max(1.0, breach_threshold - warn_threshold)
+        prob = round(
+            min(0.89, max(0.50, 0.50 + progress * 0.32 + queue_load_factor + unassigned_factor)),
+            2,
+        )
         return (
             "warning",
-            round(0.50 + ((wait_mins - 10.0) / 10.0) * 0.35, 2),
+            prob,
             "Priority Nudge: Alert attending doctor to commence consultation within 5 minutes.",
         )
+
+    excess_ratio = max(0.0, wait_mins - breach_threshold) / float(safe_target)
+    dynamic_excess = 0.06 * (1.0 - math.exp(-(excess_ratio + 0.15) * 0.35))
+    prob = round(
+        min(
+            0.99,
+            max(0.90, 0.90 + dynamic_excess + (queue_load_factor * 0.35) + (unassigned_factor * 0.5)),
+        ),
+        2,
+    )
     return (
         "breached",
-        0.95,
+        prob,
         "CRITICAL BREACH: Immediate re-routing to alternate on-duty clinician required.",
     )
 
@@ -2521,7 +2700,7 @@ async def get_clinical_sla_monitor(
             if val and _field(p, "full_name"):
                 patients_by_id[str(val)] = str(_field(p, "full_name"))
 
-    # 2. Query active urgent_care_queue tickets
+    # 2. Gather active urgent_care_queue tickets and checked-in scheduled appointments
     urgent_docs = await _cursor_to_list(
         db["urgent_care_queue"].find({
             "tenant_id": tenant_id,
@@ -2529,64 +2708,6 @@ async def get_clinical_sla_monitor(
         }),
         1000,
     )
-
-    tickets: list[SlaQueueTicketItem] = []
-    seen_appointment_ids: set[str] = set()
-    normal_c = 0
-    warning_c = 0
-    breached_c = 0
-    urgent_c = 0
-    checked_in_c = 0
-    total_wait_mins = 0.0
-
-    for doc in urgent_docs:
-        created_at_raw = doc.get("created_at") or now_iso
-        created_dt = _parse_dt(created_at_raw) or now
-        wait_mins = max(0.0, round((now - created_dt).total_seconds() / 60.0, 1))
-        target_mins = 15
-        sla_status, breach_prob, recommended_action = _evaluate_sla_wait(wait_mins, target_mins)
-
-        if sla_status == "normal":
-            normal_c += 1
-        elif sla_status == "warning":
-            warning_c += 1
-        else:
-            breached_c += 1
-
-        urgent_c += 1
-        total_wait_mins += wait_mins
-        linked_apt_id = str(doc.get("appointment_id") or "") or None
-        if linked_apt_id:
-            seen_appointment_ids.add(linked_apt_id)
-
-        pat_id = str(doc.get("patient_id") or "patient")
-        assigned_doc_id = str(doc.get("claimed_by_doctor_id") or "") or None
-        assigned_doc_name = (
-            str(doc.get("claimed_by_doctor_name") or "")
-            or (doctors_by_id.get(assigned_doc_id, "") if assigned_doc_id else "")
-            or None
-        )
-
-        tickets.append(
-            SlaQueueTicketItem(
-                ticket_id=str(doc.get("id") or doc.get("_id")),
-                source_type="urgent_care_queue",
-                appointment_id=linked_apt_id,
-                patient_id=pat_id,
-                patient_name=str(doc.get("patient_name") or patients_by_id.get(pat_id) or "Waiting Patient"),
-                chief_complaint=str(doc.get("chief_complaint") or "Teleconsultation Queue"),
-                queued_at=str(created_at_raw),
-                wait_time_minutes=wait_mins,
-                assigned_doctor_id=assigned_doc_id,
-                assigned_doctor_name=assigned_doc_name,
-                sla_target_minutes=target_mins,
-                sla_status=sla_status,
-                breach_probability=breach_prob,
-                recommended_action=recommended_action,
-            )
-        )
-
-    # 3. Query checked-in scheduled consultation appointments
     checked_in_apts = await _cursor_to_list(
         db["appointments"].find({
             "tenant_id": tenant_id,
@@ -2604,11 +2725,41 @@ async def get_clinical_sla_monitor(
         if v_apt_id:
             video_by_apt[v_apt_id] = vs
 
+    raw_queue_entries: list[dict[str, Any]] = []
+    seen_appointment_ids: set[str] = set()
+
+    for doc in urgent_docs:
+        created_at_raw = doc.get("created_at") or now_iso
+        created_dt = _parse_dt(created_at_raw) or now
+        wait_mins = max(0.0, round((now - created_dt).total_seconds() / 60.0, 1))
+        linked_apt_id = str(doc.get("appointment_id") or "") or None
+        if linked_apt_id:
+            seen_appointment_ids.add(linked_apt_id)
+        pat_id = str(doc.get("patient_id") or "patient")
+        assigned_doc_id = str(doc.get("claimed_by_doctor_id") or "") or None
+        assigned_doc_name = (
+            str(doc.get("claimed_by_doctor_name") or "")
+            or (doctors_by_id.get(assigned_doc_id, "") if assigned_doc_id else "")
+            or None
+        )
+        raw_queue_entries.append({
+            "ticket_id": str(doc.get("id") or doc.get("_id")),
+            "source_type": "urgent_care_queue",
+            "appointment_id": linked_apt_id,
+            "patient_id": pat_id,
+            "patient_name": str(doc.get("patient_name") or patients_by_id.get(pat_id) or "Waiting Patient"),
+            "chief_complaint": str(doc.get("chief_complaint") or "Teleconsultation Queue"),
+            "queued_at": str(created_at_raw),
+            "wait_time_minutes": wait_mins,
+            "assigned_doctor_id": assigned_doc_id,
+            "assigned_doctor_name": assigned_doc_name,
+            "sla_target_minutes": int(doc.get("sla_target_minutes") or 15),
+        })
+
     for apt in checked_in_apts:
         apt_id = str(apt.get("id") or apt.get("_id") or "")
         if not apt_id or apt_id in seen_appointment_ids:
             continue
-
         vs = video_by_apt.get(apt_id)
         queued_raw = (
             apt.get("checked_in_at")
@@ -2620,19 +2771,6 @@ async def get_clinical_sla_monitor(
         )
         queued_dt = _parse_dt(queued_raw) or now
         wait_mins = max(0.0, round((now - queued_dt).total_seconds() / 60.0, 1))
-        target_mins = 15
-        sla_status, breach_prob, recommended_action = _evaluate_sla_wait(wait_mins, target_mins)
-
-        if sla_status == "normal":
-            normal_c += 1
-        elif sla_status == "warning":
-            warning_c += 1
-        else:
-            breached_c += 1
-
-        checked_in_c += 1
-        total_wait_mins += wait_mins
-
         pat_id = str(apt.get("patient_id") or "patient")
         doc_id = str(apt.get("doctor_id") or "") or None
         pat_name = patients_by_id.get(pat_id) or str(apt.get("patient_name") or "Checked-In Patient")
@@ -2644,20 +2782,64 @@ async def get_clinical_sla_monitor(
             or apt.get("type")
             or "Checked-in Video Consultation"
         )
+        raw_queue_entries.append({
+            "ticket_id": apt_id,
+            "source_type": "checked_in_appointment",
+            "appointment_id": apt_id,
+            "patient_id": pat_id,
+            "patient_name": pat_name,
+            "chief_complaint": complaint,
+            "queued_at": str(queued_raw),
+            "wait_time_minutes": wait_mins,
+            "assigned_doctor_id": doc_id,
+            "assigned_doctor_name": doc_name,
+            "sla_target_minutes": int(apt.get("sla_target_minutes") or 15),
+        })
+
+    total_waiting = len(raw_queue_entries)
+    tickets: list[SlaQueueTicketItem] = []
+    normal_c = 0
+    warning_c = 0
+    breached_c = 0
+    urgent_c = 0
+    checked_in_c = 0
+    total_wait_mins = 0.0
+
+    for entry in raw_queue_entries:
+        sla_status, breach_prob, recommended_action = _evaluate_sla_wait(
+            entry["wait_time_minutes"],
+            entry["sla_target_minutes"],
+            waiting_count=total_waiting,
+            available_doctors=available_docs_count,
+            active_clinicians=active_clinicians_count,
+            has_assigned_doctor=bool(entry["assigned_doctor_id"]),
+        )
+        if sla_status == "normal":
+            normal_c += 1
+        elif sla_status == "warning":
+            warning_c += 1
+        else:
+            breached_c += 1
+
+        if entry["source_type"] == "urgent_care_queue":
+            urgent_c += 1
+        else:
+            checked_in_c += 1
+        total_wait_mins += entry["wait_time_minutes"]
 
         tickets.append(
             SlaQueueTicketItem(
-                ticket_id=apt_id,
-                source_type="checked_in_appointment",
-                appointment_id=apt_id,
-                patient_id=pat_id,
-                patient_name=pat_name,
-                chief_complaint=complaint,
-                queued_at=str(queued_raw),
-                wait_time_minutes=wait_mins,
-                assigned_doctor_id=doc_id,
-                assigned_doctor_name=doc_name,
-                sla_target_minutes=target_mins,
+                ticket_id=entry["ticket_id"],
+                source_type=entry["source_type"],
+                appointment_id=entry["appointment_id"],
+                patient_id=entry["patient_id"],
+                patient_name=entry["patient_name"],
+                chief_complaint=entry["chief_complaint"],
+                queued_at=entry["queued_at"],
+                wait_time_minutes=entry["wait_time_minutes"],
+                assigned_doctor_id=entry["assigned_doctor_id"],
+                assigned_doctor_name=entry["assigned_doctor_name"],
+                sla_target_minutes=entry["sla_target_minutes"],
                 sla_status=sla_status,
                 breach_probability=breach_prob,
                 recommended_action=recommended_action,
@@ -2666,7 +2848,6 @@ async def get_clinical_sla_monitor(
 
     tickets.sort(key=lambda t: t.wait_time_minutes, reverse=True)
 
-    total_waiting = len(tickets)
     avg_wait = round(total_wait_mins / total_waiting, 1) if total_waiting > 0 else 0.0
 
     summary = SlaSummary(

@@ -67,10 +67,13 @@ export default function OperationalReportsTab() {
       ["Gross Captured Revenue (INR)", `₹${Number(summaryData.gross_revenue ?? 0).toFixed(2)}`],
       ["Refunded Amount (INR)", `₹${Number(summaryData.refunded_amount ?? 0).toFixed(2)}`],
       ["Net Revenue (INR)", `₹${Number(summaryData.net_revenue ?? 0).toFixed(2)}`],
+      ["Appointment-Linked Revenue (INR)", `₹${Number(recon.appointment_linked_revenue ?? ((recon.completed_consultations_revenue ?? 0) + (recon.upcoming_or_active_consultations_revenue ?? 0))).toFixed(2)}`],
       ["Completed Visits Revenue (INR)", `₹${Number(recon.completed_consultations_revenue ?? 0).toFixed(2)}`],
       ["Upcoming / Active Paid Bookings Revenue (INR)", `₹${Number(recon.upcoming_or_active_consultations_revenue ?? 0).toFixed(2)}`],
+      ["Unreconciled Payments Total (INR)", `₹${Number(recon.unreconciled_payments_total ?? 0).toFixed(2)}`],
       ["Cancelled / Unfulfilled Unrefunded Revenue (INR)", `₹${Number(recon.cancelled_or_unfulfilled_unrefunded_revenue ?? 0).toFixed(2)}`],
       ["Unlinked / Orphaned Payments Revenue (INR)", `₹${Number(recon.unlinked_or_orphaned_payments_revenue ?? 0).toFixed(2)}`],
+      ["Duplicate Capture Excess Revenue (INR)", `₹${Number(recon.duplicate_capture_excess_revenue ?? 0).toFixed(2)}`],
       ["Doctor Utilization Rate", summaryData.doctor_utilization_rate ?? "0.0%"],
       ["Completion Rate", summaryData.completion_rate ?? "0.0%"],
       ["Completion Rate Definition", summaryData.completion_rate_definition ?? "completed_consultations / total_consultations"],
@@ -251,16 +254,32 @@ export default function OperationalReportsTab() {
               })}
             </span>
           </div>
-          {(reconciliation.upcoming_or_active_consultations_revenue > 0 ||
+          {(reconciliation.appointment_linked_revenue > 0 ||
+            reconciliation.unreconciled_payments_total > 0 ||
+            reconciliation.upcoming_or_active_consultations_revenue > 0 ||
             reconciliation.outside_selected_period_captured_revenue > 0 ||
             reconciliation.refunded_payments_total > 0) && (
             <div className="rounded-xl bg-[#F0F5F7] px-3 py-2 text-[11px] text-[#577877] flex flex-wrap gap-x-4 gap-y-1">
+              <span>
+                Appointment-Linked:{" "}
+                <strong className="text-[#162623]">
+                  ₹{(reconciliation.appointment_linked_revenue ?? ((reconciliation.completed_consultations_revenue ?? 0) + (reconciliation.upcoming_or_active_consultations_revenue ?? 0))).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                </strong>
+              </span>
               <span>
                 Completed Visits: <strong>₹{(reconciliation.completed_consultations_revenue ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong>
               </span>
               {reconciliation.upcoming_or_active_consultations_revenue > 0 && (
                 <span>
                   Upcoming/Active Paid: <strong>₹{reconciliation.upcoming_or_active_consultations_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong>
+                </span>
+              )}
+              {reconciliation.unreconciled_payments_total > 0 && (
+                <span className="text-amber-800 font-semibold">
+                  Unreconciled Payments: <strong>₹{reconciliation.unreconciled_payments_total.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong>
+                  {reconciliation.unlinked_or_orphaned_payments_revenue > 0 ? ` (Unlinked/Orphaned: ₹${reconciliation.unlinked_or_orphaned_payments_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })})` : ""}
+                  {reconciliation.duplicate_capture_excess_revenue > 0 ? ` (Duplicate: ₹${reconciliation.duplicate_capture_excess_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })})` : ""}
+                  {reconciliation.cancelled_or_unfulfilled_unrefunded_revenue > 0 ? ` (Cancelled Unrefunded: ₹${reconciliation.cancelled_or_unfulfilled_unrefunded_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })})` : ""}
                 </span>
               )}
               {reconciliation.refunded_payments_total > 0 && (
