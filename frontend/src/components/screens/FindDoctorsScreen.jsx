@@ -43,7 +43,7 @@ function TiltCard({ children, className = "", style = {}, ...props }) {
 
 function slotTimeInZone(value, timeZone) {
   return new Intl.DateTimeFormat([], {
-    timeZone,
+    timeZone: timeZone || "Asia/Kolkata",
     hour: "numeric",
     minute: "2-digit",
   }).format(new Date(value));
@@ -51,7 +51,7 @@ function slotTimeInZone(value, timeZone) {
 
 function slotDateKeyInZone(value, timeZone) {
   const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
+    timeZone: timeZone || "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -159,12 +159,16 @@ export default function FindDoctorsScreen({
               timezone: doctor.timezone || "Asia/Kolkata",
               availableToday: Boolean(
                 nextSlot &&
-                new Date(nextSlot.starts_at).toDateString() ===
-                  now.toDateString(),
+                slotDateKeyInZone(
+                  nextSlot.starts_at,
+                  doctor.timezone || "Asia/Kolkata",
+                ) ===
+                  slotDateKeyInZone(now, doctor.timezone || "Asia/Kolkata"),
               ),
               nextSlot,
               nextSlotLabel: nextSlot
                 ? new Date(nextSlot.starts_at).toLocaleString([], {
+                    timeZone: doctor.timezone || "Asia/Kolkata",
                     weekday: "short",
                     month: "short",
                     day: "numeric",

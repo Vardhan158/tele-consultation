@@ -1570,8 +1570,8 @@ async def create_doctor_shift(
                         "id": slot_id,
                         "tenant_id": settings.default_tenant_id,
                         "doctor_id": payload.doctor_id,
-                        "starts_at": curr.isoformat(),
-                        "ends_at": curr_end.isoformat(),
+                        "starts_at": curr_utc.isoformat(),
+                        "ends_at": curr_end_utc.isoformat(),
                         "status": "available",
                         "booked": False,
                         "created_at": datetime.now(UTC).isoformat(),
@@ -1650,6 +1650,8 @@ async def get_appointments(
     if settings.mongodb_enabled:
         db = mongo_database.database()
         tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
+        clinic_timezone = (clinic_settings or {}).get("timezone") or "Asia/Kolkata"
         start_at, end_at = _resolve_time_bounds(time_range)
 
         query: dict[str, Any] = {"tenant_id": tenant_id}
@@ -1767,6 +1769,8 @@ async def get_appointments(
                 "doctor_name": doc_name,
                 "specialty": specialty,
                 "starts_at": a.get("starts_at"),
+                "ends_at": a.get("ends_at"),
+                "timezone": clinic_timezone,
                 "checked_in_at": a.get("checked_in_at"),
                 "duration_minutes": a.get("duration_minutes", 30),
                 "status": a.get("status", "confirmed"),

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.services.encryption import decrypt_clinical_text, encrypt_clinical_text
 from teleconsult.modules.patient_portal.appointment_access import appointment_times, expire_pending_payment, latest_payment
 
@@ -281,15 +282,20 @@ async def doctor_availability(
 
         slots = []
         async for doc in cursor:
-            starts_at = datetime.fromisoformat(str(doc.get("starts_at")).replace("Z", "+00:00"))
-            ends_at = datetime.fromisoformat(str(doc.get("ends_at")).replace("Z", "+00:00"))
-            occupied = bool(doc.get("booked")) or any(datetime.fromisoformat(str(item.get("starts_at")).replace("Z", "+00:00")) < ends_at and datetime.fromisoformat(str(item.get("ends_at")).replace("Z", "+00:00")) > starts_at for item in active_appointments)
+            starts_at = to_utc_datetime(doc.get("starts_at"), default_tz=UTC)
+            ends_at = to_utc_datetime(doc.get("ends_at"), default_tz=UTC)
+            occupied = bool(doc.get("booked")) or any(
+                to_utc_datetime(item.get("starts_at"), default_tz=UTC) < ends_at
+                and to_utc_datetime(item.get("ends_at"), default_tz=UTC) > starts_at
+                for item in active_appointments
+                if item.get("starts_at") and item.get("ends_at")
+            )
             status_value = "expired" if ends_at <= now_utc else "booked" if occupied or doc.get("status") in {"reserved", "booked"} else "available"
             slots.append({
                 "id": str(doc.get("id", doc.get("_id"))),
                 "doctor_id": doc.get("doctor_id"),
-                "starts_at": doc.get("starts_at"),
-                "ends_at": doc.get("ends_at"),
+                "starts_at": starts_at.isoformat(),
+                "ends_at": ends_at.isoformat(),
                 "status": status_value,
                 "timezone": clinic_timezone,
             })
@@ -310,17 +316,27 @@ async def create_availability(
         doctor_doc = await _get_doctor(db, principal)
 
         doctor_id = str(doctor_doc.get("id"))
-        starts_iso = payload.starts_at.astimezone(UTC).isoformat() if payload.starts_at.tzinfo else payload.starts_at.isoformat()
-        ends_iso = payload.ends_at.astimezone(UTC).isoformat() if payload.ends_at.tzinfo else payload.ends_at.isoformat()
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
+        clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+        clinic_zone = get_safe_timezone(clinic_timezone)
 
-        # Check for overlapping or duplicate slots in MongoDB
-        conflict = await db["doctor_availability"].find_one({
+        starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+        ends_utc = to_utc_datetime(payload.ends_at, default_tz=clinic_zone)
+        starts_iso = starts_utc.isoformat()
+        ends_iso = ends_utc.isoformat()
+
+        # Check for overlapping or duplicate slots in MongoDB using UTC datetimes
+        existing_slots = await db["doctor_availability"].find({
             "tenant_id": str(principal.tenant_id),
             "doctor_id": doctor_id,
             "status": {"$in": ["available", "reserved", "booked"]},
-            "starts_at": {"$lt": ends_iso},
-            "ends_at": {"$gt": starts_iso},
-        })
+        }).to_list(1000)
+        conflict = any(
+            to_utc_datetime(item.get("starts_at"), default_tz=UTC) < ends_utc
+            and to_utc_datetime(item.get("ends_at"), default_tz=UTC) > starts_utc
+            for item in existing_slots
+            if item.get("starts_at") and item.get("ends_at")
+        )
         if conflict:
             raise HTTPException(status_code=409, detail="Availability overlaps an existing slot")
 
@@ -335,9 +351,6 @@ async def create_availability(
             "created_at": datetime.now(UTC).isoformat(),
         }
         await db["doctor_availability"].insert_one(slot_doc)
-
-        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
 
         return {
             "id": slot_id,
@@ -373,15 +386,24 @@ async def delete_availability(
             raise HTTPException(status_code=409, detail="Cannot delete an availability slot that is already booked or reserved")
 
         active_statuses = ["requested", "pending_payment", "confirmed", "checked_in", "in_progress", "rescheduled"]
-        active_apt = await db["appointments"].find_one({
+        slot_start_utc = to_utc_datetime(slot["starts_at"], default_tz=UTC) if slot.get("starts_at") else None
+        active_apts = await db["appointments"].find({
             "tenant_id": str(principal.tenant_id),
             "doctor_id": doctor_id,
             "status": {"$in": active_statuses},
-            "$or": [
-                {"slot_id": slot_id},
-                {"starts_at": slot.get("starts_at")},
-            ],
-        })
+        }).to_list(500)
+        active_apt = next(
+            (
+                item for item in active_apts
+                if item.get("slot_id") == slot_id
+                or (
+                    slot_start_utc is not None
+                    and item.get("starts_at")
+                    and abs((to_utc_datetime(item["starts_at"], default_tz=UTC) - slot_start_utc).total_seconds()) < 1
+                )
+            ),
+            None,
+        )
         if active_apt:
             raise HTTPException(status_code=409, detail="Cannot delete an availability slot with an active appointment")
 
@@ -912,9 +934,14 @@ async def create_recurring_availability(
         raise HTTPException(status_code=422, detail="End time must be after start time")
     is_overnight = end_minute < start_minute
 
+    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
+    clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+    clinic_zone = get_safe_timezone(clinic_timezone)
+
     slots_to_create = []
-    now = datetime.now(UTC)
-    today = now.date()
+    now_utc = datetime.now(UTC)
+    now_local = now_utc.astimezone(clinic_zone)
+    today = now_local.date()
 
     for day_offset in range(payload.weeks_ahead * 7):
         target_date = today + timedelta(days=day_offset)
@@ -928,23 +955,24 @@ async def create_recurring_availability(
                     d = target_date + timedelta(days=1)
                     m -= 24 * 60
 
-                slot_start = datetime(
+                slot_start_local = datetime(
                     d.year, d.month, d.day,
-                    m // 60, m % 60, tzinfo=UTC
+                    m // 60, m % 60, tzinfo=clinic_zone
                 )
-                slot_end = slot_start + timedelta(minutes=payload.slot_duration_minutes)
+                slot_start_utc = slot_start_local.astimezone(UTC)
+                slot_end_utc = slot_start_utc + timedelta(minutes=payload.slot_duration_minutes)
 
-                if slot_start > now:
+                if slot_start_utc > now_utc:
                     slot_id = f"slot-{secrets.token_hex(6)}"
                     slots_to_create.append({
                         "id": slot_id,
                         "tenant_id": str(principal.tenant_id),
                         "doctor_id": doctor_id,
-                        "starts_at": slot_start.isoformat(),
-                        "ends_at": slot_end.isoformat(),
+                        "starts_at": slot_start_utc.isoformat(),
+                        "ends_at": slot_end_utc.isoformat(),
                         "status": "available",
                         "booked": False,
-                        "created_at": now.isoformat(),
+                        "created_at": now_utc.isoformat(),
                     })
                 current_m += payload.slot_duration_minutes
 

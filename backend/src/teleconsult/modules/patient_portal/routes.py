@@ -13,7 +13,12 @@ from pydantic import BaseModel, Field
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
-from teleconsult.kernel.timezone import get_safe_timezone
+from teleconsult.kernel.timezone import (
+    DEFAULT_CLINIC_TIMEZONE,
+    format_clinic_datetime,
+    get_safe_timezone,
+    to_utc_datetime,
+)
 from teleconsult.modules.notifications.service import queue_patient_notification
 from teleconsult.modules.patient_portal.appointment_access import (
     appointment_times,
@@ -1645,17 +1650,27 @@ async def doctor_availability(
 ) -> list[AvailabilityResponse]:
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
-        doctor = await db["doctors"].find_one({"tenant_id": principal.tenant_id, "id": str(doctor_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone") or (doctor or {}).get("timezone") or "Asia/Kolkata"
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
+        doctor = await db["doctors"].find_one({"tenant_id": str(principal.tenant_id), "id": str(doctor_id)})
+        clinic_timezone = (clinic_settings or {}).get("timezone") or (doctor or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+        clinic_zone = get_safe_timezone(clinic_timezone)
+        blocked_date_set: set[str] = set()
+        if not isinstance(db, dict) or "blocked_dates" in db:
+            blocked_docs = await db["blocked_dates"].find({"tenant_id": str(principal.tenant_id)}).to_list(500)
+            blocked_date_set = {str(item.get("date")) for item in blocked_docs if item.get("date")}
         documents = db["doctor_availability"].find({
-            "tenant_id": principal.tenant_id, "doctor_id": str(doctor_id), "status": "available",
+            "tenant_id": str(principal.tenant_id), "doctor_id": str(doctor_id), "status": "available",
         }).sort("starts_at", 1)
-        active_appointments = await db["appointments"].find({"tenant_id": principal.tenant_id, "doctor_id": str(doctor_id), "status": {"$in": list(ACTIVE_BOOKING_STATUSES)}}).to_list(500)
+        active_appointments = await db["appointments"].find({"tenant_id": str(principal.tenant_id), "doctor_id": str(doctor_id), "status": {"$in": list(ACTIVE_BOOKING_STATUSES)}}).to_list(500)
         now_utc = datetime.now(UTC)
         result = []
         async for document in documents:
-            start, end = _parse_datetime(document["starts_at"]), _parse_datetime(document["ends_at"])
+            if document.get("booked") is True or document.get("is_booked") is True:
+                continue
+            start = _parse_datetime(document["starts_at"], default_tz=clinic_zone)
+            end = _parse_datetime(document["ends_at"], default_tz=clinic_zone)
+            if blocked_date_set and start.astimezone(clinic_zone).date().isoformat() in blocked_date_set:
+                continue
             occupied = any(_parse_datetime(item.get("starts_at")) < end and _parse_datetime(item.get("ends_at")) > start for item in active_appointments)
             if end <= now_utc or occupied:
                 continue
@@ -1714,29 +1729,51 @@ async def book_appointment(
         platform_fee_paise = int(service.get("platform_fee", 0)) * 100
         total_payable_paise = base_fee_paise + platform_fee_paise
         currency = service.get("currency", "INR")
-        timezone_name = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
+        timezone_name = (clinic_settings or {}).get("timezone", DEFAULT_CLINIC_TIMEZONE)
         clinic_zone = get_safe_timezone(timezone_name)
-        local_date = payload.starts_at.astimezone(clinic_zone).date()
+        starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+        local_date = starts_utc.astimezone(clinic_zone).date()
         blocked = await db["blocked_dates"].find_one({"tenant_id": principal.tenant_id, "date": local_date.isoformat()})
         if blocked:
             raise HTTPException(status_code=409, detail="Appointments are unavailable on this blocked clinic date")
         now_utc = datetime.now(UTC)
-        slot_end = payload.starts_at + timedelta(minutes=payload.duration_minutes)
-        if payload.starts_at <= now_utc or slot_end <= now_utc:
+        slot_end = starts_utc + timedelta(minutes=payload.duration_minutes)
+        if starts_utc <= now_utc or slot_end <= now_utc:
             raise HTTPException(status_code=409, detail="Selected appointment slot has expired")
-        occupied = await db["appointments"].find_one({
+        active_apts = await db["appointments"].find({
             "tenant_id": principal.tenant_id,
             "doctor_id": str(payload.doctor_id),
             "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
-            "starts_at": {"$lt": slot_end.isoformat()},
-            "ends_at": {"$gt": payload.starts_at.isoformat()},
-        })
+        }).to_list(500)
+        occupied = any(
+            _parse_datetime(item.get("starts_at")) < slot_end and _parse_datetime(item.get("ends_at")) > starts_utc
+            for item in active_apts
+        )
         if occupied:
             raise HTTPException(status_code=409, detail="Doctor is not available for this time")
-        slot = await db["doctor_availability"].find_one_and_update(
-            {"tenant_id": principal.tenant_id, "doctor_id": str(payload.doctor_id), "starts_at": payload.starts_at.isoformat(), "ends_at": {"$gt": now_utc.isoformat()}, "status": "available", "booked": {"$ne": True}},
-            {"$set": {"status": "reserved", "booked": True}},
-        )
+        candidate_slots = await db["doctor_availability"].find({
+            "tenant_id": principal.tenant_id,
+            "doctor_id": str(payload.doctor_id),
+            "status": "available",
+        }).to_list(1000)
+        matched_slot_id = None
+        for cand in candidate_slots:
+            if cand.get("booked") is True or cand.get("is_booked") is True:
+                continue
+            try:
+                cand_start = to_utc_datetime(cand.get("starts_at"), default_tz=clinic_zone)
+                cand_end = to_utc_datetime(cand.get("ends_at"), default_tz=clinic_zone)
+            except (ValueError, TypeError):
+                continue
+            if abs((cand_start - starts_utc).total_seconds()) < 1 and cand_end > now_utc:
+                matched_slot_id = cand.get("id")
+                break
+        slot = None
+        if matched_slot_id is not None:
+            slot = await db["doctor_availability"].find_one_and_update(
+                {"tenant_id": principal.tenant_id, "doctor_id": str(payload.doctor_id), "id": matched_slot_id, "status": "available", "booked": {"$ne": True}},
+                {"$set": {"status": "reserved", "booked": True}},
+            )
         if slot is None:
             raise HTTPException(status_code=409, detail="Selected appointment slot is no longer available")
         appointment_id = str(uuid4())
@@ -1745,13 +1782,15 @@ async def book_appointment(
             "tenant_id": principal.tenant_id,
             "patient_id": principal.user_id,
             "doctor_id": str(payload.doctor_id),
+            "slot_id": str(slot.get("id")) if slot.get("id") else None,
             "service_id": service.get("id"),
             "base_fee_paise": base_fee_paise,
             "platform_fee_paise": platform_fee_paise,
             "total_payable_paise": total_payable_paise,
             "currency": currency,
-            "starts_at": payload.starts_at.isoformat(),
-            "ends_at": (payload.starts_at + timedelta(minutes=payload.duration_minutes)).isoformat(),
+            "starts_at": starts_utc.isoformat(),
+            "ends_at": slot_end.isoformat(),
+            "duration_minutes": payload.duration_minutes,
             "status": "confirmed",
             "payment_status": "not_required",
             "appointment_type": payload.appointment_type,
@@ -1842,15 +1881,13 @@ async def _resolve_patient_ids(db: Any, tenant_id: str, user_id: str) -> list[st
     return list(set(all_ids))
 
 
-def _parse_datetime(val: Any) -> datetime:
-    if isinstance(val, datetime):
-        return val
-    if isinstance(val, str) and val:
-        try:
-            return datetime.fromisoformat(val.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-    return datetime.now(UTC)
+def _parse_datetime(val: Any, default_tz: Any = UTC) -> datetime:
+    if val is None or val == "":
+        return datetime.now(UTC)
+    try:
+        return to_utc_datetime(val, default_tz=default_tz)
+    except (ValueError, TypeError):
+        return datetime.now(UTC)
 
 
 @router.get("/appointments", response_model=list[AppointmentResponse])
@@ -1998,19 +2035,26 @@ async def cancel_appointment(
             raise HTTPException(status_code=409, detail="Completed consultations cannot be cancelled")
 
         doctor_id = str(appointment.get("doctor_id") or "")
-        # Release doctor's availability slot
-        await database["doctor_availability"].update_many(
-            {
-                "tenant_id": str(principal.tenant_id),
-                "doctor_id": doctor_id,
-                "$or": [
-                    {"starts_at": appointment.get("starts_at")},
-                    {"starts_at": starts_at_dt.isoformat()},
-                    {"starts_at": starts_at_dt.strftime("%Y-%m-%dT%H:%M:%SZ")},
-                ],
-            },
-            {"$set": {"status": "available", "booked": False, "is_booked": False}},
-        )
+        # Release doctor's availability slot across any stored ISO format or linked slot_id
+        old_slot_id = appointment.get("slot_id")
+        doc_slots = await database["doctor_availability"].find({
+            "tenant_id": str(principal.tenant_id),
+            "doctor_id": doctor_id,
+        }).to_list(1000)
+        for s in doc_slots:
+            matches_id = bool(old_slot_id and s.get("id") == old_slot_id)
+            matches_time = False
+            if s.get("starts_at"):
+                try:
+                    matches_time = abs((to_utc_datetime(s["starts_at"], default_tz=UTC) - starts_at_dt).total_seconds()) < 1
+                except (ValueError, TypeError):
+                    matches_time = False
+            if matches_id or matches_time:
+                s_filter = {"_id": s["_id"]} if "_id" in s else {"id": s.get("id")}
+                await database["doctor_availability"].update_one(
+                    s_filter,
+                    {"$set": {"status": "available", "booked": False, "is_booked": False}},
+                )
 
         reason_text = payload.reason if payload and payload.reason else "Patient requested cancellation"
         new_payment_status = str(appointment.get("payment_status", "pending")).lower()
@@ -2201,10 +2245,16 @@ async def reschedule_appointment(
         if current_status in {"completed", "cancelled"}:
             raise HTTPException(status_code=409, detail="Appointment cannot be rescheduled")
 
+        clinic_settings = None
+        if not isinstance(database, dict) or "clinic_settings" in database:
+            clinic_settings = await database["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
+        clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+        clinic_zone = get_safe_timezone(clinic_timezone)
+
         doctor_id = str(appointment.get("doctor_id") or "")
-        new_starts_at = None
-        duration_min = 30
+        canonical_apt_id = str(appointment.get("id") or appointment.get("_id") or appointment_id)
         matching_slot = None
+        new_starts_utc: datetime | None = None
 
         if payload.slot_id:
             matching_slot = await database["doctor_availability"].find_one({
@@ -2213,105 +2263,187 @@ async def reschedule_appointment(
             })
             if not matching_slot:
                 raise HTTPException(status_code=404, detail="Selected slot not found")
-            new_starts_at = _parse_datetime(matching_slot["starts_at"])
-            duration_min = int(matching_slot.get("duration_minutes") or 30)
+            if str(matching_slot.get("doctor_id") or "") != doctor_id:
+                raise HTTPException(status_code=409, detail="Selected slot does not belong to this doctor")
+            new_starts_utc = to_utc_datetime(matching_slot["starts_at"], default_tz=clinic_zone)
+            if payload.starts_at is not None:
+                payload_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+                if abs((payload_starts_utc - new_starts_utc).total_seconds()) > 60:
+                    raise HTTPException(status_code=422, detail="Selected slot time does not match slot_id")
         elif payload.starts_at:
-            new_starts_at = payload.starts_at
-            matching_slot = await database["doctor_availability"].find_one({
+            new_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+            doctor_slots = await database["doctor_availability"].find({
                 "tenant_id": str(principal.tenant_id),
                 "doctor_id": doctor_id,
-                "$or": [
-                    {"starts_at": new_starts_at},
-                    {"starts_at": new_starts_at.isoformat()},
-                    {"starts_at": new_starts_at.strftime("%Y-%m-%dT%H:%M:%SZ")},
-                    {"starts_at": new_starts_at.strftime("%Y-%m-%dT%H:%M:%S+00:00")},
-                ],
-            })
-            if matching_slot:
-                duration_min = int(matching_slot.get("duration_minutes") or 30)
+            }).to_list(1000)
+            for candidate in doctor_slots:
+                if not candidate.get("starts_at"):
+                    continue
+                try:
+                    cand_start_utc = to_utc_datetime(candidate["starts_at"], default_tz=clinic_zone)
+                except (ValueError, TypeError):
+                    continue
+                if abs((cand_start_utc - new_starts_utc).total_seconds()) < 1:
+                    matching_slot = candidate
+                    break
         else:
             raise HTTPException(status_code=400, detail="Missing starts_at or slot_id in reschedule request")
 
-        if new_starts_at <= datetime.now(UTC):
+        if new_starts_utc <= datetime.now(UTC):
             raise HTTPException(status_code=400, detail="Cannot reschedule to a past date or time")
 
         if matching_slot:
+            slot_status_norm = str(matching_slot.get("status", "")).lower()
+            if slot_status_norm == "blocked" or matching_slot.get("blocked") is True:
+                raise HTTPException(status_code=409, detail="Selected slot is blocked")
             is_occupied = (
                 matching_slot.get("booked") is True
                 or matching_slot.get("is_booked") is True
-                or str(matching_slot.get("status", "")).lower() in {"booked", "occupied", "reserved"}
+                or slot_status_norm in {"booked", "occupied", "reserved"}
             )
             if is_occupied:
                 raise HTTPException(status_code=409, detail="Selected slot is no longer available")
 
-        new_ends_at = new_starts_at + timedelta(minutes=duration_min)
+        if not isinstance(database, dict) or "blocked_dates" in database:
+            local_date_str = new_starts_utc.astimezone(clinic_zone).date().isoformat()
+            blocked = await database["blocked_dates"].find_one({
+                "tenant_id": str(principal.tenant_id),
+                "date": local_date_str,
+            })
+            if blocked:
+                raise HTTPException(status_code=409, detail="Appointments are unavailable on this blocked clinic date")
 
-        conflict = await database["appointments"].find_one({
+        # Preserve original booked appointment duration when available
+        duration_min = 30
+        existing_duration = _to_int(appointment.get("duration_minutes"))
+        if existing_duration is not None and existing_duration > 0:
+            duration_min = existing_duration
+        elif appointment.get("starts_at") and appointment.get("ends_at"):
+            try:
+                orig_start_utc = to_utc_datetime(appointment["starts_at"], default_tz=UTC)
+                orig_end_utc = to_utc_datetime(appointment["ends_at"], default_tz=UTC)
+                diff_mins = int(round((orig_end_utc - orig_start_utc).total_seconds() / 60))
+                if diff_mins > 0:
+                    duration_min = diff_mins
+            except (ValueError, TypeError):
+                pass
+        elif matching_slot and _to_int(matching_slot.get("duration_minutes")):
+            duration_min = int(_to_int(matching_slot.get("duration_minutes")) or 30)
+        elif matching_slot and matching_slot.get("starts_at") and matching_slot.get("ends_at"):
+            try:
+                slot_start_utc = to_utc_datetime(matching_slot["starts_at"], default_tz=clinic_zone)
+                slot_end_utc = to_utc_datetime(matching_slot["ends_at"], default_tz=clinic_zone)
+                slot_mins = int(round((slot_end_utc - slot_start_utc).total_seconds() / 60))
+                if slot_mins > 0:
+                    duration_min = slot_mins
+            except (ValueError, TypeError):
+                pass
+
+        new_ends_utc = new_starts_utc + timedelta(minutes=duration_min)
+
+        # Double-booking prevention using exact UTC datetime overlap across all active statuses
+        active_appointments = await database["appointments"].find({
             "tenant_id": str(principal.tenant_id),
             "doctor_id": doctor_id,
-            "$or": [{"id": {"$ne": str(appointment.get("id") or appointment.get("_id"))}}, {"_id": {"$ne": appointment["_id"]}}],
-            "status": {"$in": ["requested", "confirmed", "checked_in", "rescheduled"]},
-            "starts_at": {"$lt": new_ends_at.isoformat()},
-            "ends_at": {"$gt": new_starts_at.isoformat()},
-        })
-        if conflict:
-            raise HTTPException(status_code=409, detail="Doctor is not available for this time")
+            "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
+        }).to_list(500)
+        for existing_apt in active_appointments:
+            existing_id = str(existing_apt.get("id") or existing_apt.get("_id") or "")
+            if existing_id == canonical_apt_id or (
+                appointment.get("_id") is not None and existing_apt.get("_id") == appointment.get("_id")
+            ):
+                continue
+            try:
+                existing_start, existing_end = appointment_times(existing_apt)
+            except (ValueError, TypeError, KeyError):
+                continue
+            if existing_start < new_ends_utc and existing_end > new_starts_utc:
+                raise HTTPException(status_code=409, detail="Doctor is not available for this time")
 
-        old_starts_at = appointment.get("starts_at")
-        await database["doctor_availability"].update_many(
-            {
-                "tenant_id": str(principal.tenant_id),
-                "doctor_id": doctor_id,
-                "$or": [
-                    {"starts_at": old_starts_at},
-                    {"starts_at": _parse_datetime(old_starts_at).isoformat() if old_starts_at else None},
-                ],
-            },
-            {"$set": {"status": "available", "booked": False, "is_booked": False}},
-        )
-
+        # Reserve new slot first (atomically when supported) before releasing original slot
+        new_slot_id = str(matching_slot.get("id")) if matching_slot and matching_slot.get("id") else None
         if matching_slot:
+            slot_filter = {"_id": matching_slot["_id"]} if "_id" in matching_slot else {"id": new_slot_id}
             await database["doctor_availability"].update_one(
-                {"_id": matching_slot["_id"]},
+                slot_filter,
                 {"$set": {"status": "booked", "booked": True, "is_booked": True}},
             )
 
+        # Release original availability slot(s) cleanly regardless of stored ISO offset format
+        old_starts_utc = None
+        if appointment.get("starts_at"):
+            try:
+                old_starts_utc = to_utc_datetime(appointment["starts_at"], default_tz=UTC)
+            except (ValueError, TypeError):
+                old_starts_utc = None
+        old_slot_id = appointment.get("slot_id")
+        doctor_slots_for_release = await database["doctor_availability"].find({
+            "tenant_id": str(principal.tenant_id),
+            "doctor_id": doctor_id,
+        }).to_list(1000)
+        for slot_doc in doctor_slots_for_release:
+            slot_doc_id = str(slot_doc.get("id") or "")
+            if new_slot_id and slot_doc_id == new_slot_id:
+                continue
+            if matching_slot and "_id" in matching_slot and "_id" in slot_doc and slot_doc["_id"] == matching_slot["_id"]:
+                continue
+            matches_old_id = bool(old_slot_id and slot_doc_id == str(old_slot_id))
+            matches_old_time = False
+            if old_starts_utc and slot_doc.get("starts_at"):
+                try:
+                    slot_doc_start = to_utc_datetime(slot_doc["starts_at"], default_tz=clinic_zone)
+                    matches_old_time = abs((slot_doc_start - old_starts_utc).total_seconds()) < 1
+                except (ValueError, TypeError):
+                    matches_old_time = False
+            if matches_old_id or matches_old_time:
+                rel_filter = {"_id": slot_doc["_id"]} if "_id" in slot_doc else {"id": slot_doc_id}
+                await database["doctor_availability"].update_one(
+                    rel_filter,
+                    {"$set": {"status": "available", "booked": False, "is_booked": False}, "$unset": {"reservation_id": ""}},
+                )
+
         now_iso = datetime.now(UTC).isoformat()
-        new_starts_str = new_starts_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-        new_ends_str = new_ends_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        new_starts_str = new_starts_utc.isoformat()
+        new_ends_str = new_ends_utc.isoformat()
 
-        await database["appointments"].update_one(
-            {"_id": appointment["_id"]},
-            {"$set": {
-                "starts_at": new_starts_str,
-                "ends_at": new_ends_str,
-                "status": "rescheduled",
-                "rescheduled_at": now_iso,
-            }},
-        )
+        apt_filter = {"_id": appointment["_id"]} if "_id" in appointment else {"id": canonical_apt_id}
+        apt_update: dict[str, Any] = {
+            "starts_at": new_starts_str,
+            "ends_at": new_ends_str,
+            "duration_minutes": duration_min,
+            "status": "rescheduled",
+            "rescheduled_at": now_iso,
+        }
+        if new_slot_id:
+            apt_update["slot_id"] = new_slot_id
 
-        await database["appointment_events"].insert_one({
-            "id": f"evt-{secrets.token_hex(8)}",
-            "tenant_id": str(principal.tenant_id),
-            "appointment_id": str(appointment_id),
-            "actor_id": str(principal.user_id),
-            "from_status": current_status,
-            "to_status": "rescheduled",
-            "created_at": now_iso,
-        })
+        await database["appointments"].update_one(apt_filter, {"$set": apt_update})
 
-        await database["notifications"].insert_one({
-            "id": str(uuid4()),
-            "tenant_id": str(principal.tenant_id),
-            "patient_id": str(appointment.get("patient_id")),
-            "recipient_id": str(appointment.get("patient_id")),
-            "event_type": "appointment_rescheduled",
-            "subject": "Appointment Rescheduled",
-            "body": f"Your appointment has been updated to {new_starts_at.strftime('%b %d, %Y at %I:%M %p')}.",
-            "channel": "in_app",
-            "status": "queued",
-            "created_at": now_iso,
-        })
+        if not isinstance(database, dict) or "appointment_events" in database:
+            await database["appointment_events"].insert_one({
+                "id": f"evt-{secrets.token_hex(8)}",
+                "tenant_id": str(principal.tenant_id),
+                "appointment_id": canonical_apt_id,
+                "actor_id": str(principal.user_id),
+                "from_status": current_status,
+                "to_status": "rescheduled",
+                "created_at": now_iso,
+            })
+
+        if not isinstance(database, dict) or "notifications" in database:
+            local_display = format_clinic_datetime(new_starts_utc, tz_name=clinic_timezone)
+            await database["notifications"].insert_one({
+                "id": str(uuid4()),
+                "tenant_id": str(principal.tenant_id),
+                "patient_id": str(appointment.get("patient_id")),
+                "recipient_id": str(appointment.get("patient_id")),
+                "event_type": "appointment_rescheduled",
+                "subject": "Appointment Rescheduled",
+                "body": f"Your appointment has been updated to {local_display}.",
+                "channel": "in_app",
+                "status": "queued",
+                "created_at": now_iso,
+            })
 
         doctor = None
         if doctor_id:
@@ -2319,8 +2451,6 @@ async def reschedule_appointment(
                 "tenant_id": str(principal.tenant_id),
                 "$or": [{"id": str(doctor_id)}, {"user_id": str(doctor_id)}, {"user_account_id": str(doctor_id)}],
             })
-        clinic_settings = await database["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
 
         doctor_response = None
         if doctor:
@@ -2335,23 +2465,37 @@ async def reschedule_appointment(
                 registration_number=doctor.get("registration_number"),
             )
 
+        payment = None
+        if not isinstance(database, dict) or "payments" in database:
+            payment = await latest_payment(database, principal.tenant_id, canonical_apt_id)
+
         fee_paise = _to_int(appointment.get("total_payable_paise", appointment.get("fee_paise")))
         base_fee_paise = _to_int(appointment.get("base_fee_paise"))
         platform_fee_paise = _to_int(appointment.get("platform_fee_paise"))
+        if payment:
+            fee_paise = fee_paise or _to_int(payment.get("amount_paise") or payment.get("amount"))
+            base_fee_paise = base_fee_paise if base_fee_paise is not None else _to_int(payment.get("base_fee_paise"))
+            platform_fee_paise = platform_fee_paise if platform_fee_paise is not None else _to_int(payment.get("platform_fee_paise"))
+
+        preserved_payment_status = str(
+            (payment or {}).get("status")
+            or appointment.get("payment_status")
+            or "pending"
+        ).lower()
 
         return AppointmentResponse(
-            id=str(appointment_id),
+            id=canonical_apt_id,
             doctor_id=str(doctor_id or principal.user_id),
             patient_id=str(appointment.get("patient_id") or principal.user_id),
-            starts_at=new_starts_at,
-            ends_at=new_ends_at,
+            starts_at=new_starts_utc,
+            ends_at=new_ends_utc,
             status="rescheduled",
-            payment_status=str(appointment.get("payment_status", "captured")).lower(),
+            payment_status=preserved_payment_status,
             join_window_minutes=get_settings().video_join_window_minutes,
             base_fee_paise=base_fee_paise,
             platform_fee_paise=platform_fee_paise,
             total_payable_paise=fee_paise,
-            currency=str(appointment.get("currency") or "INR"),
+            currency=str(appointment.get("currency") or (payment.get("currency") if payment else "INR")),
             doctor=doctor_response,
         )
 

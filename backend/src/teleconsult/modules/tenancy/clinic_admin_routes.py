@@ -3,7 +3,7 @@
 These routes deliberately do not use the legacy SQL session. Every query carries
 the authenticated tenant (and, where present, clinic) scope explicitly.
 """
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal, require_permission
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.modules.identity.auth_routes import token_hash
 
 router = APIRouter(prefix="/clinic-admin", tags=["clinic-administration"])
@@ -142,9 +143,43 @@ async def reschedule_appointment(appointment_id: str, payload: AppointmentUpdate
     db, scope = mongo_database.database(), _scope(principal)
     appointment = await db["appointments"].find_one({**scope, "id": appointment_id})
     if not appointment or appointment.get("status") in {"cancelled", "completed"}: raise HTTPException(409, "Appointment cannot be rescheduled")
-    conflict = await db["appointments"].find_one({**scope, "doctor_id": appointment["doctor_id"], "starts_at": payload.starts_at, "status": {"$nin": ["cancelled", "completed"]}, "id": {"$ne": appointment_id}})
-    if conflict: raise HTTPException(409, "Doctor is already booked for that time")
-    result = await db["appointments"].update_one({**scope, "id": appointment_id, "status": appointment["status"]}, {"$set": {"starts_at": payload.starts_at, "status": "rescheduled", "rescheduled_by": principal.user_id, "rescheduled_at": datetime.now(UTC), "reschedule_reason": payload.reason}})
+    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+    clinic_zone = get_safe_timezone((clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE)
+    new_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+    duration_min = int(appointment.get("duration_minutes") or 0)
+    if duration_min <= 0 and appointment.get("starts_at") and appointment.get("ends_at"):
+        try:
+            diff_mins = int(round((to_utc_datetime(appointment["ends_at"], default_tz=UTC) - to_utc_datetime(appointment["starts_at"], default_tz=UTC)).total_seconds() / 60))
+            if diff_mins > 0:
+                duration_min = diff_mins
+        except (ValueError, TypeError):
+            pass
+    if duration_min <= 0:
+        duration_min = 30
+    new_ends_utc = new_starts_utc + timedelta(minutes=duration_min)
+    active_apts = await db["appointments"].find({**scope, "doctor_id": appointment["doctor_id"], "status": {"$nin": ["cancelled", "completed"]}, "id": {"$ne": appointment_id}}).to_list(500)
+    for existing in active_apts:
+        if not existing.get("starts_at"):
+            continue
+        try:
+            ex_start = to_utc_datetime(existing["starts_at"], default_tz=UTC)
+            ex_end = to_utc_datetime(existing["ends_at"], default_tz=UTC) if existing.get("ends_at") else ex_start + timedelta(minutes=int(existing.get("duration_minutes") or 30))
+        except (ValueError, TypeError):
+            continue
+        if ex_start < new_ends_utc and ex_end > new_starts_utc:
+            raise HTTPException(409, "Doctor is already booked for that time")
+    result = await db["appointments"].update_one(
+        {**scope, "id": appointment_id, "status": appointment["status"]},
+        {"$set": {
+            "starts_at": new_starts_utc.isoformat(),
+            "ends_at": new_ends_utc.isoformat(),
+            "duration_minutes": duration_min,
+            "status": "rescheduled",
+            "rescheduled_by": principal.user_id,
+            "rescheduled_at": datetime.now(UTC),
+            "reschedule_reason": payload.reason,
+        }},
+    )
     if result.modified_count != 1: raise HTTPException(409, "Appointment changed before rescheduling")
     await _appointment_audit(db, scope, principal, appointment_id, "appointment.rescheduled", payload.reason)
     return {"status": "rescheduled"}
