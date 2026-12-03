@@ -106,13 +106,16 @@ export default function PaymentOversightTab() {
       ["Captured Payments Total (INR)", `₹${Number(reconciliation?.captured_payments_total ?? 0).toFixed(2)}`],
       ["Refunded Amount (INR)", `₹${Number(reconciliation?.refunded_payments_total ?? 0).toFixed(2)}`],
       ["Net Reported Revenue (INR)", `₹${Number(reconciliation?.net_revenue ?? 0).toFixed(2)}`],
+      ["Appointment-Linked Revenue (INR)", `₹${Number(reconciliation?.appointment_linked_revenue ?? ((reconciliation?.completed_consultations_revenue ?? 0) + (reconciliation?.upcoming_or_active_consultations_revenue ?? 0))).toFixed(2)}`],
       ["Completed Visits Revenue (INR)", `₹${Number(reconciliation?.completed_consultations_revenue ?? 0).toFixed(2)}`],
       ["Upcoming / Active Bookings Revenue (INR)", `₹${Number(reconciliation?.upcoming_or_active_consultations_revenue ?? 0).toFixed(2)}`],
+      ["Unreconciled Payments Total (INR)", `₹${Number(reconciliation?.unreconciled_payments_total ?? 0).toFixed(2)}`],
       ["--------------------------------------------------"],
       [
         "Payment ID",
         "Appointment ID",
         "Appointment Status",
+        "Patient ID",
         "Patient Name",
         "Doctor Name",
         "Amount (INR)",
@@ -121,12 +124,14 @@ export default function PaymentOversightTab() {
         "Reconciliation Category",
         "Provider",
         "Razorpay Order ID",
+        "Provider Transaction ID",
         "Created At",
       ],
       ...payments.map((p) => [
         p.id,
         p.appointment_id || "",
         p.appointment_status || "",
+        p.patient_id || "",
         p.patient_name,
         p.doctor_name || "",
         Number(p.amount ?? 0).toFixed(2),
@@ -134,7 +139,8 @@ export default function PaymentOversightTab() {
         p.status,
         p.reconciliation_status || "",
         p.provider,
-        p.razorpay_order_id || p.provider_transaction_id || "",
+        p.razorpay_order_id || "",
+        p.provider_transaction_id || "",
         p.created_at || "",
       ]),
     ];
@@ -518,14 +524,66 @@ export default function PaymentOversightTab() {
                   </span>
                 </div>
                 <div className="text-[11px] text-[#577877]">
-                  Captured: ₹{grossCapturedRevenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                  Appointment-Linked:{" "}
+                  <strong className="text-[#162623]">
+                    ₹{(reconciliation?.appointment_linked_revenue ?? ((reconciliation?.completed_consultations_revenue ?? 0) + (reconciliation?.upcoming_or_active_consultations_revenue ?? 0))).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                  </strong>
+                  {" "}• Captured: ₹{grossCapturedRevenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
                   {refundedTotal > 0 ? ` • Refunded: ₹${refundedTotal.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : ""}
-                  {reconciliation?.upcoming_or_active_consultations_revenue > 0
-                    ? ` • Completed: ₹${(reconciliation.completed_consultations_revenue ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })} + Upcoming/Active: ₹${reconciliation.upcoming_or_active_consultations_revenue.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
-                    : ""}
+                  {(reconciliation?.unreconciled_payments_total ?? 0) > 0 && (
+                    <span className="text-amber-800 font-semibold">
+                      {" "}• Unreconciled: ₹{reconciliation.unreconciled_payments_total.toLocaleString("en-IN", { maximumFractionDigits: 2 })} ({reconciliation.unreconciled_payments_count || 0})
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
+
+            {reconciliation?.unreconciled_items?.length > 0 && (
+              <div className="care-card p-4 bg-amber-50/70 border border-amber-200 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-base text-amber-700">
+                      account_balance_wallet
+                    </span>
+                    <span>
+                      Unreconciled Payments Separated from Appointment-Linked Revenue (₹
+                      {(reconciliation.unreconciled_payments_total ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })})
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-amber-800">
+                    Preserved in ledger without deletion or automatic refund
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {reconciliation.unreconciled_items.map((item) => (
+                    <div
+                      key={item.payment_id}
+                      className="rounded-lg bg-white/80 border border-amber-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-mono font-bold text-[#162623]">
+                          {item.payment_id}{" "}
+                          <span className="font-sans font-semibold text-amber-800 uppercase">
+                            [{String(item.category || "").replace(/_/g, " ")}]
+                          </span>
+                        </div>
+                        <div className="text-[#577877]">
+                          Patient ID: <span className="font-mono">{item.patient_id || "N/A"}</span> • Appointment ID:{" "}
+                          <span className="font-mono">{item.appointment_id || "Unlinked"}</span>
+                          {item.razorpay_order_id ? ` • Order: ${item.razorpay_order_id}` : ""}
+                          {item.provider_transaction_id ? ` • Tx: ${item.provider_transaction_id}` : ""}
+                        </div>
+                        <div className="text-amber-800">{item.reason}</div>
+                      </div>
+                      <div className="font-bold text-[#162623]">
+                        ₹{Number(item.amount_inr ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="care-card p-4">
               <div className="relative">
@@ -562,7 +620,29 @@ export default function PaymentOversightTab() {
                 <div className="rounded-xl bg-[#F0F5F7] p-4 text-xs space-y-2">
                   <div>
                     <strong>Patient Name:</strong>{" "}
-                    {selectedPayment.patient_name}
+                    {selectedPayment.patient_name}{" "}
+                    {selectedPayment.patient_id ? (
+                      <span className="font-mono text-[11px] text-[#577877]">
+                        ({selectedPayment.patient_id})
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <strong>Appointment ID:</strong>{" "}
+                    <span className="font-mono">
+                      {selectedPayment.appointment_id || "None (Unlinked)"}
+                    </span>
+                    {selectedPayment.appointment_status ? (
+                      <span className="text-[#577877]">
+                        {" "}({selectedPayment.appointment_status})
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <strong>Reconciliation Status:</strong>{" "}
+                    <span className={`font-semibold ${selectedPayment.reconciled === false ? "text-amber-800" : "text-[#25836F]"}`}>
+                      {String(selectedPayment.reconciliation_status || selectedPayment.status).replace(/_/g, " ")}
+                    </span>
                   </div>
                   <div>
                     <strong>Amount Paid:</strong> ₹{selectedPayment.amount}{" "}
@@ -574,11 +654,15 @@ export default function PaymentOversightTab() {
                   </div>
                   <div>
                     <strong>Razorpay Order ID:</strong>{" "}
-                    {selectedPayment.razorpay_order_id || "N/A"}
+                    <span className="font-mono">
+                      {selectedPayment.razorpay_order_id || "N/A"}
+                    </span>
                   </div>
                   <div>
                     <strong>Transaction ID:</strong>{" "}
-                    {selectedPayment.provider_transaction_id || "N/A"}
+                    <span className="font-mono">
+                      {selectedPayment.provider_transaction_id || "N/A"}
+                    </span>
                   </div>
                   <div>
                     <strong>Payment Status:</strong>{" "}
@@ -775,30 +859,43 @@ export default function PaymentOversightTab() {
                           </div>
                         </td>
                         <td className="p-3 font-semibold text-[#162623]">
-                          {p.patient_name}
+                          <div>{p.patient_name}</div>
+                          <div className="text-[10px] font-normal text-[#577877] font-mono">
+                            {p.appointment_id ? `Apt: ${p.appointment_id}` : "Unlinked Payment"}
+                          </div>
                         </td>
                         <td className="p-3 text-[#577877] font-mono text-[10px]">
-                          {p.razorpay_order_id ||
-                            p.provider_transaction_id ||
-                            "N/A"}
+                          <div>{p.razorpay_order_id || "N/A"}</div>
+                          {p.provider_transaction_id && (
+                            <div className="text-[9px] text-[#577877]/80">
+                              {p.provider_transaction_id}
+                            </div>
+                          )}
                         </td>
                         <td className="p-3 font-bold text-[#25836F]">
                           ₹{p.amount}
                         </td>
                         <td className="p-3">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                              ["captured", "success", "paid"].includes(
-                                String(p.status).toLowerCase(),
-                              )
-                                ? "bg-emerald-100 text-emerald-800"
-                                : p.status === "refunded"
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-red-100 text-red-800"
-                            }`}
-                          >
-                            {p.status}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                ["captured", "success", "paid"].includes(
+                                  String(p.status).toLowerCase(),
+                                )
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : p.status === "refunded"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-red-100 text-red-800"
+                              }`}
+                            >
+                              {p.status}
+                            </span>
+                            {p.reconciliation_status && p.reconciled === false && (
+                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[9px] font-bold uppercase">
+                                {String(p.reconciliation_status).replace(/_/g, " ")}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-3 text-right space-x-2">
                           <button

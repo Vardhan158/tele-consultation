@@ -744,4 +744,315 @@ async def test_checked_in_appointments_in_clinical_sla_waiting_queue(monkeypatch
         assert updated_apt["doctor_id"] == "doc-sla-2"
 
 
+@pytest.mark.asyncio
+async def test_unreconciled_payments_separated_from_appointment_linked_revenue(monkeypatch):
+    """Verify unreconciled payments (unlinked, orphaned, duplicate, cancelled-unrefunded) are separated without altering totals."""
+    from httpx import ASGITransport, AsyncClient
+    from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
+    from teleconsult.main import create_app
+    import teleconsult.kernel.mongodb.client as mongo_client
+
+    tenant_id = get_settings().default_tenant_id
+    now = datetime.now(UTC)
+    iso_db = InMemoryDatabase()
+
+    await iso_db["doctors"].insert_one({
+        "id": "doc-u1",
+        "user_id": "doc-u1",
+        "tenant_id": tenant_id,
+        "full_name": "Dr. Kavita Iyer",
+        "specialty": "Dermatology",
+        "approval_status": "approved",
+        "active": True,
+    })
+    await iso_db["patients"].insert_one({
+        "id": "pat-u1",
+        "user_id": "pat-u1",
+        "tenant_id": tenant_id,
+        "full_name": "Rohan Verma",
+    })
+
+    # 3 completed appointments × ₹550 = ₹1,650 appointment-linked revenue
+    for i in range(1, 4):
+        aid = f"apt-valid-{i}"
+        await iso_db["appointments"].insert_one({
+            "id": aid,
+            "tenant_id": tenant_id,
+            "doctor_id": "doc-u1",
+            "patient_id": "pat-u1",
+            "starts_at": (now - timedelta(days=i)).isoformat(),
+            "ends_at": (now - timedelta(days=i) + timedelta(minutes=30)).isoformat(),
+            "status": "completed",
+            "total_payable_paise": 55000,
+            "created_at": (now - timedelta(days=i, hours=2)).isoformat(),
+        })
+        await iso_db["payments"].insert_one({
+            "id": f"pay-valid-{i}",
+            "tenant_id": tenant_id,
+            "appointment_id": aid,
+            "patient_id": "pat-u1",
+            "doctor_id": "doc-u1",
+            "amount_paise": 55000,
+            "status": "captured",
+            "provider_order_id": f"order_valid_{i}",
+            "provider_transaction_id": f"pay_rzp_valid_{i}",
+            "created_at": (now - timedelta(days=i, hours=2)).isoformat(),
+        })
+
+    # Unreconciled #1: Unlinked payment (no appointment_id) -> ₹550
+    await iso_db["payments"].insert_one({
+        "id": "pay-unlinked-550",
+        "tenant_id": tenant_id,
+        "appointment_id": None,
+        "patient_id": "pat-u1",
+        "amount_paise": 55000,
+        "status": "captured",
+        "razorpay_order_id": "order_unlinked_550",
+        "provider_transaction_id": "pay_rzp_unlinked_550",
+        "created_at": (now - timedelta(days=1)).isoformat(),
+    })
+
+    # Unreconciled #2: Orphaned payment (missing appointment record) -> ₹550
+    await iso_db["payments"].insert_one({
+        "id": "pay-orphan-550",
+        "tenant_id": tenant_id,
+        "appointment_id": "apt-does-not-exist",
+        "patient_id": "pat-u1",
+        "amount_paise": 55000,
+        "status": "captured",
+        "razorpay_order_id": "order_orphan_550",
+        "provider_transaction_id": "pay_rzp_orphan_550",
+        "created_at": (now - timedelta(days=2)).isoformat(),
+    })
+
+    # Unreconciled #3: Duplicate capture on apt-valid-1 -> ₹550
+    await iso_db["payments"].insert_one({
+        "id": "pay-dup-550",
+        "tenant_id": tenant_id,
+        "appointment_id": "apt-valid-1",
+        "patient_id": "pat-u1",
+        "doctor_id": "doc-u1",
+        "amount_paise": 55000,
+        "status": "captured",
+        "razorpay_order_id": "order_dup_550",
+        "provider_transaction_id": "pay_rzp_dup_550",
+        "created_at": (now - timedelta(hours=12)).isoformat(),
+    })
+
+    # Unreconciled #4: Cancelled appointment with unrefunded capture -> ₹550
+    await iso_db["appointments"].insert_one({
+        "id": "apt-canc-unrefunded",
+        "tenant_id": tenant_id,
+        "doctor_id": "doc-u1",
+        "patient_id": "pat-u1",
+        "starts_at": (now - timedelta(days=4)).isoformat(),
+            "ends_at": (now - timedelta(days=4) + timedelta(minutes=30)).isoformat(),
+        "status": "cancelled",
+        "created_at": (now - timedelta(days=4, hours=2)).isoformat(),
+    })
+    await iso_db["payments"].insert_one({
+        "id": "pay-canc-550",
+        "tenant_id": tenant_id,
+        "appointment_id": "apt-canc-unrefunded",
+        "patient_id": "pat-u1",
+        "doctor_id": "doc-u1",
+        "amount_paise": 55000,
+        "status": "captured",
+        "razorpay_order_id": "order_canc_550",
+        "provider_transaction_id": "pay_rzp_canc_550",
+        "created_at": (now - timedelta(days=4, hours=2)).isoformat(),
+    })
+
+    monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: iso_db)
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = {"X-Dev-Admin-Id": "admin-unrec", "X-Dev-Tenant-Id": tenant_id}
+
+        ov = (await client.get("/admin/overview?time_range=all", headers=headers)).json()
+        rp = (await client.get("/admin/reports?time_range=all", headers=headers)).json()
+        rec = (await client.get("/admin/payments/reconciliation?time_range=all", headers=headers)).json()
+        pays = (await client.get("/admin/payments?time_range=all", headers=headers)).json()
+
+        # Total ledger preserved (7 × ₹550 = ₹3,850); NO deletion, NO refund, NO artificial adjustment
+        assert ov["kpis"]["net_revenue"] == rp["summary"]["net_revenue"] == rec["net_revenue"] == 3850.0
+        assert rec["captured_payments_count"] == 7
+        assert rec["refunded_payments_total"] == 0.0
+
+        # Mutually exclusive split: ₹1,650 appointment-linked + ₹2,200 unreconciled = ₹3,850
+        assert rec["appointment_linked_revenue"] == 1650.0
+        assert rec["completed_consultations_revenue"] == 1650.0
+        assert rec["upcoming_or_active_consultations_revenue"] == 0.0
+        assert rec["unreconciled_payments_total"] == 2200.0
+        assert rec["unreconciled_payments_count"] == 4
+        assert rec["unlinked_or_orphaned_payments_revenue"] == 1100.0
+        assert rec["duplicate_capture_excess_revenue"] == 550.0
+        assert rec["cancelled_or_unfulfilled_unrefunded_revenue"] == 550.0
+        assert ov["kpis"]["appointment_linked_revenue"] == 1650.0
+        assert ov["kpis"]["unreconciled_payments_total"] == 2200.0
+        assert rp["summary"]["appointment_linked_revenue"] == 1650.0
+        assert rp["summary"]["unreconciled_payments_total"] == 2200.0
+        assert round(sum(s["revenue"] for s in rp["by_specialty"]), 2) == 3850.0
+
+        # Traceability fields on /admin/payments
+        pay_map = {p["id"]: p for p in pays}
+        assert pay_map["pay-valid-1"]["reconciled"] is True
+        assert pay_map["pay-valid-1"]["reconciliation_status"] == "completed_visit"
+        assert pay_map["pay-valid-1"]["razorpay_order_id"] == "order_valid_1"
+        assert pay_map["pay-valid-1"]["provider_transaction_id"] == "pay_rzp_valid_1"
+
+        assert pay_map["pay-unlinked-550"]["reconciled"] is False
+        assert pay_map["pay-unlinked-550"]["reconciliation_status"] == "unlinked_payment"
+        assert pay_map["pay-unlinked-550"]["patient_id"] == "pat-u1"
+        assert pay_map["pay-unlinked-550"]["appointment_id"] is None
+
+        assert pay_map["pay-orphan-550"]["reconciled"] is False
+        assert pay_map["pay-orphan-550"]["reconciliation_status"] == "orphaned_payment"
+        assert pay_map["pay-dup-550"]["reconciled"] is False
+        assert pay_map["pay-dup-550"]["reconciliation_status"] == "duplicate_capture"
+        assert pay_map["pay-dup-550"]["is_duplicate_capture"] is True
+        assert pay_map["pay-canc-550"]["reconciled"] is False
+        assert pay_map["pay-canc-550"]["reconciliation_status"] == "unrefunded_cancelled_or_expired"
+
+        # Original payment documents remain untouched in DB
+        assert await iso_db["payments"].count_documents({}) == 7
+
+
+@pytest.mark.asyncio
+async def test_doctor_utilization_handles_zero_slots_and_timezone_matching(monkeypatch):
+    """Verify doctor utilization returns 0.0% when no eligible slots exist and matches +05:30 vs UTC slots."""
+    from httpx import ASGITransport, AsyncClient
+    from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
+    from teleconsult.main import create_app
+    import teleconsult.kernel.mongodb.client as mongo_client
+
+    tenant_id = get_settings().default_tenant_id
+    now = datetime.now(UTC)
+    iso_db = InMemoryDatabase()
+
+    await iso_db["doctors"].insert_one({
+        "id": "doc-util-1",
+        "user_id": "doc-util-1",
+        "tenant_id": tenant_id,
+        "full_name": "Dr. Utilization Check",
+        "specialty": "General Medicine",
+        "approval_status": "approved",
+        "active": True,
+    })
+
+    # Case 1: Appointments exist, but doctor_availability has ONLY blocked/deleted slots -> 0.0% (NOT 100.0%)
+    future_utc = now + timedelta(days=2)
+    await iso_db["appointments"].insert_one({
+        "id": "apt-util-1",
+        "tenant_id": tenant_id,
+        "doctor_id": "doc-util-1",
+        "starts_at": future_utc.isoformat(),
+        "status": "confirmed",
+        "created_at": now.isoformat(),
+    })
+    await iso_db["doctor_availability"].insert_one({
+        "id": "slot-blocked-only",
+        "tenant_id": tenant_id,
+        "doctor_id": "doc-util-1",
+        "starts_at": future_utc.isoformat(),
+        "status": "blocked",
+    })
+    await iso_db["doctor_availability"].insert_one({
+        "id": "slot-deleted-only",
+        "tenant_id": tenant_id,
+        "doctor_id": "doc-util-1",
+        "starts_at": (now - timedelta(days=1)).isoformat(),
+        "status": "deleted",
+    })
+
+    monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: iso_db)
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = {"X-Dev-Admin-Id": "admin-util", "X-Dev-Tenant-Id": tenant_id}
+        rp_empty = (await client.get("/admin/reports?time_range=30d", headers=headers)).json()
+        assert rp_empty["summary"]["booked_slots"] == 1
+        assert rp_empty["summary"]["available_capacity_slots"] == 0
+        assert rp_empty["summary"]["doctor_utilization_rate"] == "0.0%"
+
+        # Case 2: Add matching booked slot encoded in +05:30 IST + 3 available slots in UTC -> 1 / 4 = 25.0%
+        from datetime import timezone
+        ist_tz = timezone(timedelta(hours=5, minutes=30))
+        await iso_db["doctor_availability"].insert_one({
+            "id": "slot-ist-booked",
+            "tenant_id": tenant_id,
+            "doctor_id": "doc-util-1",
+            "starts_at": future_utc.astimezone(ist_tz).isoformat(),
+            "status": "booked",
+            "booked": True,
+        })
+        for d in range(1, 4):
+            await iso_db["doctor_availability"].insert_one({
+                "id": f"slot-open-{d}",
+                "tenant_id": tenant_id,
+                "doctor_id": "doc-util-1",
+                "starts_at": (now - timedelta(days=d)).isoformat(),
+                "status": "available",
+            })
+
+        rp_with_slots = (await client.get("/admin/reports?time_range=30d", headers=headers)).json()
+        assert rp_with_slots["summary"]["booked_slots"] == 1
+        assert rp_with_slots["summary"]["available_capacity_slots"] == 4
+        assert rp_with_slots["summary"]["doctor_utilization_rate"] == "25.0%"
+
+
+@pytest.mark.asyncio
+async def test_sla_breach_probability_is_dynamic_and_not_hardcoded(monkeypatch):
+    """Verify SLA breach probability scales dynamically with wait duration, queue depth, and doctor availability."""
+    from httpx import ASGITransport, AsyncClient
+    from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
+    from teleconsult.main import create_app
+    import teleconsult.kernel.mongodb.client as mongo_client
+
+    tenant_id = get_settings().default_tenant_id
+    now = datetime.now(UTC)
+    iso_db = InMemoryDatabase()
+
+    await iso_db["doctors"].insert_one({
+        "id": "doc-sla-dyn",
+        "user_id": "doc-sla-dyn",
+        "tenant_id": tenant_id,
+        "full_name": "Dr. Dynamic SLA",
+        "approval_status": "approved",
+        "active": True,
+        "urgent_care_duty": True,
+    })
+
+    # Three breached tickets with distinct wait durations (21m, 45m, 120m)
+    for tid, mins in [("ucq-b-21", 21), ("ucq-b-45", 45), ("ucq-b-120", 120)]:
+        await iso_db["urgent_care_queue"].insert_one({
+            "id": tid,
+            "tenant_id": tenant_id,
+            "patient_id": f"pat-{tid}",
+            "patient_name": f"Patient {mins}m",
+            "chief_complaint": "Urgent review",
+            "status": "claimed",
+            "claimed_by_doctor_id": "doc-sla-dyn",
+            "created_at": (now - timedelta(minutes=mins)).isoformat(),
+        })
+
+    monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: iso_db)
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        headers = {"X-Dev-Admin-Id": "admin-sla-dyn", "X-Dev-Tenant-Id": tenant_id}
+        sla_1 = (await client.get("/admin/sla/monitor", headers=headers)).json()
+        by_id_1 = {t["ticket_id"]: t for t in sla_1["tickets"]}
+
+        p21 = by_id_1["ucq-b-21"]["breach_probability"]
+        p45 = by_id_1["ucq-b-45"]["breach_probability"]
+        p120 = by_id_1["ucq-b-120"]["breach_probability"]
+        assert 0.90 <= p21 < p45 < p120 <= 0.99
+
+        # Remove on-duty capacity & make ucq-b-21 unassigned -> probability increases dynamically
+        await iso_db["doctors"].update_one({"id": "doc-sla-dyn"}, {"$set": {"urgent_care_duty": False, "active": False, "approval_status": "pending"}})
+        await iso_db["urgent_care_queue"].update_one({"id": "ucq-b-21"}, {"$set": {"claimed_by_doctor_id": None, "status": "waiting"}})
+        sla_2 = (await client.get("/admin/sla/monitor", headers=headers)).json()
+        by_id_2 = {t["ticket_id"]: t for t in sla_2["tickets"]}
+        assert by_id_2["ucq-b-21"]["breach_probability"] > p21
+
+
+
 
