@@ -941,6 +941,18 @@ async def razorpay_webhook(
                     }
                 },
             )
+            if payment.get("doctor_id") and payment.get("appointment_id"):
+                try:
+                    from teleconsult.services.payout_ledger import record_doctor_payout_ledger_entry
+                    await record_doctor_payout_ledger_entry(
+                        db=db,
+                        tenant_id=str(payment.get("tenant_id")),
+                        payment=payment,
+                        appointment_id=str(payment.get("appointment_id")),
+                        doctor_id=str(payment.get("doctor_id")),
+                    )
+                except Exception as payout_err:
+                    logging.getLogger("uvicorn").error("Failed to record webhook payout ledger: %s", payout_err)
             appointment = await db["appointments"].find_one({"id": payment.get("appointment_id")})
             doctor = await db["doctors"].find_one({"tenant_id": payment.get("tenant_id"), "id": payment.get("doctor_id")})
             patient = await db["patients"].find_one({"tenant_id": payment.get("tenant_id"), "$or": [{"id": appointment.get("patient_id")} , {"user_id": appointment.get("patient_id")}]}) if appointment else None
@@ -995,6 +1007,15 @@ async def razorpay_webhook(
                 },
                 upsert=True,
             )
+            from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
+            await sync_payout_ledger_reversal(
+                db,
+                str(payment.get("tenant_id")),
+                payment_id=str(payment.get("id")),
+                appointment_id=str(payment.get("appointment_id")) if payment.get("appointment_id") else None,
+                reason="Razorpay refund processed via webhook",
+                reversal_status="refunded",
+            )
         elif event_type == "refund.failed":
             await db["payments"].update_one(
                 {"id": payment["id"]},
@@ -1045,6 +1066,15 @@ async def request_refund(
                 {"id": payment["appointment_id"], "tenant_id": str(principal.tenant_id)},
                 {"$set": {"payment_status": "refunded", "status": "cancelled"}}
             )
+        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
+        await sync_payout_ledger_reversal(
+            db,
+            str(principal.tenant_id),
+            payment_id=str(payment.get("id")),
+            appointment_id=str(payment.get("appointment_id")) if payment.get("appointment_id") else None,
+            reason="Patient refund processed",
+            reversal_status="refunded",
+        )
         return RefundResponse(
             id=str(payment.get("id")),
             status="refunded",

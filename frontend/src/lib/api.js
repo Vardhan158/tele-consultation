@@ -751,7 +751,41 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  payoutLedger: () => apiRequest("/admin/payout-ledger"),
+  payoutLedger: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.financial_year && params.financial_year !== "all") {
+      qs.set("financial_year", params.financial_year);
+    }
+    if (params.doctor_id && params.doctor_id !== "all") {
+      qs.set("doctor_id", params.doctor_id);
+    }
+    if (params.time_range && params.time_range !== "all") {
+      qs.set("time_range", params.time_range);
+    }
+    const query = qs.toString();
+    return apiRequest(`/admin/payout-ledger${query ? `?${query}` : ""}`);
+  },
+  exportPayoutLedgerCsv: async (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.financial_year && params.financial_year !== "all") {
+      qs.set("financial_year", params.financial_year);
+    }
+    if (params.doctor_id && params.doctor_id !== "all") {
+      qs.set("doctor_id", params.doctor_id);
+    }
+    if (params.time_range && params.time_range !== "all") {
+      qs.set("time_range", params.time_range);
+    }
+    const query = qs.toString();
+    const response = await fetch(
+      `${API_BASE_URL}/admin/payout-ledger/export${query ? `?${query}` : ""}`,
+      { credentials: "include" },
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to export payout ledger CSV (${response.status})`);
+    }
+    return response.blob();
+  },
   payments: (status = "all", range = "all") =>
     apiRequest(
       `/admin/payments?${new URLSearchParams({ status_filter: status, time_range: range })}`,

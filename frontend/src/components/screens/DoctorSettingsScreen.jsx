@@ -110,12 +110,12 @@ export default function DoctorSettingsScreen() {
             Doctor Settings &amp; Financials
           </h1>
           <p className="text-xs text-[#577877] mt-1">
-            Manage security, Section 194J payout ledger, and support requests.
+            Manage security, consultation earnings ledger, and support requests.
           </p>
         </div>
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold">
           <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-          <span>Statutory Tax Compliance: Section 194J</span>
+          <span>Verified Consultation Earnings &amp; Tax Ledger</span>
         </div>
       </div>
 
@@ -243,7 +243,7 @@ export default function DoctorSettingsScreen() {
           )}
       </div>
 
-      {/* SECTION 194J PAYOUT & EARNINGS LEDGER */}
+      {/* CONSULTATION EARNINGS, TDS & PAYOUT LEDGER */}
       <div className="rounded-2xl bg-white border border-[#577877]/15 p-6 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#577877]/15 pb-3">
           <div>
@@ -251,15 +251,15 @@ export default function DoctorSettingsScreen() {
               <span className="material-symbols-outlined text-base">
                 account_balance_wallet
               </span>
-              <span>Consultation Earnings &amp; Section 194J TDS Ledger</span>
+              <span>Consultation Earnings, TDS &amp; Payout Ledger</span>
             </h2>
             <p className="text-xs text-[#577877] mt-0.5">
-              Financial Year: {payoutData?.financial_year || "2026-2027"} ·
-              Indian Income Tax Act (1961)
+              Financial Year: {payoutData?.financial_year || payoutData?.current_financial_year || "Current"} ·
+              FY TDS Threshold: ₹{(payoutData?.tds_threshold_inr ?? 50000).toLocaleString("en-IN")}
             </p>
           </div>
           <span className="text-[11px] font-bold text-[#25836F] bg-[#EEF6F3] px-2.5 py-1 rounded-full">
-            10% TDS Automatically Withheld
+            Effective TDS: {payoutData?.effective_tds_percent ?? 0}%
           </span>
         </div>
 
@@ -267,54 +267,70 @@ export default function DoctorSettingsScreen() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 space-y-1">
             <span className="text-[#577877] block font-medium">
-              Gross Consultation
+              Completed Verified Gross
             </span>
             <span className="text-base font-bold text-[#162623] block">
               ₹{(payoutData?.total_gross_inr || 0).toFixed(2)}
             </span>
             <span className="text-[10px] text-[#577877]">
-              Total patient payments
+              {payoutData?.total_transactions || 0} completed consultations
             </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 space-y-1">
             <span className="text-[#577877] block font-medium">
-              Platform Fee (15%)
+              Commission ({payoutData?.effective_commission_percent ?? 0}%)
             </span>
             <span className="text-base font-bold text-amber-700 block">
               -₹{(payoutData?.total_platform_commission_inr || 0).toFixed(2)}
             </span>
-            <span className="text-[10px] text-[#577877]">Technology infra</span>
+            <span className="text-[10px] text-[#577877]">Configured terms</span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
             <span className="text-amber-800 block font-bold">
-              TDS Section 194J (10%)
+              TDS Withheld ({payoutData?.effective_tds_percent ?? 0}%)
             </span>
             <span className="text-base font-bold text-amber-900 block">
               -₹{(payoutData?.total_tds_withheld_inr || 0).toFixed(2)}
             </span>
             <span className="text-[10px] text-amber-700">
-              Form 26AS Tax Credit
+              Taxable: ₹{(payoutData?.total_taxable_amount_inr || 0).toFixed(2)}
             </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
-            <span className="text-emerald-800 block font-bold">Net Payout</span>
+            <span className="text-emerald-800 block font-bold">Settlement-Ready Net</span>
             <span className="text-base font-bold text-emerald-900 block">
-              ₹{(payoutData?.total_net_payable_inr || 0).toFixed(2)}
+              ₹{(payoutData?.settlement_ready_net_inr ?? payoutData?.total_net_payable_inr ?? 0).toFixed(2)}
             </span>
             <span className="text-[10px] text-emerald-700">
-              Disbursed to doctor
+              Disbursed: ₹{(payoutData?.disbursed_net_inr || 0).toFixed(2)}
             </span>
           </div>
         </div>
+
+        {(payoutData?.pending_consultations_count || 0) > 0 && (
+          <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-between text-xs">
+            <div>
+              <span className="font-bold text-sky-900 block">
+                Pending Consultations ({payoutData.pending_consultations_count})
+              </span>
+              <span className="text-[11px] text-sky-800">
+                Verified payments awaiting consultation completion before becoming settlement-ready.
+              </span>
+            </div>
+            <span className="font-bold text-sky-900">
+              ₹{(payoutData?.pending_net_estimated_inr || 0).toFixed(2)}
+            </span>
+          </div>
+        )}
 
         {/* Detailed Transactions List */}
         {payoutData?.entries?.length > 0 ? (
           <div className="space-y-2 pt-2">
             <h4 className="text-xs font-bold text-[#162623] uppercase tracking-wider">
-              Settlement Ledger
+              Verified Settlement Ledger
             </h4>
             <div className="max-h-60 overflow-y-auto space-y-1.5 border border-[#577877]/15 rounded-xl p-2 bg-[#F9FBFA]">
               {payoutData.entries.map((entry) => (
@@ -332,7 +348,10 @@ export default function DoctorSettingsScreen() {
                             "en-IN",
                             { month: "short", day: "numeric", year: "numeric" },
                           )
-                        : "Recent"}
+                        : "Recent"}{" "}
+                      · {String(entry.payout_status || "settlement_ready").replace(/_/g, " ")}
+                      {entry.payout_reference ? ` · Ref: ${entry.payout_reference}` : ""}
+                      {entry.settled_at ? ` · Settled: ${new Date(entry.settled_at).toLocaleDateString("en-IN")}` : ""}
                     </span>
                   </div>
                   <div className="text-right">
@@ -340,7 +359,7 @@ export default function DoctorSettingsScreen() {
                       Net: ₹{entry.net_payable_inr.toFixed(2)}
                     </span>
                     <span className="text-[10px] text-[#577877] block">
-                      Gross: ₹{entry.gross_amount_inr.toFixed(2)} · TDS: ₹
+                      Gross: ₹{entry.gross_amount_inr.toFixed(2)} · TDS ({entry.tds_rate_percent ?? 0}%): ₹
                       {entry.tds_withheld_inr.toFixed(2)}
                     </span>
                   </div>
@@ -355,13 +374,10 @@ export default function DoctorSettingsScreen() {
             </span>
             <div className="space-y-1">
               <p className="font-bold text-[#162623]">
-                Statutory Payout Transparency
+                Verified Settlement &amp; Tax Transparency
               </p>
               <p className="leading-relaxed">
-                As consultations are booked and completed, Section 194J 10% tax
-                withholding and net earnings will automatically ledger here with
-                zero discrepancy. All withheld taxes are reconciled for your
-                Form 16A quarterly TDS certificates.
+                Settlement-ready earnings are calculated from completed consultations with verified payments using configured commercial terms. Applicable TDS is validated against financial-year thresholds and PAN status.
               </p>
             </div>
           </div>

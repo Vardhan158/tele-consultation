@@ -153,46 +153,59 @@ async def test_section_194j_payout_and_ledger_reconciliation(monkeypatch):
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
     doctor_id = "doc-tds-1"
+    await mock_db["clinic_settings"].insert_one({
+        "tenant_id": "ten-tds",
+        "tan_number": "BLRC12345D",
+    })
     await mock_db["doctors"].insert_one({
         "id": doctor_id,
         "user_id": doctor_id,
         "tenant_id": "ten-tds",
         "full_name": "Dr. Sharma",
+        "pan_number": "ABCDE1234F",
+        "pan_verified": True,
+        "commission_rate": 0.15,
         "approval_status": "approved",
         "active": True,
         "approved_for_consultation": True,
     })
 
-    # Seed 2 Section 194J ledger entries: ₹1,000 (100k paise) and ₹2,000 (200k paise)
-    await mock_db["doctor_payout_ledger"].insert_one({
-        "id": "payout-entry-1",
+    now_iso = datetime.now(UTC).isoformat()
+    # Seed 2 completed consultations & verified captured payments:
+    # ₹40,000 (below ₹50,000 FY threshold -> ₹0 TDS) + ₹30,000 (crosses ₹50,000 threshold by ₹20,000 -> 10% TDS on ₹20,000 = ₹2,000)
+    await mock_db["appointments"].insert_one({
+        "id": "apt-1",
+        "tenant_id": "ten-tds",
+        "doctor_id": doctor_id,
+        "patient_id": "pat-1",
+        "status": "completed",
+        "completed_at": now_iso,
+    })
+    await mock_db["appointments"].insert_one({
+        "id": "apt-2",
+        "tenant_id": "ten-tds",
+        "doctor_id": doctor_id,
+        "patient_id": "pat-2",
+        "status": "completed",
+        "completed_at": now_iso,
+    })
+    await mock_db["payments"].insert_one({
+        "id": "pay-1",
         "tenant_id": "ten-tds",
         "doctor_id": doctor_id,
         "appointment_id": "apt-1",
-        "payment_id": "pay-1",
-        "gross_amount_paise": 100_000,
-        "platform_fee_paise": 15_000,
-        "tds_rate": 0.10,
-        "tds_withheld_paise": 10_000,
-        "net_payable_paise": 75_000,
-        "status": "recorded",
-        "financial_year": "2026-2027",
-        "created_at": datetime.now(UTC).isoformat(),
+        "amount_paise": 4_000_000,
+        "status": "captured",
+        "verified_at": now_iso,
     })
-    await mock_db["doctor_payout_ledger"].insert_one({
-        "id": "payout-entry-2",
+    await mock_db["payments"].insert_one({
+        "id": "pay-2",
         "tenant_id": "ten-tds",
         "doctor_id": doctor_id,
         "appointment_id": "apt-2",
-        "payment_id": "pay-2",
-        "gross_amount_paise": 200_000,
-        "platform_fee_paise": 30_000,
-        "tds_rate": 0.10,
-        "tds_withheld_paise": 20_000,
-        "net_payable_paise": 150_000,
-        "status": "recorded",
-        "financial_year": "2026-2027",
-        "created_at": datetime.now(UTC).isoformat(),
+        "amount_paise": 3_000_000,
+        "status": "captured",
+        "verified_at": now_iso,
     })
 
     doc_principal = Principal(
@@ -203,15 +216,18 @@ async def test_section_194j_payout_and_ledger_reconciliation(monkeypatch):
     )
 
     # 1. Doctor queries personal earnings and Section 194J TDS
+    # Gross = ₹70,000; 15% Commission = ₹10,500; Doctor Fee (taxable base) = ₹59,500
+    # Cumulative crosses ₹50,000 FY threshold by ₹9,500 -> 10% TDS = ₹950; Net = ₹58,550
     doc_payouts = await doctor_get_payouts(principal=doc_principal)
-    assert doc_payouts["total_gross_inr"] == 3000.0
-    assert doc_payouts["total_platform_commission_inr"] == 450.0
-    assert doc_payouts["total_tds_withheld_inr"] == 300.0  # 10% TDS
-    assert doc_payouts["total_net_payable_inr"] == 2250.0
+    assert doc_payouts["total_gross_inr"] == 70000.0
+    assert doc_payouts["total_platform_commission_inr"] == 10500.0
+    assert doc_payouts["total_doctor_fee_inr"] == 59500.0
+    assert doc_payouts["total_taxable_amount_inr"] == 9500.0
+    assert doc_payouts["total_tds_withheld_inr"] == 950.0
+    assert doc_payouts["total_net_payable_inr"] == 58550.0
     assert len(doc_payouts["entries"]) == 2
 
     # 2. Clinic Admin queries clinic-wide statutory TDS ledger
-    from fastapi import Request
     admin_req = type("Req", (), {"cookies": {}, "headers": {}})()
     admin_principal = Principal(
         user_id="admin-1",
@@ -228,9 +244,9 @@ async def test_section_194j_payout_and_ledger_reconciliation(monkeypatch):
     monkeypatch.setattr(settings, "default_tenant_id", "ten-tds")
 
     admin_ledger = await get_clinic_payout_ledger(request=admin_req)
-    assert admin_ledger["total_gross_inr"] == 3000.0
-    assert admin_ledger["total_tds_withheld_inr"] == 300.0
-    assert admin_ledger["total_net_payable_inr"] == 2250.0
+    assert admin_ledger["total_gross_inr"] == 70000.0
+    assert admin_ledger["total_tds_withheld_inr"] == 950.0
+    assert admin_ledger["total_net_payable_inr"] == 58550.0
     assert admin_ledger["total_transactions"] == 2
 
 
