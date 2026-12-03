@@ -134,9 +134,7 @@ export default function DashboardScreen({ onNavigate }) {
 
   const clinicName = nextVisit?.doctor?.clinic_name || "";
 
-  const tz =
-    nextVisit?.doctor?.timezone ||
-    Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = nextVisit?.doctor?.timezone || "Asia/Kolkata";
   const visitDateObj = nextVisit?.starts_at
     ? new Date(nextVisit.starts_at)
     : null;

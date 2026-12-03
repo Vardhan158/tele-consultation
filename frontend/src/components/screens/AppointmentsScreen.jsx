@@ -33,8 +33,7 @@ function formatDbAppointment(apt) {
     ? new Date(apt.ends_at)
     : new Date(startDate.getTime() + 30 * 60000);
 
-  const tz =
-    apt.doctor?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = apt.doctor?.timezone || "Asia/Kolkata";
 
   const dateShort = startDate.toLocaleDateString("en-US", {
     timeZone: tz,
@@ -2093,6 +2092,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
                   {rescheduleSlots.map((slot) => {
                     const startDt = new Date(slot.starts_at);
+                    const slotTz =
+                      slot.timezone ||
+                      rescheduleApt?.doctor?.timezone ||
+                      "Asia/Kolkata";
                     const isSelected =
                       selectedRescheduleSlot?.id === slot.id ||
                       selectedRescheduleSlot?.starts_at === slot.starts_at;
@@ -2109,6 +2112,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                       >
                         <p className="font-semibold text-[#162623]">
                           {startDt.toLocaleDateString("en-US", {
+                            timeZone: slotTz,
                             weekday: "short",
                             month: "short",
                             day: "numeric",
@@ -2117,6 +2121,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         </p>
                         <p className="text-[11px] text-[#577877] mt-0.5">
                           {startDt.toLocaleTimeString("en-US", {
+                            timeZone: slotTz,
                             hour: "numeric",
                             minute: "2-digit",
                           })}
@@ -2142,6 +2147,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     {new Date(
                       selectedRescheduleSlot.starts_at,
                     ).toLocaleDateString("en-US", {
+                      timeZone:
+                        selectedRescheduleSlot.timezone ||
+                        rescheduleApt?.doctor?.timezone ||
+                        "Asia/Kolkata",
                       weekday: "long",
                       month: "short",
                       day: "numeric",
@@ -2151,6 +2160,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                     {new Date(
                       selectedRescheduleSlot.starts_at,
                     ).toLocaleTimeString("en-US", {
+                      timeZone:
+                        selectedRescheduleSlot.timezone ||
+                        rescheduleApt?.doctor?.timezone ||
+                        "Asia/Kolkata",
                       hour: "numeric",
                       minute: "2-digit",
                     })}

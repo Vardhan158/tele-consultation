@@ -107,7 +107,11 @@ export default function AppointmentManagementTab() {
       ],
       ...appointments.map((apt) => [
         apt.id,
-        apt.starts_at ? new Date(apt.starts_at).toLocaleString("en-IN") : "",
+        apt.starts_at
+          ? new Date(apt.starts_at).toLocaleString("en-IN", {
+              timeZone: apt.timezone || "Asia/Kolkata",
+            })
+          : "",
         apt.patient_name,
         apt.doctor_name,
         apt.specialty || "",
@@ -264,7 +268,9 @@ export default function AppointmentManagementTab() {
               </div>
               <div>
                 <strong>Scheduled Date/Time:</strong>{" "}
-                {new Date(selectedApt.starts_at).toLocaleString()}
+                {new Date(selectedApt.starts_at).toLocaleString("en-IN", {
+                  timeZone: selectedApt.timezone || "Asia/Kolkata",
+                })}
               </div>
               <div>
                 <strong>Duration:</strong> {selectedApt.duration_minutes || 30}{" "}
@@ -387,7 +393,9 @@ export default function AppointmentManagementTab() {
               <div>
                 <strong className="text-[#577877]">Scheduled Slot:</strong>{" "}
                 <span className="font-semibold text-[#162623]">
-                  {new Date(reassignModal.starts_at).toLocaleString()}
+                  {new Date(reassignModal.starts_at).toLocaleString("en-IN", {
+                    timeZone: reassignModal.timezone || "Asia/Kolkata",
+                  })}
                 </span>
               </div>
             </div>
@@ -502,10 +510,13 @@ export default function AppointmentManagementTab() {
                   >
                     <td className="p-3">
                       <div className="font-bold text-[#162623]">
-                        {new Date(apt.starts_at).toLocaleDateString()}
+                        {new Date(apt.starts_at).toLocaleDateString("en-IN", {
+                          timeZone: apt.timezone || "Asia/Kolkata",
+                        })}
                       </div>
                       <div className="text-[11px] text-[#577877]">
-                        {new Date(apt.starts_at).toLocaleTimeString([], {
+                        {new Date(apt.starts_at).toLocaleTimeString("en-IN", {
+                          timeZone: apt.timezone || "Asia/Kolkata",
                           hour: "2-digit",
                           minute: "2-digit",
                         })}

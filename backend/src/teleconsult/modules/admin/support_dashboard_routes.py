@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.modules.identity.auth_routes import token_hash
 
 router = APIRouter(prefix="/api/v1/support-dashboard", tags=["platform-support"])
@@ -841,19 +842,40 @@ async def booking_support_action(
         if appointment.get("status") in {"completed", "cancelled"}:
             raise HTTPException(409, "Appointment cannot be rescheduled in its current state")
 
-        conflict = await db["appointments"].find_one({
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+        clinic_zone = get_safe_timezone((clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE)
+        new_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+        duration_min = int(appointment.get("duration_minutes") or 30)
+        new_ends_utc = new_starts_utc + timedelta(minutes=duration_min)
+
+        active_apts = await db["appointments"].find({
             "tenant_id": principal.tenant_id,
             "doctor_id": appointment["doctor_id"],
-            "starts_at": payload.starts_at,
             "status": {"$nin": ["cancelled", "completed"]},
             "id": {"$ne": payload.appointment_id},
-        })
-        if conflict:
-            raise HTTPException(409, "Doctor is already booked for that requested time slot")
+        }).to_list(500)
+        for existing in active_apts:
+            if not existing.get("starts_at"):
+                continue
+            try:
+                ex_start = to_utc_datetime(existing["starts_at"], default_tz=UTC)
+                ex_end = to_utc_datetime(existing["ends_at"], default_tz=UTC) if existing.get("ends_at") else ex_start + timedelta(minutes=int(existing.get("duration_minutes") or 30))
+            except (ValueError, TypeError):
+                continue
+            if ex_start < new_ends_utc and ex_end > new_starts_utc:
+                raise HTTPException(409, "Doctor is already booked for that requested time slot")
 
         await db["appointments"].update_one(
             {"tenant_id": principal.tenant_id, "id": payload.appointment_id},
-            {"$set": {"starts_at": payload.starts_at, "status": "rescheduled", "rescheduled_by": principal.user_id, "rescheduled_at": now, "reschedule_reason": payload.reason}},
+            {"$set": {
+                "starts_at": new_starts_utc.isoformat(),
+                "ends_at": new_ends_utc.isoformat(),
+                "duration_minutes": duration_min,
+                "status": "rescheduled",
+                "rescheduled_by": principal.user_id,
+                "rescheduled_at": now,
+                "reschedule_reason": payload.reason,
+            }},
         )
 
     elif action_type == "send_instructions":
@@ -1214,9 +1236,22 @@ async def support_appointment_action(
     elif payload.action == "reschedule":
         if not payload.starts_at:
             raise HTTPException(422, "starts_at is required for rescheduling")
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+        clinic_zone = get_safe_timezone((clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE)
+        new_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+        duration_min = int(appointment.get("duration_minutes") or 30)
+        new_ends_utc = new_starts_utc + timedelta(minutes=duration_min)
         await db["appointments"].update_one(
             {"tenant_id": principal.tenant_id, "id": appointment_id},
-            {"$set": {"starts_at": payload.starts_at, "status": "rescheduled", "rescheduled_by": principal.user_id, "rescheduled_at": now, "reschedule_reason": payload.reason}},
+            {"$set": {
+                "starts_at": new_starts_utc.isoformat(),
+                "ends_at": new_ends_utc.isoformat(),
+                "duration_minutes": duration_min,
+                "status": "rescheduled",
+                "rescheduled_by": principal.user_id,
+                "rescheduled_at": now,
+                "reschedule_reason": payload.reason,
+            }},
         )
 
     await db["audit_logs"].insert_one({

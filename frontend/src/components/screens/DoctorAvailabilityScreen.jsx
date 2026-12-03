@@ -86,8 +86,20 @@ export default function DoctorAvailabilityScreen() {
       setErrorMsg("Please select both start and end times.");
       return;
     }
-    const startDate = new Date(form.starts_at);
-    const endDate = new Date(form.ends_at);
+    const clinicTimezone = items[0]?.timezone || "Asia/Kolkata";
+    const parseClinicLocalInput = (val) => {
+      if (!val) return new Date(NaN);
+      if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(val)) return new Date(val);
+      if (
+        clinicTimezone === "Asia/Kolkata" ||
+        clinicTimezone === "Asia/Calcutta"
+      ) {
+        return new Date(`${val}:00+05:30`);
+      }
+      return new Date(val);
+    };
+    const startDate = parseClinicLocalInput(form.starts_at);
+    const endDate = parseClinicLocalInput(form.ends_at);
     if (endDate <= startDate) {
       setErrorMsg("Slot end time must be after slot start time.");
       return;
@@ -479,6 +491,7 @@ export default function DoctorAvailabilityScreen() {
                         {isNaN(startObj.getTime())
                           ? String(item.starts_at)
                           : startObj.toLocaleDateString([], {
+                              timeZone: item.timezone || "Asia/Kolkata",
                               weekday: "short",
                               year: "numeric",
                               month: "short",
@@ -489,6 +502,7 @@ export default function DoctorAvailabilityScreen() {
                         {isNaN(startObj.getTime())
                           ? ""
                           : startObj.toLocaleTimeString([], {
+                              timeZone: item.timezone || "Asia/Kolkata",
                               hour: "2-digit",
                               minute: "2-digit",
                             })}{" "}
@@ -496,6 +510,7 @@ export default function DoctorAvailabilityScreen() {
                         {isNaN(endObj.getTime())
                           ? ""
                           : endObj.toLocaleTimeString([], {
+                              timeZone: item.timezone || "Asia/Kolkata",
                               hour: "2-digit",
                               minute: "2-digit",
                             })}

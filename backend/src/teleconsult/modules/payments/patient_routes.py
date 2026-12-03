@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, get_principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.modules.notifications.service import ensure_doctor_appointment_notification, ensure_patient_notification, queue_patient_notification
 from teleconsult.modules.patient_portal.appointment_access import expire_pending_payment
 from teleconsult.modules.payments.schemas import (
@@ -332,12 +333,27 @@ async def create_payment_order(
     # Force INR currency for Razorpay checkout processing
     currency = "INR"
 
+    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+    clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+    clinic_zone = get_safe_timezone(clinic_timezone)
+    start_dt = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
+    starts_at_iso = start_dt.isoformat()
+
     # 2. Check if doctor availability slot exists and is available
-    slot = await db["doctor_availability"].find_one({
+    slot = None
+    doc_slots = await db["doctor_availability"].find({
         "tenant_id": principal.tenant_id,
         "doctor_id": payload.doctor_id,
-        "starts_at": payload.starts_at,
-    })
+    }).to_list(1000)
+    for cand in doc_slots:
+        if not cand.get("starts_at"):
+            continue
+        try:
+            if abs((to_utc_datetime(cand["starts_at"], default_tz=clinic_zone) - start_dt).total_seconds()) < 1:
+                slot = cand
+                break
+        except (ValueError, TypeError):
+            continue
     if slot and (slot.get("booked") is True or slot.get("status") == "booked"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -345,11 +361,20 @@ async def create_payment_order(
         )
 
     # 3. Create or reuse appointment in pending_payment status
-    existing_apt = await db["appointments"].find_one({
+    existing_apt = None
+    doc_apts = await db["appointments"].find({
         "tenant_id": principal.tenant_id,
         "doctor_id": payload.doctor_id,
-        "starts_at": payload.starts_at,
-    })
+    }).to_list(500)
+    for cand_apt in doc_apts:
+        if not cand_apt.get("starts_at"):
+            continue
+        try:
+            if abs((to_utc_datetime(cand_apt["starts_at"], default_tz=UTC) - start_dt).total_seconds()) < 1:
+                existing_apt = cand_apt
+                break
+        except (ValueError, TypeError):
+            continue
 
     if existing_apt:
         if existing_apt.get("status") == "expired":
@@ -380,18 +405,15 @@ async def create_payment_order(
         appointment_id = f"apt-{secrets.token_hex(6)}"
         idempotency_key = f"idemp-{appointment_id}"
         dur_mins = int(pricing.get("duration_minutes", 30))
-        try:
-            start_dt = datetime.fromisoformat(payload.starts_at.replace("Z", "+00:00"))
-            ends_at_str = (start_dt + timedelta(minutes=dur_mins)).isoformat()
-        except (ValueError, TypeError):
-            ends_at_str = payload.starts_at
+        ends_at_str = (start_dt + timedelta(minutes=dur_mins)).isoformat()
 
         apt_doc = {
             "id": appointment_id,
             "tenant_id": principal.tenant_id,
             "patient_id": principal.user_id,
             "doctor_id": payload.doctor_id,
-            "starts_at": payload.starts_at,
+            "slot_id": str(slot.get("id")) if slot and slot.get("id") else None,
+            "starts_at": starts_at_iso,
             "ends_at": ends_at_str,
             "duration_minutes": dur_mins,
             "status": "pending_payment",
@@ -663,10 +685,23 @@ async def verify_razorpay_payment(
     doctor_id = payment.get("doctor_id")
     apt = await db["appointments"].find_one({"id": apt_id})
     if apt and apt.get("starts_at"):
-        await db["doctor_availability"].update_one(
-            {"doctor_id": doctor_id, "starts_at": apt.get("starts_at")},
-            {"$set": {"booked": True, "status": "booked"}},
-        )
+        apt_start_utc = to_utc_datetime(apt["starts_at"], default_tz=UTC)
+        apt_slot_id = apt.get("slot_id")
+        doc_slots = await db["doctor_availability"].find({"doctor_id": doctor_id}).to_list(1000)
+        for cand in doc_slots:
+            matches_id = bool(apt_slot_id and cand.get("id") == apt_slot_id)
+            matches_time = False
+            if cand.get("starts_at"):
+                try:
+                    matches_time = abs((to_utc_datetime(cand["starts_at"], default_tz=UTC) - apt_start_utc).total_seconds()) < 1
+                except (ValueError, TypeError):
+                    matches_time = False
+            if matches_id or matches_time:
+                cand_filter = {"_id": cand["_id"]} if "_id" in cand else {"id": cand.get("id")}
+                await db["doctor_availability"].update_one(
+                    cand_filter,
+                    {"$set": {"booked": True, "status": "booked"}},
+                )
 
     return {
         "status": "success",
