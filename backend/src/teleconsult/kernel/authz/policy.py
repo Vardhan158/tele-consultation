@@ -40,7 +40,7 @@ async def get_principal(request: Request) -> Principal:
                     roles=frozenset({"clinic_admin", "admin"}),
                     permissions=frozenset({
                         "clinic:admin", "clinic:doctor:approve", "clinic:services:write", "clinic:schedule:write",
-                        "doctor:profile:read", "doctor:payout:read", "audit:read",
+                        "doctor:profile:read", "doctor:payout:read", "audit:read", "support:read", "support:create",
                     }),
                 )
             if request.headers.get("X-Dev-Doctor-Id"):
@@ -55,6 +55,7 @@ async def get_principal(request: Request) -> Principal:
                         "doctor:availability:write", "doctor:appointment:read", "doctor:appointment:write",
                         "consultation:join", "consultation:admit", "consultation:complete", "clinical:read",
                         "clinical:write", "clinical:publish", "records:read", "prescription:read", "notification:read",
+                        "support:read", "support:create",
                     }),
                 )
             if request.headers.get("X-Dev-Patient-Id"):
@@ -85,15 +86,23 @@ async def get_principal(request: Request) -> Principal:
         user = await database["users"].find_one({"id": auth_session["user_id"]}) if auth_session else None
         if user:
             role = user.get("role", "patient")
-            if role == "clinic_admin":
-                permissions = {"clinic:admin", "clinic:doctor:read", "clinic:doctor:approve"}
+            if role in {"clinic_admin", "admin"}:
+                permissions = {
+                    "clinic:admin", "clinic:doctor:read", "clinic:doctor:approve",
+                    "support:read", "support:create",
+                }
             elif role == "doctor":
                 permissions = {
                     "doctor:profile:read", "doctor:profile:write", "doctor:availability:read",
                     "doctor:availability:write", "doctor:appointment:read", "doctor:appointment:write",
                     "consultation:join", "consultation:admit", "consultation:complete", "clinical:read",
                     "clinical:write", "clinical:publish", "records:read", "prescription:read", "notification:read",
+                    "support:read", "support:create",
                 }
+            elif role == "support":
+                permissions = {"support:agent"}
+            elif role in {"secops", "security_ops"}:
+                permissions = {"secops:read"}
             else:
                 permissions = {
                     "notification:read", "notification:retry", "patient:profile:read", "patient:profile:write",

@@ -1579,12 +1579,16 @@ async def update_support_ticket(
         updates["status"] = st_lower
         if st_lower in {"resolved", "closed"}:
             res_summary = (payload.note or "").strip()
+            if res_summary.lower().startswith("resolution:"):
+                res_summary = res_summary[len("resolution:"):].strip()
             if not res_summary and ticket.get("notes"):
                 res_summary = ticket["notes"][-1].get("text", "")
             if not res_summary:
                 res_summary = ticket.get("resolution_summary") or ticket.get("description") or f"Marked as {st_upper} by support agent"
             updates["resolved_at"] = now
             updates["resolved_by"] = principal.user_id
+            updates["resolved_by_name"] = actor_name
+            updates["resolution_summary"] = res_summary
 
             history_logs.append({
                 "id": str(uuid4()),
@@ -2597,6 +2601,10 @@ class TicketAssignRequest(BaseModel):
 class TicketNoteRequest(BaseModel):
     note: str = Field(min_length=1, max_length=1000)
 
+class TicketReplyRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    request_user_info: bool = False
+
 class TicketResolveRequest(BaseModel):
     resolution_summary: str = Field(min_length=3, max_length=1000)
 
@@ -2649,6 +2657,100 @@ async def add_ticket_note_action(
     principal: MongoPrincipal = Depends(support_agent),
 ) -> dict[str, Any]:
     return await update_support_ticket(ticket_id, TicketUpdate(note=payload.note), principal)
+
+
+@router.post("/tickets/{ticket_id}/replies")
+async def add_ticket_reply_action(
+    ticket_id: str,
+    payload: TicketReplyRequest,
+    principal: MongoPrincipal = Depends(support_agent),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    ticket = await db["support_tickets"].find_one({"tenant_id": principal.tenant_id, "id": ticket_id})
+    if not ticket:
+        raise HTTPException(404, "Support ticket not found")
+
+    clean_msg = payload.message.strip()
+    if not clean_msg:
+        raise HTTPException(422, "Reply message cannot be empty")
+
+    now = datetime.now(UTC)
+    actor_name = await resolve_actor_name(db, principal.tenant_id, principal.user_id)
+    reply_entry = {
+        "id": str(uuid4()),
+        "author_id": principal.user_id,
+        "author_name": actor_name,
+        "author_role": "support",
+        "message": clean_msg,
+        "created_at": now.isoformat(),
+    }
+    history_entries = [
+        {
+            "id": str(uuid4()),
+            "action": "support_reply",
+            "actor_id": principal.user_id,
+            "actor_name": actor_name,
+            "details": f"Support reply sent by {actor_name}",
+            "created_at": now.isoformat(),
+        }
+    ]
+    updates: dict[str, Any] = {"updated_at": now}
+    if payload.request_user_info:
+        updates["status"] = "waiting_for_user"
+        history_entries.append({
+            "id": str(uuid4()),
+            "action": "status_changed",
+            "actor_id": principal.user_id,
+            "actor_name": actor_name,
+            "details": "Status updated to Waiting For User",
+            "created_at": (now + timedelta(milliseconds=10)).isoformat(),
+        })
+    elif str(ticket.get("status") or "").lower() in {"open", "new"}:
+        updates["status"] = "in_progress"
+        history_entries.append({
+            "id": str(uuid4()),
+            "action": "status_changed",
+            "actor_id": principal.user_id,
+            "actor_name": actor_name,
+            "details": "Status updated to In Progress",
+            "created_at": (now + timedelta(milliseconds=10)).isoformat(),
+        })
+
+    await db["support_tickets"].update_one(
+        {"tenant_id": principal.tenant_id, "id": ticket_id},
+        {
+            "$set": updates,
+            "$push": {
+                "replies": reply_entry,
+                "history": {"$each": history_entries},
+            },
+        },
+    )
+    await db["support_ticket_events"].insert_one({
+        "id": reply_entry["id"],
+        "tenant_id": principal.tenant_id,
+        "ticket_id": ticket_id,
+        "action": "support_reply",
+        "actor_id": principal.user_id,
+        "actor_name": actor_name,
+        "details": clean_msg,
+        "created_at": now.isoformat(),
+    })
+
+    req_id = ticket.get("requester_id") or ticket.get("patient_id") or ticket.get("created_by")
+    await dispatch_support_notification(
+        db,
+        principal.tenant_id,
+        req_id,
+        "support_ticket_reply",
+        f"New Support Reply on Ticket #{ticket_id}",
+        f"{actor_name} replied to your support ticket '{ticket.get('subject')}'.",
+    )
+
+    updated = await db["support_tickets"].find_one({"tenant_id": principal.tenant_id, "id": ticket_id})
+    res = _clean(updated or {})
+    res["sla"] = ticket_sla_info(res)
+    return res
 
 
 @router.post("/tickets/{ticket_id}/resolve")

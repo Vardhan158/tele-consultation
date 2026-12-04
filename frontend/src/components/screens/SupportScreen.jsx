@@ -1,68 +1,440 @@
-import { useState, useEffect } from "react";
-import { supportApi } from "../../lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { portalSupportApi } from "../../lib/api";
 
-const initialFaqs = [
-  {
-    id: "faq-1",
-    category: "video",
-    question: "How do I join my video appointment?",
-    answer:
-      "Open My appointments and select your visit. The waiting room opens 10 minutes before your scheduled time. Allow camera and microphone access, test your setup, then check in.",
-    defaultOpen: true,
+const PORTAL_CONFIG = {
+  patient: {
+    heading: "A little help goes a long way",
+    subtitle:
+      "Manage your support tickets, follow conversations with our support team, and track resolutions.",
+    searchPlaceholder: 'Try "reschedule" or "join a video visit"',
+    categories: [
+      { value: "video_connection", label: "Video & audio connection" },
+      { value: "appointments", label: "Appointment booking & rescheduling" },
+      { value: "billing", label: "Payments & refunds" },
+      { value: "records", label: "Medical records access" },
+      { value: "insurance", label: "Insurance & reimbursement" },
+      { value: "account_access", label: "Account & sign-in" },
+      { value: "general", label: "General portal assistance" },
+    ],
+    quickCards: [
+      {
+        id: "appointments",
+        icon: "calendar_month",
+        title: "Appointments",
+        desc: "Booking, changes & cancellations",
+        targetTab: "appointments",
+      },
+      {
+        id: "video",
+        icon: "videocam",
+        title: "Video visits",
+        desc: "Devices, connection & joining",
+        targetTab: "appointments",
+      },
+      {
+        id: "payments",
+        icon: "credit_card",
+        title: "Payments",
+        desc: "Receipts, charges & refunds",
+        targetTab: "payments",
+      },
+    ],
+    faqs: [
+      {
+        id: "faq-1",
+        category: "video",
+        question: "How do I join my video appointment?",
+        answer:
+          "Open My appointments and select your visit. The waiting room opens 15 minutes before your scheduled time. Allow camera and microphone access, test your setup, then check in.",
+      },
+      {
+        id: "faq-2",
+        category: "appointments",
+        question: "Can I reschedule my appointment?",
+        answer:
+          'Yes. Go to My appointments, select your upcoming visit, and choose "Reschedule". You can pick a new available slot in your doctor\'s clinic timezone.',
+      },
+      {
+        id: "faq-3",
+        category: "payments",
+        question: "When will I receive my refund?",
+        answer:
+          "Refunds for cancelled appointments are initiated immediately and typically post to your original payment method within 5–10 business days.",
+      },
+      {
+        id: "faq-4",
+        category: "records",
+        question: "How do I share a medical record?",
+        answer:
+          "Upload PDFs or images under Medical records. Your care team can also review and attach records during consultations.",
+      },
+    ],
+    showMedicalAdviceBanner: true,
   },
-  {
-    id: "faq-2",
-    category: "appointments",
-    question: "Can I reschedule my appointment?",
-    answer:
-      'Yes. Go to My appointments, select your upcoming visit, and choose "Reschedule". You can select a new date and time with your doctor without incurring additional fees.',
-    defaultOpen: false,
+  doctor: {
+    heading: "Doctor Help & Support Center",
+    subtitle:
+      "Report consultation, schedule, clinical workflow, or payout issues and track support responses.",
+    searchPlaceholder: 'Try "WebRTC", "availability slots", or "TDS payout"',
+    categories: [
+      { value: "technical", label: "Video consultation & WebRTC" },
+      { value: "schedule", label: "Schedule & availability slots" },
+      { value: "clinical", label: "Clinical notes & e-prescriptions" },
+      { value: "billing", label: "Payouts, TDS & fee tiers" },
+      { value: "account_access", label: "Account, credentials & MFA" },
+      { value: "general", label: "General clinician support" },
+    ],
+    quickCards: [
+      {
+        id: "schedule",
+        icon: "schedule",
+        title: "Schedules & Slots",
+        desc: "Manage shifts & availability",
+        targetTab: "doctor-availability",
+      },
+      {
+        id: "video",
+        icon: "videocam",
+        title: "Consultations",
+        desc: "Queue, admit & WebRTC checks",
+        targetTab: "doctor-appointments",
+      },
+      {
+        id: "payouts",
+        icon: "account_balance_wallet",
+        title: "Payouts & MFA",
+        desc: "Earnings ledger & security",
+        targetTab: "doctor-settings",
+      },
+    ],
+    faqs: [
+      {
+        id: "doc-faq-1",
+        category: "video",
+        question: "What if a patient cannot connect to the video room?",
+        answer:
+          "Verify your consultation status in Appointments, retry signaling via Reconnect, and submit an urgent Technical ticket below with the appointment ID if audio/video fails.",
+      },
+      {
+        id: "doc-faq-2",
+        category: "schedule",
+        question: "How do clinic timezone slots work when adding availability?",
+        answer:
+          "All availability slots are created in the clinic timezone (Asia/Kolkata IST) and synchronized automatically across Patient and Clinic Admin portals.",
+      },
+      {
+        id: "doc-faq-3",
+        category: "payouts",
+        question: "Where can I inspect my Section 194J TDS deductions?",
+        answer:
+          "Open Settings to view your Doctor Earnings & TDS Ledger breakdown, or open a Billing ticket for payout reconciliation queries.",
+      },
+    ],
+    showMedicalAdviceBanner: false,
   },
-  {
-    id: "faq-3",
-    category: "payments",
-    question: "When will I receive my refund?",
-    answer:
-      "Refunds for cancelled appointments are initiated immediately and typically post to your original payment method within 5–10 business days.",
-    defaultOpen: false,
+  clinic_admin: {
+    heading: "Clinic Admin Help & Support",
+    subtitle:
+      "Submit clinic operations, onboarding, billing reconciliation, or platform tickets directly to Support Staff.",
+    searchPlaceholder: 'Try "doctor approval", "reconciliation", or "escalation"',
+    categories: [
+      { value: "account_access", label: "Doctor onboarding & approvals" },
+      { value: "schedule", label: "Clinic schedules & blocked dates" },
+      { value: "billing", label: "Payments, refunds & reconciliation" },
+      { value: "insurance", label: "Insurance claims & providers" },
+      { value: "technical", label: "Platform & consultation operations" },
+      { value: "general", label: "General clinic administration" },
+    ],
+    quickCards: [
+      {
+        id: "doctors",
+        icon: "badge",
+        title: "Doctor Approvals",
+        desc: "Credentials & onboarding status",
+        targetTab: "clinic-doctors",
+      },
+      {
+        id: "appointments",
+        icon: "calendar_month",
+        title: "Clinic Appointments",
+        desc: "Reassign, reschedule & SLA queue",
+        targetTab: "clinic-appointments",
+      },
+      {
+        id: "payments",
+        icon: "payments",
+        title: "Payment Oversight",
+        desc: "Reconciliation & payout ledgers",
+        targetTab: "clinic-payments",
+      },
+    ],
+    faqs: [
+      {
+        id: "adm-faq-1",
+        category: "doctors",
+        question: "How are clinic admin tickets handled by Support Staff?",
+        answer:
+          "Tickets submitted here enter the Support Staff Desk immediately with Clinic Admin attribution so support agents can assign, reply, escalate, and record resolution history.",
+      },
+      {
+        id: "adm-faq-2",
+        category: "payments",
+        question: "How do I flag a payment reconciliation discrepancy?",
+        answer:
+          "Create a ticket under Payments, refunds & reconciliation with High priority and include the appointment or transaction reference ID.",
+      },
+      {
+        id: "adm-faq-3",
+        category: "appointments",
+        question: "Where do I manage Support Staff accounts for the clinic?",
+        answer:
+          "Use the Support staff tab in your Clinic Admin workspace to provision or deactivate Support Staff agents.",
+      },
+    ],
+    showMedicalAdviceBanner: false,
   },
-  {
-    id: "faq-4",
-    category: "records",
-    question: "How do I share a medical record?",
-    answer:
-      "You can upload PDFs or images up to 10 MB directly under Medical records. Your care team can also review and attach records during consultations.",
-    defaultOpen: false,
-  },
-  {
-    id: "faq-5",
-    category: "privacy",
-    question: "Who can see my health information?",
-    answer:
-      "Only you and your licensed care providers have access to your clinical documents and consultation records. You can review and adjust permissions under Consent management.",
-    defaultOpen: false,
-  },
-];
+};
 
-export default function SupportScreen({ onNavigate }) {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [openFaqIds, setOpenFaqIds] = useState(["faq-1"]);
-  const [selectedCategory, setSelectedCategory] = useState(null);
+const STATUS_BADGE = {
+  new: "bg-sky-50 text-sky-700 border-sky-200",
+  open: "bg-[#E8F3F3] text-[#185A4D] border-[#25836F]/25",
+  in_progress: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  waiting_for_user: "bg-amber-50 text-amber-800 border-amber-200",
+  escalated: "bg-purple-50 text-purple-800 border-purple-200",
+  resolved: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  closed: "bg-slate-100 text-slate-700 border-slate-200",
+  reopened: "bg-orange-50 text-orange-800 border-orange-200",
+};
 
-  // Ticket Modal State
-  const [showTicketModal, setShowTicketModal] = useState(false);
-  const [ticketCategory, setTicketCategory] = useState("video_connection");
-  const [ticketSubject, setTicketSubject] = useState("");
-  const [ticketDescription, setTicketDescription] = useState("");
-  const [ticketSuccess, setTicketSuccess] = useState(false);
+const PRIORITY_BADGE = {
+  low: "bg-slate-100 text-slate-700 border-slate-200",
+  medium: "bg-sky-50 text-sky-700 border-sky-200",
+  high: "bg-amber-50 text-amber-800 border-amber-200",
+  urgent: "bg-red-50 text-red-700 border-red-200",
+};
+
+function formatDateTime(value) {
+  if (!value) return "—";
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return String(value);
+  return dt.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatLabel(value) {
+  return String(value || "")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export default function SupportScreen({
+  onNavigate,
+  portalRole = "patient",
+  user = null,
+}) {
+  const effectiveRole =
+    portalRole === "doctor" || user?.role === "doctor"
+      ? "doctor"
+      : portalRole === "clinic_admin" || user?.role === "clinic_admin"
+        ? "clinic_admin"
+        : "patient";
+  const cfg = PORTAL_CONFIG[effectiveRole] || PORTAL_CONFIG.patient;
+
+  // FAQ & Quick Help State
+  const [faqSearch, setFaqSearch] = useState("");
+  const [openFaqIds, setOpenFaqIds] = useState([cfg.faqs[0]?.id].filter(Boolean));
+  const [selectedFaqCategory, setSelectedFaqCategory] = useState(null);
+
+  // My Support Tickets State (real MongoDB data)
   const [tickets, setTickets] = useState([]);
+  const [loadingTickets, setLoadingTickets] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [ticketSearch, setTicketSearch] = useState("");
+
+  // Selected Ticket Details State
+  const [selectedTicketId, setSelectedTicketId] = useState(null);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  // Create Ticket Form / Modal State
+  const [showTicketModal, setShowTicketModal] = useState(false);
+  const [ticketCategory, setTicketCategory] = useState(
+    cfg.categories[0]?.value || "general",
+  );
+  const [ticketPriority, setTicketPriority] = useState("medium");
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketAppointmentId, setTicketAppointmentId] = useState("");
+  const [ticketDescription, setTicketDescription] = useState("");
+  const [creatingTicket, setCreatingTicket] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [createNotice, setCreateNotice] = useState("");
+
+  // Conversation Reply & Reopen State
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyError, setReplyError] = useState("");
+  const [showReopenBox, setShowReopenBox] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+  const [reopening, setReopening] = useState(false);
 
   useEffect(() => {
-    supportApi
-      .tickets()
-      .then((items) => setTickets(Array.isArray(items) ? items : []))
-      .catch(() => setTickets([]));
-  }, [ticketSuccess]);
+    setTicketCategory(cfg.categories[0]?.value || "general");
+    setOpenFaqIds([cfg.faqs[0]?.id].filter(Boolean));
+    setSelectedFaqCategory(null);
+  }, [effectiveRole]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const loadTickets = useCallback(
+    async ({ selectId = null } = {}) => {
+      setLoadingTickets(true);
+      setLoadError("");
+      try {
+        const items = await portalSupportApi.tickets({
+          status: statusFilter,
+          priority: priorityFilter,
+          q: ticketSearch,
+        });
+        const list = Array.isArray(items) ? items : [];
+        setTickets(list);
+        const preferredId = selectId || selectedTicketId || list[0]?.id || null;
+        if (preferredId) {
+          const match = list.find((t) => t.id === preferredId) || list[0] || null;
+          setSelectedTicketId(match?.id || null);
+          if (match) setSelectedTicket(match);
+        } else {
+          setSelectedTicketId(null);
+          setSelectedTicket(null);
+        }
+      } catch (err) {
+        setLoadError(err.message || "Unable to load support tickets.");
+        setTickets([]);
+      } finally {
+        setLoadingTickets(false);
+      }
+    },
+    [statusFilter, priorityFilter, ticketSearch, selectedTicketId],
+  );
+
+  useEffect(() => {
+    loadTickets();
+  }, [statusFilter, priorityFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openTicketDetail = async (ticket) => {
+    if (!ticket?.id) return;
+    setSelectedTicketId(ticket.id);
+    setSelectedTicket(ticket);
+    setReplyError("");
+    setShowReopenBox(false);
+    setLoadingDetail(true);
+    try {
+      const fresh = await portalSupportApi.ticketDetails(ticket.id);
+      if (fresh?.id) {
+        setSelectedTicket(fresh);
+        setTickets((prev) =>
+          prev.map((item) => (item.id === fresh.id ? fresh : item)),
+        );
+      }
+    } catch (err) {
+      setReplyError(err.message || "Unable to refresh ticket details.");
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const handleCreateTicket = async (e) => {
+    e.preventDefault();
+    setCreateError("");
+    setCreateNotice("");
+    if (ticketSubject.trim().length < 3) {
+      setCreateError("Subject must be at least 3 characters.");
+      return;
+    }
+    if (ticketDescription.trim().length < 5) {
+      setCreateError("Please describe your issue in at least 5 characters.");
+      return;
+    }
+
+    setCreatingTicket(true);
+    try {
+      const created = await portalSupportApi.createTicket({
+        category: ticketCategory,
+        priority: ticketPriority,
+        subject: ticketSubject.trim(),
+        description: ticketDescription.trim(),
+        appointment_id: ticketAppointmentId.trim() || null,
+      });
+      setTicketSubject("");
+      setTicketDescription("");
+      setTicketAppointmentId("");
+      setTicketPriority("medium");
+      setShowTicketModal(false);
+      setCreateNotice(
+        `Ticket #${created.id} submitted and routed to Support Staff.`,
+      );
+      setSelectedTicketId(created.id);
+      setSelectedTicket(created);
+      await loadTickets({ selectId: created.id });
+    } catch (err) {
+      setCreateError(err.message || "Unable to submit support ticket.");
+    } finally {
+      setCreatingTicket(false);
+    }
+  };
+
+  const handleSendReply = async (e) => {
+    e.preventDefault();
+    if (!selectedTicket?.id || !replyText.trim()) return;
+    setReplyError("");
+    setSendingReply(true);
+    try {
+      const updated = await portalSupportApi.reply(
+        selectedTicket.id,
+        replyText.trim(),
+      );
+      setReplyText("");
+      setSelectedTicket(updated);
+      setTickets((prev) =>
+        prev.map((t) => (t.id === updated.id ? updated : t)),
+      );
+    } catch (err) {
+      setReplyError(err.message || "Unable to send reply.");
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleReopenTicket = async (e) => {
+    e.preventDefault();
+    if (!selectedTicket?.id || reopenReason.trim().length < 3) {
+      setReplyError("Please provide a short reason (at least 3 characters) to reopen.");
+      return;
+    }
+    setReplyError("");
+    setReopening(true);
+    try {
+      const updated = await portalSupportApi.reopen(
+        selectedTicket.id,
+        reopenReason.trim(),
+      );
+      setReopenReason("");
+      setShowReopenBox(false);
+      setSelectedTicket(updated);
+      setTickets((prev) =>
+        prev.map((t) => (t.id === updated.id ? updated : t)),
+      );
+    } catch (err) {
+      setReplyError(err.message || "Unable to reopen ticket.");
+    } finally {
+      setReopening(false);
+    }
+  };
 
   const toggleFaq = (id) => {
     setOpenFaqIds((prev) =>
@@ -70,103 +442,593 @@ export default function SupportScreen({ onNavigate }) {
     );
   };
 
-  const handleCategoryClick = (cat, targetTab = null) => {
-    if (selectedCategory === cat && targetTab && onNavigate) {
-      onNavigate(targetTab);
-      return;
-    }
-    if (selectedCategory === cat) {
-      setSelectedCategory(null);
-    } else {
-      setSelectedCategory(cat);
-      // Ensure the relevant FAQs are expanded
-      const matching = [];
-      if (matching.length > 0) {
-        setOpenFaqIds((prev) => Array.from(new Set([...prev, matching[0].id])));
-      }
-    }
-  };
-
-  const filteredFaqs = initialFaqs.filter((faq) => {
-    if (selectedCategory && faq.category !== selectedCategory) return false;
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      faq.question.toLowerCase().includes(q) ||
-      faq.answer.toLowerCase().includes(q)
-    );
-  });
-
-  const handleSubmitTicket = async (e) => {
-    e.preventDefault();
-    if (!ticketDescription.trim()) return;
-
-    try {
-      await supportApi.createTicket({
-        category: ticketCategory,
-        description: `${ticketSubject ? `${ticketSubject.trim()}\n` : ""}${ticketDescription.trim()}`,
-      });
-      setTicketSuccess(true);
-    } catch (error) {
-      setTicketSuccess(false);
-      setTicketDescription(
-        error.message || "Unable to create support request.",
+  const filteredFaqs = useMemo(() => {
+    return cfg.faqs.filter((faq) => {
+      if (selectedFaqCategory && faq.category !== selectedFaqCategory)
+        return false;
+      if (!faqSearch.trim()) return true;
+      const q = faqSearch.toLowerCase();
+      return (
+        faq.question.toLowerCase().includes(q) ||
+        faq.answer.toLowerCase().includes(q)
       );
-      return;
-    }
+    });
+  }, [cfg.faqs, selectedFaqCategory, faqSearch]);
 
-    setTimeout(() => {
-      setTicketSuccess(false);
-      setShowTicketModal(false);
-      setTicketSubject("");
-      setTicketDescription("");
-    }, 2000);
-  };
+  const openTicketCount = useMemo(
+    () =>
+      tickets.filter(
+        (t) => !["resolved", "closed"].includes((t.status || "").toLowerCase()),
+      ).length,
+    [tickets],
+  );
+  const resolvedTicketCount = useMemo(
+    () =>
+      tickets.filter((t) =>
+        ["resolved", "closed"].includes((t.status || "").toLowerCase()),
+      ).length,
+    [tickets],
+  );
+
+  const selectedStatus = (selectedTicket?.status || "open").toLowerCase();
+  const selectedPriority = (selectedTicket?.priority || "medium").toLowerCase();
 
   return (
-    <div className="w-full bg-[#F0F5F7] px-4 sm:px-6 lg:px-10 py-8 lg:py-10">
-      <div className="mx-auto max-w-6xl space-y-6">
-        {/* Page Header matching Screenshot 1:1 */}
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#162623] tracking-tight">
-            A little help goes a long way
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[#577877]">
-            Find answers, solve a technical issue, or reach the patient support
-            team.
-          </p>
+    <div className="w-full bg-[#F0F5F7] px-2 sm:px-4 lg:px-6 py-4 lg:py-6">
+      <div className="mx-auto max-w-7xl space-y-6">
+        {/* Portal Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#162623] tracking-tight">
+              {cfg.heading}
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-[#577877]">
+              {cfg.subtitle}
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => loadTickets()}
+              className="px-3.5 py-2.5 rounded-xl bg-white border border-[#577877]/20 text-xs font-semibold text-[#162623] hover:bg-[#E8F3F3] transition cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-base text-[#25836F]">
+                refresh
+              </span>
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreateError("");
+                setShowTicketModal(true);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-[#185A4D] hover:bg-[#25836F] text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer inline-flex items-center gap-2"
+            >
+              <span className="material-symbols-outlined text-base">add</span>
+              <span>Create Support Ticket</span>
+            </button>
+          </div>
         </div>
 
-        {tickets.length > 0 && (
-          <div className="bg-white rounded-2xl border border-[#577877]/15 p-6 space-y-3">
-            <h2 className="text-base font-bold text-[#162623]">
-              Your support requests
-            </h2>
-            {tickets.map((ticket) => (
-              <div
-                key={ticket.id}
-                className="flex items-center justify-between gap-3 border-t border-[#577877]/10 pt-3 text-xs"
-              >
-                <div>
-                  <p className="font-semibold text-[#162623]">
-                    {ticket.category.replaceAll("_", " ")}
-                  </p>
-                  <p className="text-[#577877]">{ticket.id}</p>
-                </div>
-                <span className="rounded-full bg-[#E8F3F3] px-3 py-1 font-semibold text-[#25836F]">
-                  {ticket.status}
-                </span>
-              </div>
-            ))}
+        {createNotice && (
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <span className="material-symbols-outlined text-base text-emerald-700">
+                check_circle
+              </span>
+              <span>{createNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreateNotice("")}
+              className="text-emerald-700 hover:text-emerald-900 font-bold cursor-pointer"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
-        {/* Dark Hero Search Box matching Screenshot */}
+        {/* Dedicated Support Ticket Workspace (My Tickets + Ticket Details + Status/Priority + Conversation + Resolution History) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column (5 cols): My Support Tickets */}
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-[#577877]/15 p-5 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-[#162623]">
+                  My Support Tickets
+                </h2>
+                <p className="text-[11px] text-[#577877]">
+                  {openTicketCount} active · {resolvedTicketCount} resolved
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-[#E8F3F3] text-[#185A4D] text-[11px] font-bold">
+                {tickets.length} total
+              </span>
+            </div>
+
+            {/* Search & Filters */}
+            <div className="space-y-2.5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  loadTickets();
+                }}
+                className="relative"
+              >
+                <span className="material-symbols-outlined text-base text-[#577877] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                  search
+                </span>
+                <input
+                  type="text"
+                  value={ticketSearch}
+                  onChange={(e) => setTicketSearch(e.target.value)}
+                  placeholder="Search by ticket ID or subject..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#577877]/20 text-xs text-[#162623] focus:outline-none focus:border-[#25836F]"
+                />
+              </form>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Filter tickets by status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#577877]/20 text-xs text-[#162623] bg-white focus:outline-none focus:border-[#25836F]"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="open">Open</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="waiting_for_user">Waiting For User</option>
+                  <option value="escalated">Escalated</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="closed">Closed</option>
+                  <option value="reopened">Reopened</option>
+                </select>
+                <select
+                  aria-label="Filter tickets by priority"
+                  value={priorityFilter}
+                  onChange={(e) => setPriorityFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#577877]/20 text-xs text-[#162623] bg-white focus:outline-none focus:border-[#25836F]"
+                >
+                  <option value="">All Priorities</option>
+                  <option value="urgent">Urgent</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+            </div>
+
+            {loadError && (
+              <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700">
+                {loadError}
+              </div>
+            )}
+
+            {/* Ticket List */}
+            {loadingTickets ? (
+              <div className="py-10 text-center text-xs text-[#577877]">
+                Loading your support tickets…
+              </div>
+            ) : tickets.length === 0 ? (
+              <div className="py-10 px-4 text-center rounded-xl bg-[#F0F5F7]/70 border border-dashed border-[#577877]/25 space-y-2.5">
+                <span className="material-symbols-outlined text-3xl text-[#25836F]">
+                  support_agent
+                </span>
+                <p className="text-xs font-bold text-[#162623]">
+                  No support tickets found
+                </p>
+                <p className="text-[11px] text-[#577877]">
+                  Create a support ticket anytime and track its status, replies,
+                  and resolution history here.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowTicketModal(true)}
+                  className="mt-1 px-4 py-2 rounded-xl bg-[#185A4D] text-white text-xs font-semibold hover:bg-[#25836F] transition cursor-pointer"
+                >
+                  Create Support Ticket
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                {tickets.map((t) => {
+                  const st = (t.status || "open").toLowerCase();
+                  const pr = (t.priority || "medium").toLowerCase();
+                  const isSelected = selectedTicket?.id === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => openTicketDetail(t)}
+                      className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer space-y-2 ${
+                        isSelected
+                          ? "border-[#185A4D] bg-[#E8F3F3]/60 ring-2 ring-[#25836F]/20"
+                          : "border-[#577877]/15 bg-white hover:border-[#25836F]/40"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-bold text-[#185A4D]">
+                          {t.id}
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase ${
+                              PRIORITY_BADGE[pr] || PRIORITY_BADGE.medium
+                            }`}
+                          >
+                            {pr}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase ${
+                              STATUS_BADGE[st] || STATUS_BADGE.open
+                            }`}
+                          >
+                            {st.replaceAll("_", " ")}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs sm:text-sm font-bold text-[#162623] line-clamp-1">
+                        {t.subject}
+                      </p>
+
+                      <div className="flex items-center justify-between text-[11px] text-[#577877]">
+                        <span>{formatLabel(t.category)}</span>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="inline-flex items-center gap-0.5">
+                            <span className="material-symbols-outlined text-xs">
+                              chat_bubble_outline
+                            </span>
+                            {t.replies?.length || 0}
+                          </span>
+                          <span>{formatDateTime(t.updated_at || t.created_at)}</span>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Right Column (7 cols): Ticket Details, Status & Priority, Conversation & Replies, Resolution History */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#577877]/15 p-5 sm:p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-5">
+            {!selectedTicket ? (
+              <div className="py-16 text-center space-y-3 text-[#577877]">
+                <span className="material-symbols-outlined text-4xl text-[#25836F]/70">
+                  headset_mic
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-[#162623]">
+                    Ticket Details
+                  </p>
+                  <p className="text-xs mt-1">
+                    Select a ticket from My Support Tickets or create a new
+                    ticket to view status, priority, conversation replies, and
+                    resolution history.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {/* Ticket Details Header + Status & Priority */}
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-[#577877]/15">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-[#185A4D] bg-[#E8F3F3] px-2.5 py-0.5 rounded-lg">
+                        {selectedTicket.id}
+                      </span>
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#F0F5F7] text-[#162623]">
+                        {formatLabel(selectedTicket.category)}
+                      </span>
+                      {selectedTicket.appointment_id && (
+                        <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-slate-100 text-[#577877]">
+                          Ref: {selectedTicket.appointment_id}
+                        </span>
+                      )}
+                      {loadingDetail && (
+                        <span className="text-[11px] text-[#577877]">
+                          Syncing…
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="text-lg font-bold text-[#162623]">
+                      {selectedTicket.subject}
+                    </h2>
+                    <p className="text-[11px] text-[#577877]">
+                      Submitted {formatDateTime(selectedTicket.created_at)}
+                      {selectedTicket.assigned_to_name
+                        ? ` · Assigned to ${selectedTicket.assigned_to_name}`
+                        : " · Awaiting support agent assignment"}
+                    </p>
+                  </div>
+
+                  {/* Ticket Status and Priority */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <span className="block text-[10px] uppercase tracking-wider text-[#577877] font-semibold">
+                        Status
+                      </span>
+                      <span
+                        className={`inline-block mt-0.5 text-xs font-bold px-3 py-1 rounded-full border uppercase ${
+                          STATUS_BADGE[selectedStatus] || STATUS_BADGE.open
+                        }`}
+                      >
+                        {selectedStatus.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="block text-[10px] uppercase tracking-wider text-[#577877] font-semibold">
+                        Priority
+                      </span>
+                      <span
+                        className={`inline-block mt-0.5 text-xs font-bold px-3 py-1 rounded-full border uppercase ${
+                          PRIORITY_BADGE[selectedPriority] ||
+                          PRIORITY_BADGE.medium
+                        }`}
+                      >
+                        {selectedPriority}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SLA & Escalation Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-xl bg-[#F0F5F7] px-3.5 py-2.5">
+                    <span className="text-[10px] uppercase font-semibold text-[#577877] block">
+                      Response SLA Target
+                    </span>
+                    <span className="font-bold text-[#162623]">
+                      {selectedTicket.sla?.hours_target || 12}h (
+                      {formatLabel(selectedTicket.sla?.status || "on_track")})
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-[#F0F5F7] px-3.5 py-2.5">
+                    <span className="text-[10px] uppercase font-semibold text-[#577877] block">
+                      Assigned Support Agent
+                    </span>
+                    <span className="font-bold text-[#162623]">
+                      {selectedTicket.assigned_to_name || "Unassigned Queue"}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-[#F0F5F7] px-3.5 py-2.5">
+                    <span className="text-[10px] uppercase font-semibold text-[#577877] block">
+                      Escalation Status
+                    </span>
+                    <span className="font-bold text-[#162623]">
+                      {selectedTicket.escalated_to
+                        ? `${selectedTicket.escalated_to}${selectedTicket.escalation_status ? ` (${selectedTicket.escalation_status})` : ""}`
+                        : "Not escalated"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Issue Description */}
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#577877]">
+                    Ticket Description
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#162623] bg-[#F0F5F7]/70 rounded-xl p-4 border border-[#577877]/15 whitespace-pre-wrap leading-relaxed">
+                    {selectedTicket.description}
+                  </p>
+                </div>
+
+                {/* Conversation and Replies */}
+                <div className="space-y-3 pt-2 border-t border-[#577877]/15">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#577877] flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-base text-[#25836F]">
+                        forum
+                      </span>
+                      Conversation and Replies
+                    </h3>
+                    <span className="text-[11px] text-[#577877]">
+                      {selectedTicket.replies?.length || 0} messages
+                    </span>
+                  </div>
+
+                  {!selectedTicket.replies?.length ? (
+                    <div className="rounded-xl bg-[#F0F5F7]/60 border border-[#577877]/10 p-4 text-xs text-[#577877]">
+                      No replies yet. Add a message below if you have extra
+                      details or updates for the support team.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                      {selectedTicket.replies.map((reply) => {
+                        const isSupport =
+                          (reply.author_role || "").toLowerCase() === "support";
+                        return (
+                          <div
+                            key={reply.id}
+                            className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+                              isSupport
+                                ? "bg-[#E8F3F3]/80 border-[#25836F]/25 mr-6"
+                                : "bg-white border-[#577877]/20 ml-6"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#162623]">
+                                {isSupport
+                                  ? `${reply.author_name || "Support Team"} (Support Staff)`
+                                  : `${reply.author_name || "You"}`}
+                              </span>
+                              <span className="text-[10px] text-[#577877]">
+                                {formatDateTime(reply.created_at)}
+                              </span>
+                            </div>
+                            <p className="text-[#162623] whitespace-pre-wrap leading-relaxed">
+                              {reply.message}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {replyError && (
+                    <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                      {replyError}
+                    </p>
+                  )}
+
+                  {selectedStatus !== "closed" ? (
+                    <form onSubmit={handleSendReply} className="space-y-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          placeholder="Write a reply to Support Staff..."
+                          className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs text-[#162623] focus:outline-none focus:border-[#25836F]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={sendingReply || !replyText.trim()}
+                          className="px-4 py-2.5 rounded-xl bg-[#185A4D] hover:bg-[#25836F] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          {sendingReply ? "Sending…" : "Send Reply"}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <p className="text-xs text-[#577877] italic">
+                      This ticket is closed. Reopen it below if the issue
+                      recurs.
+                    </p>
+                  )}
+
+                  {["resolved", "closed"].includes(selectedStatus) && (
+                    <div className="pt-1">
+                      {!showReopenBox ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowReopenBox(true)}
+                          className="text-xs font-semibold text-[#185A4D] hover:underline cursor-pointer"
+                        >
+                          Issue not resolved? Reopen this ticket
+                        </button>
+                      ) : (
+                        <form
+                          onSubmit={handleReopenTicket}
+                          className="rounded-xl bg-amber-50/70 border border-amber-200 p-3 space-y-2"
+                        >
+                          <label className="block text-[11px] font-semibold text-amber-900">
+                            Reason for reopening ticket
+                          </label>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={reopenReason}
+                              onChange={(e) => setReopenReason(e.target.value)}
+                              placeholder="Describe why this issue needs further attention..."
+                              className="flex-1 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs text-[#162623] focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={reopening}
+                              className="px-3.5 py-2 rounded-xl bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
+                            >
+                              {reopening ? "Reopening…" : "Confirm Reopen"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowReopenBox(false)}
+                              className="px-3 py-2 rounded-xl border border-[#577877]/25 bg-white text-xs font-semibold text-[#162623] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Resolution History */}
+                <div className="space-y-3 pt-2 border-t border-[#577877]/15">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#577877] flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-base text-[#25836F]">
+                      history
+                    </span>
+                    Resolution History
+                  </h3>
+
+                  {(selectedTicket.resolution_summary ||
+                    selectedTicket.resolved_at ||
+                    selectedTicket.escalation_resolution_summary) && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-emerald-900 flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-base text-emerald-700">
+                            verified
+                          </span>
+                          Resolution Summary
+                        </span>
+                        {selectedTicket.resolved_at && (
+                          <span className="text-[11px] text-emerald-800">
+                            {formatDateTime(selectedTicket.resolved_at)}
+                          </span>
+                        )}
+                      </div>
+                      {selectedTicket.resolution_summary && (
+                        <p className="text-emerald-900 leading-relaxed">
+                          {selectedTicket.resolution_summary}
+                        </p>
+                      )}
+                      {selectedTicket.resolved_by_name && (
+                        <p className="text-[11px] text-emerald-800">
+                          Resolved by: {selectedTicket.resolved_by_name}
+                        </p>
+                      )}
+                      {selectedTicket.escalation_resolution_summary && (
+                        <p className="text-[11px] text-emerald-800 pt-1 border-t border-emerald-200/80">
+                          Escalation Team (
+                          {selectedTicket.escalation_resolved_team ||
+                            selectedTicket.escalated_to}
+                          ): {selectedTicket.escalation_resolution_summary}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {!selectedTicket.resolution_history?.length ? (
+                    <p className="text-xs text-[#577877] italic">
+                      No status or resolution events recorded yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      {selectedTicket.resolution_history.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="p-3 rounded-xl bg-[#F0F5F7]/70 border border-[#577877]/10 text-xs flex items-start justify-between gap-3"
+                        >
+                          <div className="space-y-0.5">
+                            <p className="font-semibold text-[#162623]">
+                              {entry.details}
+                            </p>
+                            <p className="text-[11px] text-[#577877]">
+                              By {entry.actor_name || "Support Team"}
+                            </p>
+                          </div>
+                          <span className="text-[10px] text-[#577877] shrink-0">
+                            {formatDateTime(entry.created_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Dark Hero Search Box */}
         <div className="rounded-2xl p-6 sm:p-8 bg-[#182830] text-white space-y-3.5 shadow-md">
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
             How can we support you?
           </h2>
-
           <div className="space-y-1.5 pt-1">
             <label className="text-xs text-white/80 block font-medium">
               Search the help center
@@ -179,105 +1041,69 @@ export default function SupportScreen({ onNavigate }) {
               </div>
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder='Try "reschedule" or "join a video visit"'
+                value={faqSearch}
+                onChange={(e) => setFaqSearch(e.target.value)}
+                placeholder={cfg.searchPlaceholder}
                 className="w-full bg-white text-[#162623] placeholder-[#577877]/70 text-xs sm:text-sm rounded-xl py-3 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-[#25836F] transition shadow-sm"
               />
             </div>
           </div>
         </div>
 
-        {/* Three Category Cards matching Screenshot 1:1 */}
+        {/* Portal Quick Navigation Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Card 1: Appointments */}
-          <div
-            onClick={() => handleCategoryClick("appointments", "appointments")}
-            className={`bg-white rounded-2xl border p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-2 cursor-pointer transition ${
-              selectedCategory === "appointments"
-                ? "border-[#25836F] ring-2 ring-[#25836F]/20"
-                : "border-[#577877]/15 hover:border-[#25836F]/40"
-            }`}
-          >
-            <span className="material-symbols-outlined !text-[#25836F] text-2xl block">
-              calendar_month
-            </span>
-            <h3 className="text-sm sm:text-base font-bold text-[#162623] pt-1">
-              Appointments
-            </h3>
-            <p className="text-xs text-[#577877]">
-              Booking, changes &amp; cancellations
-            </p>
-            <div className="pt-2">
-              <span className="text-xs font-semibold text-[#25836F] hover:underline inline-flex items-center gap-1">
-                Explore answers →
+          {cfg.quickCards.map((card) => (
+            <div
+              key={card.id}
+              onClick={() => {
+                if (selectedFaqCategory === card.id && onNavigate) {
+                  onNavigate(card.targetTab);
+                  return;
+                }
+                setSelectedFaqCategory((prev) =>
+                  prev === card.id ? null : card.id,
+                );
+              }}
+              className={`bg-white rounded-2xl border p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-2 cursor-pointer transition ${
+                selectedFaqCategory === card.id
+                  ? "border-[#25836F] ring-2 ring-[#25836F]/20"
+                  : "border-[#577877]/15 hover:border-[#25836F]/40"
+              }`}
+            >
+              <span className="material-symbols-outlined !text-[#25836F] text-2xl block">
+                {card.icon}
               </span>
+              <h3 className="text-sm sm:text-base font-bold text-[#162623] pt-1">
+                {card.title}
+              </h3>
+              <p className="text-xs text-[#577877]">{card.desc}</p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onNavigate) onNavigate(card.targetTab);
+                  }}
+                  className="text-xs font-semibold text-[#25836F] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  Open {card.title} →
+                </button>
+              </div>
             </div>
-          </div>
-
-          {/* Card 2: Video visits */}
-          <div
-            onClick={() => handleCategoryClick("video", "appointments")}
-            className={`bg-white rounded-2xl border p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-2 cursor-pointer transition ${
-              selectedCategory === "video"
-                ? "border-[#25836F] ring-2 ring-[#25836F]/20"
-                : "border-[#577877]/15 hover:border-[#25836F]/40"
-            }`}
-          >
-            <span className="material-symbols-outlined !text-[#25836F] text-2xl block">
-              videocam
-            </span>
-            <h3 className="text-sm sm:text-base font-bold text-[#162623] pt-1">
-              Video visits
-            </h3>
-            <p className="text-xs text-[#577877]">
-              Devices, connection &amp; joining
-            </p>
-            <div className="pt-2">
-              <span className="text-xs font-semibold text-[#25836F] hover:underline inline-flex items-center gap-1">
-                Explore answers →
-              </span>
-            </div>
-          </div>
-
-          {/* Card 3: Payments */}
-          <div
-            onClick={() => handleCategoryClick("payments", "payments")}
-            className={`bg-white rounded-2xl border p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-2 cursor-pointer transition ${
-              selectedCategory === "payments"
-                ? "border-[#25836F] ring-2 ring-[#25836F]/20"
-                : "border-[#577877]/15 hover:border-[#25836F]/40"
-            }`}
-          >
-            <span className="material-symbols-outlined !text-[#25836F] text-2xl block">
-              credit_card
-            </span>
-            <h3 className="text-sm sm:text-base font-bold text-[#162623] pt-1">
-              Payments
-            </h3>
-            <p className="text-xs text-[#577877]">
-              Receipts, charges &amp; refunds
-            </p>
-            <div className="pt-2">
-              <span className="text-xs font-semibold text-[#25836F] hover:underline inline-flex items-center gap-1">
-                Explore answers →
-              </span>
-            </div>
-          </div>
+          ))}
         </div>
 
-        {/* Main 2-Column Section matching Screenshot */}
+        {/* FAQs + Support Contact Column */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (8 cols): Frequently Asked Questions */}
           <div className="lg:col-span-8 bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-4">
             <div className="flex items-center justify-between pb-1">
               <h2 className="text-base sm:text-lg font-bold text-[#162623]">
                 Frequently asked questions
               </h2>
-              {selectedCategory && (
+              {selectedFaqCategory && (
                 <button
                   type="button"
-                  onClick={() => setSelectedCategory(null)}
+                  onClick={() => setSelectedFaqCategory(null)}
                   className="text-xs text-[#25836F] font-semibold hover:underline cursor-pointer"
                 >
                   Clear filter
@@ -289,7 +1115,7 @@ export default function SupportScreen({ onNavigate }) {
               {filteredFaqs.length === 0 ? (
                 <div className="py-8 text-center text-[#577877]">
                   <p className="text-xs">
-                    No questions matched &quot;{searchQuery}&quot;.
+                    No questions matched &quot;{faqSearch}&quot;.
                   </p>
                 </div>
               ) : (
@@ -322,30 +1148,30 @@ export default function SupportScreen({ onNavigate }) {
             </div>
           </div>
 
-          {/* Right Column (4 cols): Talk to real person & Need medical advice */}
           <div className="lg:col-span-4 space-y-6">
-            {/* CARD 1: Talk to a real person matching Screenshot 1:1 */}
             <div className="bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-4">
               <h2 className="text-base font-bold text-[#162623]">
-                Talk to a real person
+                Talk to our support team
               </h2>
 
               <div>
                 <span className="bg-[#E6F4EA] text-[#137333] text-xs font-medium px-3 py-1 rounded-full inline-block">
-                  Support is available
+                  Support Desk Online
                 </span>
               </div>
 
               <p className="text-xs text-[#577877] leading-relaxed">
-                Mon–Fri, 8:00 AM–6:00 PM PT. We usually reply within 1 business
-                day.
+                Tickets submitted here appear immediately in our Support Staff
+                Portal for assignment, replies, escalation, and resolution.
               </p>
 
-              {/* Blue Start Support Request Button */}
               <button
                 type="button"
-                onClick={() => setShowTicketModal(true)}
-                className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-medium py-3 rounded-xl flex items-center justify-center gap-2 shadow-sm transition text-xs sm:text-sm cursor-pointer"
+                onClick={() => {
+                  setCreateError("");
+                  setShowTicketModal(true);
+                }}
+                className="w-full bg-[#185A4D] hover:bg-[#25836F] text-white font-medium py-3 rounded-xl flex items-center justify-center gap-2 shadow-sm transition text-xs sm:text-sm cursor-pointer"
               >
                 <span className="material-symbols-outlined text-base">
                   chat_bubble
@@ -353,7 +1179,6 @@ export default function SupportScreen({ onNavigate }) {
                 <span>Start a support request</span>
               </button>
 
-              {/* Contact information details */}
               <div className="space-y-1 pt-2">
                 <p className="text-xs font-semibold text-[#162623]">
                   support@kaizentrix.example
@@ -362,49 +1187,45 @@ export default function SupportScreen({ onNavigate }) {
                   (415) 555-0100
                 </p>
               </div>
-
-              <p className="text-[11px] text-[#577877] leading-relaxed pt-1">
-                For account or technical help only. Do not include sensitive
-                clinical details.
-              </p>
             </div>
 
-            {/* CARD 2: Need medical advice? amber card matching Screenshot */}
-            <div className="bg-[#FEF3C7]/40 border border-[#FDE68A] rounded-2xl p-4 sm:p-5 flex items-start gap-3 shadow-2xs">
-              <span className="material-symbols-outlined !text-[#92400E] text-lg shrink-0 mt-0.5">
-                info
-              </span>
-              <div>
-                <h3 className="text-xs sm:text-sm font-bold text-[#92400E]">
-                  Need medical advice?
-                </h3>
-                <p className="text-xs text-[#92400E]/90 mt-1 leading-relaxed">
-                  Contact your care team for clinical questions. In an
-                  emergency, call your local emergency number.
-                </p>
+            {cfg.showMedicalAdviceBanner && (
+              <div className="bg-[#FEF3C7]/40 border border-[#FDE68A] rounded-2xl p-4 sm:p-5 flex items-start gap-3 shadow-2xs">
+                <span className="material-symbols-outlined !text-[#92400E] text-lg shrink-0 mt-0.5">
+                  info
+                </span>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[#92400E]">
+                    Need medical advice?
+                  </h3>
+                  <p className="text-xs text-[#92400E]/90 mt-1 leading-relaxed">
+                    Contact your care team for clinical questions. In an
+                    emergency, call your local emergency number.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Support Request Modal */}
+      {/* Create Support Ticket Modal */}
       {showTicketModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#162623]/40 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-md rounded-2xl border border-[#577877]/20 shadow-xl p-6 space-y-4 animate-in fade-in">
+          <div className="bg-white w-full max-w-lg rounded-2xl border border-[#577877]/20 shadow-xl p-6 space-y-4 animate-in fade-in">
             <div className="flex items-center justify-between pb-3 border-b border-[#577877]/15">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#2563EB]/10 flex items-center justify-center text-[#2563EB]">
+                <div className="w-8 h-8 rounded-lg bg-[#E8F3F3] flex items-center justify-center text-[#185A4D]">
                   <span className="material-symbols-outlined text-lg">
                     support_agent
                   </span>
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-[#162623]">
-                    New support request
+                    Create Support Ticket
                   </h3>
                   <p className="text-xs text-[#577877]">
-                    We reply within 1 business day
+                    Routed directly to the Support Staff Desk
                   </p>
                 </div>
               </div>
@@ -417,21 +1238,8 @@ export default function SupportScreen({ onNavigate }) {
               </button>
             </div>
 
-            {ticketSuccess ? (
-              <div className="p-4 bg-[#E6F4EA] border border-[#137333]/20 rounded-xl text-center space-y-2">
-                <span className="material-symbols-outlined text-3xl text-[#137333]">
-                  check_circle
-                </span>
-                <h4 className="text-sm font-bold text-[#137333]">
-                  Ticket submitted
-                </h4>
-                <p className="text-xs text-[#577877]">
-                  Your request has been routed to patient assistance. A
-                  confirmation has been sent to your email.
-                </p>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmitTicket} className="space-y-4">
+            <form onSubmit={handleCreateTicket} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-[#162623] block mb-1">
                     Category
@@ -441,68 +1249,95 @@ export default function SupportScreen({ onNavigate }) {
                     onChange={(e) => setTicketCategory(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] bg-white focus:outline-none focus:border-[#25836F]"
                   >
-                    <option value="video_connection">
-                      Video &amp; audio connection
-                    </option>
-                    <option value="appointments">
-                      Appointment booking &amp; rescheduling
-                    </option>
-                    <option value="billing">Payments &amp; refunds</option>
-                    <option value="records">Medical records access</option>
-                    <option value="other">General portal assistance</option>
+                    {cfg.categories.map((cat) => (
+                      <option key={cat.value} value={cat.value}>
+                        {cat.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
                   <label className="text-xs font-semibold text-[#162623] block mb-1">
-                    Subject
+                    Priority
                   </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Brief description of the issue"
-                    value={ticketSubject}
-                    onChange={(e) => setTicketSubject(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] focus:outline-none focus:border-[#25836F]"
-                  />
+                  <select
+                    value={ticketPriority}
+                    onChange={(e) => setTicketPriority(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] bg-white focus:outline-none focus:border-[#25836F]"
+                  >
+                    <option value="low">Low (24h SLA)</option>
+                    <option value="medium">Medium (12h SLA)</option>
+                    <option value="high">High (4h SLA)</option>
+                    <option value="urgent">Urgent (2h SLA)</option>
+                  </select>
                 </div>
+              </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-[#162623] block mb-1">
-                    How can we help?
-                  </label>
-                  <textarea
-                    rows={4}
-                    required
-                    placeholder="Describe what happened or what assistance you need..."
-                    value={ticketDescription}
-                    onChange={(e) => setTicketDescription(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] focus:outline-none focus:border-[#25836F] resize-none"
-                  />
-                </div>
+              <div>
+                <label className="text-xs font-semibold text-[#162623] block mb-1">
+                  Subject
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Brief summary of the issue"
+                  value={ticketSubject}
+                  onChange={(e) => setTicketSubject(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] focus:outline-none focus:border-[#25836F]"
+                />
+              </div>
 
-                <p className="text-[11px] text-[#577877]">
-                  Please do not include sensitive health details or emergency
-                  symptoms here.
+              <div>
+                <label className="text-xs font-semibold text-[#162623] block mb-1">
+                  Related Appointment / Reference ID (optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. APT-1234 or payment reference"
+                  value={ticketAppointmentId}
+                  onChange={(e) => setTicketAppointmentId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] focus:outline-none focus:border-[#25836F]"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#162623] block mb-1">
+                  Description
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  placeholder="Describe what happened or what assistance you need..."
+                  value={ticketDescription}
+                  onChange={(e) => setTicketDescription(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#577877]/25 text-xs sm:text-sm text-[#162623] focus:outline-none focus:border-[#25836F] resize-none"
+                />
+              </div>
+
+              {createError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {createError}
                 </p>
+              )}
 
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#577877]/15">
-                  <button
-                    type="button"
-                    onClick={() => setShowTicketModal(false)}
-                    className="px-4 py-2 border border-[#577877]/30 rounded-xl text-xs font-semibold text-[#162623] hover:bg-[#F0F5F7]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Submit request
-                  </button>
-                </div>
-              </form>
-            )}
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#577877]/15">
+                <button
+                  type="button"
+                  onClick={() => setShowTicketModal(false)}
+                  className="px-4 py-2 border border-[#577877]/30 rounded-xl text-xs font-semibold text-[#162623] hover:bg-[#F0F5F7] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingTicket}
+                  className="bg-[#185A4D] hover:bg-[#25836F] text-white px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {creatingTicket ? "Submitting…" : "Submit Ticket"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

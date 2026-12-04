@@ -137,6 +137,9 @@ function SupportDashboardContent({ user, onLogout }) {
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [newNoteText, setNewNoteText] = useState("");
+  const [newReplyText, setNewReplyText] = useState("");
+  const [replyRequestInfo, setReplyRequestInfo] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
   const [supportAgents, setSupportAgents] = useState([]);
   const [supportAgentsLoading, setSupportAgentsLoading] = useState(false);
 
@@ -831,6 +834,38 @@ function SupportDashboardContent({ user, onLogout }) {
       loadOverview();
     } catch (err) {
       addToast(err.message || "Failed to add note", "error");
+    }
+  };
+
+  const handleSendReply = async (e) => {
+    e.preventDefault();
+    if (!selectedTicket?.id || !newReplyText.trim()) return;
+    setSendingReply(true);
+    try {
+      const updated = await supportDashboardApi.replyTicket(
+        selectedTicket.id,
+        newReplyText.trim(),
+        replyRequestInfo,
+      );
+      setSelectedTicket(updated);
+      setNewReplyText("");
+      setReplyRequestInfo(false);
+      addToast("Reply sent to requester", "success");
+      await Promise.all([loadTickets({ notifyOnError: false }), loadOverview({ notifyOnError: false })]);
+    } catch (err) {
+      addToast(err.message || "Failed to send reply", "error");
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleSelectTicket = async (ticket) => {
+    setSelectedTicket(ticket);
+    try {
+      const fresh = await supportDashboardApi.ticketDetails(ticket.id);
+      if (fresh?.id) setSelectedTicket(fresh);
+    } catch {
+      // keep currently listed ticket snapshot
     }
   };
 
@@ -3104,7 +3139,7 @@ function SupportDashboardContent({ user, onLogout }) {
                     tickets.map((t) => (
                       <div
                         key={t.id}
-                        onClick={() => setSelectedTicket(t)}
+                        onClick={() => handleSelectTicket(t)}
                         className={`p-4 rounded-xl border transition cursor-pointer ${
                           selectedTicket?.id === t.id
                             ? "border-[#1A7D67] bg-[#EEF6F3]/60 shadow-xs"
@@ -3427,8 +3462,95 @@ function SupportDashboardContent({ user, onLogout }) {
                         )}
                       </div>
 
+                      {/* Public Conversation & Requester Replies */}
+                      <div className="space-y-3 pt-2 border-t border-zinc-100">
+                        <h4 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-sm text-[#1A7D67]">
+                            forum
+                          </span>
+                          Conversation &amp; Requester Replies
+                        </h4>
+                        {!selectedTicket.replies?.length ? (
+                          <p className="text-xs text-zinc-400 italic">
+                            No conversation replies yet. Send a reply to communicate directly with the requester.
+                          </p>
+                        ) : (
+                          <div className="space-y-2 max-h-56 overflow-y-auto">
+                            {selectedTicket.replies.map((reply) => {
+                              const isSupport =
+                                (reply.author_role || "").toLowerCase() ===
+                                "support";
+                              return (
+                                <div
+                                  key={reply.id}
+                                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                                    isSupport
+                                      ? "bg-[#EEF6F3] border-[#1A7D67]/25 ml-4"
+                                      : "bg-blue-50/70 border-blue-200 mr-4"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-zinc-800">
+                                      {reply.author_name || "User"}{" "}
+                                      <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-white/80 text-zinc-600 ml-1">
+                                        {(reply.author_role || "user").replaceAll(
+                                          "_",
+                                          " ",
+                                        )}
+                                      </span>
+                                    </span>
+                                    <span className="text-[10px] text-zinc-400">
+                                      {safeFormatDate(reply.created_at)}
+                                    </span>
+                                  </div>
+                                  <p className="text-zinc-800 whitespace-pre-wrap">
+                                    {reply.message}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <form
+                          onSubmit={handleSendReply}
+                          className="space-y-2 pt-1"
+                        >
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={newReplyText}
+                              onChange={(e) => setNewReplyText(e.target.value)}
+                              placeholder="Write a public reply to the requester…"
+                              className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-zinc-300 outline-none focus:border-[#1A7D67]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={sendingReply || !newReplyText.trim()}
+                              className="px-4 py-2 bg-[#1A7D67] text-white text-xs font-bold rounded-xl hover:bg-[#156654] disabled:opacity-50 cursor-pointer"
+                            >
+                              {sendingReply ? "Sending…" : "Send Reply"}
+                            </button>
+                          </div>
+                          <label className="inline-flex items-center gap-2 text-[11px] text-zinc-600 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={replyRequestInfo}
+                              onChange={(e) =>
+                                setReplyRequestInfo(e.target.checked)
+                              }
+                              className="rounded border-zinc-300"
+                            />
+                            <span>
+                              Request more information from requester (set status
+                              to WAITING_FOR_USER)
+                            </span>
+                          </label>
+                        </form>
+                      </div>
+
                       {/* Support Notes Log */}
-                      <div className="space-y-3 pt-2">
+                      <div className="space-y-3 pt-2 border-t border-zinc-100">
                         <h4 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
                           Internal Support Staff Notes
                         </h4>

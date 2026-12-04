@@ -228,6 +228,8 @@ def create_app() -> FastAPI:
     app.include_router(clinic_admin_notifications_router, prefix="/api/v1")
     app.include_router(reporting_router)
     app.include_router(support_access_router)
+    app.include_router(support_access_router, prefix="/api/v1",
+        generate_unique_id_function=lambda route: f"v1_{route.name}_{route.path.replace('/', '_')}")
     app.include_router(audit_router)
     app.include_router(clinic_admin_router)
     app.include_router(insurance_router)

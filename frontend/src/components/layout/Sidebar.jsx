@@ -15,6 +15,7 @@ const roleNavigation = {
   patient: [
     { id: "dashboard", label: "Dashboard", icon: "grid_view" },
     ...mainNavItems.slice(1),
+    { id: "support", label: "Help & support", icon: "headset_mic" },
   ],
   doctor: [
     { id: "doctor-dashboard", label: "Dashboard", icon: "grid_view" },
@@ -26,7 +27,7 @@ const roleNavigation = {
     { id: "doctor-patients", label: "Patients", icon: "groups" },
     { id: "doctor-availability", label: "Availability", icon: "schedule" },
     { id: "doctor-settings", label: "Settings", icon: "tune" },
-    { id: "support", label: "Help & support", icon: "headset_mic" },
+    { id: "doctor-support", label: "Help & support", icon: "headset_mic" },
   ],
   clinic_admin: [
     { id: "clinic-overview", label: "Overview", icon: "dashboard" },
@@ -61,7 +62,7 @@ const roleNavigation = {
       icon: "shield_person",
     },
     { id: "clinic-settings", label: "Clinic settings", icon: "settings" },
-    { id: "support", label: "Help & support", icon: "headset_mic" },
+    { id: "clinic-support", label: "Help & support", icon: "headset_mic" },
   ],
   secops: [
     { id: "secops-health", label: "System Health", icon: "monitor_heart" },
@@ -198,7 +199,10 @@ export default function Sidebar({
         className="space-y-1"
       >
         {navigation.map((item) => {
-          const isActive = activeTab === item.id;
+          const isActive =
+            activeTab === item.id ||
+            (item.id === "doctor-support" && activeTab === "support") ||
+            (item.id === "clinic-support" && activeTab === "support");
           return (
             <button
               key={item.id}

@@ -192,10 +192,35 @@ async def create_ticket(
     db = mongo_database.database()
     ticket_id = str(uuid4())
     now = datetime.now(UTC)
+    tenant_id = str(principal.tenant_id)
+    user_id = str(principal.user_id)
+    user_doc = await db["users"].find_one({"tenant_id": tenant_id, "$or": [{"id": user_id}, {"user_id": user_id}]})
+    patient_doc = await db["patients"].find_one({"tenant_id": tenant_id, "$or": [{"id": user_id}, {"user_id": user_id}, {"user_account_id": user_id}]})
+    req_name = (user_doc or {}).get("full_name") or (patient_doc or {}).get("full_name") or (user_doc or {}).get("email") or "Patient"
+    req_email = (user_doc or {}).get("email") or (patient_doc or {}).get("email") or ""
+
+    history_entry = {
+        "id": str(uuid4()),
+        "action": "ticket_created",
+        "actor_id": user_id,
+        "actor_name": req_name,
+        "actor_role": "patient",
+        "details": f"Ticket submitted via Patient Portal ({payload.category})",
+        "created_at": now.isoformat(),
+    }
+
     doc = {
         "id": ticket_id,
-        "tenant_id": str(principal.tenant_id),
-        "patient_id": str(principal.user_id),
+        "ticket_id": ticket_id,
+        "tenant_id": tenant_id,
+        "requester_id": user_id,
+        "requester_name": req_name,
+        "requester_email": req_email,
+        "requester_role": "PATIENT",
+        "patient_id": user_id,
+        "reporter_name": req_name,
+        "reporter_email": req_email,
+        "user_type": "patient",
         "category": payload.category,
         "subject": payload.subject,
         "description": payload.description,
@@ -203,7 +228,15 @@ async def create_ticket(
         "priority": "medium",
         "sla_priority": "medium",
         "sla_due_at": now + timedelta(hours=12),
+        "assigned_to": None,
+        "assigned_to_name": None,
+        "escalated_to": None,
+        "created_by": user_id,
+        "notes": [],
+        "replies": [],
+        "history": [history_entry],
         "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
     }
     await db["support_tickets"].insert_one(dict(doc))
     await queue_patient_notification(
@@ -230,7 +263,11 @@ async def list_tickets(
     db = mongo_database.database()
     documents = db["support_tickets"].find({
         "tenant_id": str(principal.tenant_id),
-        "$or": [{"patient_id": str(principal.user_id)}, {"patient_id": principal.user_id}],
+        "$or": [
+            {"patient_id": str(principal.user_id)},
+            {"patient_id": principal.user_id},
+            {"requester_id": str(principal.user_id)},
+        ],
     }).sort("created_at", -1)
     return [SupportTicketResponse(
         id=UUID(doc["id"]) if len(doc.get("id", "")) == 36 else UUID(int=hash(doc.get("id", "")) & 0xffffffffffffffffffffffffffffffff),

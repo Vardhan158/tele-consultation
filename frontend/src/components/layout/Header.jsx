@@ -207,6 +207,8 @@ export default function Header({
       case "my-insurance":
         return t("nav.my_insurance", "My Insurance");
       case "support":
+      case "doctor-support":
+      case "clinic-support":
         return t("nav.support", "Help & support");
       case "payments":
         return t("nav.payments", "Payments");

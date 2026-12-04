@@ -18,6 +18,7 @@ export default function ClinicAdminDashboard({
   activeTab = "overview",
   onSelectTab,
   navParams,
+  user,
 }) {
   const normalizeTab = (tab) => {
     switch (tab) {
@@ -114,7 +115,13 @@ export default function ClinicAdminDashboard({
       case "secops":
         return <SecOpsDashboardScreen />;
       case "support":
-        return <SupportScreen onNavigate={onSelectTab} />;
+        return (
+          <SupportScreen
+            portalRole="clinic_admin"
+            user={user}
+            onNavigate={onSelectTab}
+          />
+        );
       case "settings":
         return <ClinicSettingsTab />;
       default:
