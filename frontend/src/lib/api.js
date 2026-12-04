@@ -626,6 +626,40 @@ export const supportApi = {
     }),
 };
 
+export const portalSupportApi = {
+  tickets: ({ status = "", priority = "", q = "" } = {}) => {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (priority) params.set("priority", priority);
+    if (q) params.set("q", q);
+    const qs = params.toString();
+    return apiRequest(`/api/v1/support-access/tickets${qs ? `?${qs}` : ""}`);
+  },
+  createTicket: (payload) =>
+    apiRequest("/api/v1/support-access/tickets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  ticketDetails: (id) =>
+    apiRequest(`/api/v1/support-access/tickets/${encodeURIComponent(id)}`),
+  reply: (id, message) =>
+    apiRequest(
+      `/api/v1/support-access/tickets/${encodeURIComponent(id)}/replies`,
+      {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      },
+    ),
+  reopen: (id, reason) =>
+    apiRequest(
+      `/api/v1/support-access/tickets/${encodeURIComponent(id)}/reopen`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      },
+    ),
+};
+
 export const contactApi = {
   createInquiry: (payload) =>
     apiRequest("/contact/inquiries", {
@@ -1469,6 +1503,14 @@ export const supportDashboardApi = {
     apiRequest(`/api/v1/support-dashboard/tickets/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
+    }),
+  replyTicket: (id, message, requestUserInfo = false) =>
+    apiRequest(`/api/v1/support-dashboard/tickets/${id}/replies`, {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        request_user_info: requestUserInfo,
+      }),
     }),
   ticketDetails: (id) => apiRequest(`/api/v1/support-dashboard/tickets/${id}`),
   escalations: (

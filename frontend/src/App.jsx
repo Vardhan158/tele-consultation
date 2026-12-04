@@ -60,6 +60,7 @@ const PATH_TO_TAB = {
   "/doctor/availability": "doctor-availability",
   "/doctor/settings": "doctor-settings",
   "/doctor/consultation": "doctor-consultation",
+  "/doctor/support": "doctor-support",
   "/clinic/overview": "clinic-overview",
   "/clinic/doctors": "clinic-doctors",
   "/clinic/services": "clinic-services",
@@ -73,6 +74,7 @@ const PATH_TO_TAB = {
   "/clinic/audit": "clinic-audit",
   "/clinic/support-staff": "clinic-support-staff",
   "/clinic/secops": "clinic-secops",
+  "/clinic/support": "clinic-support",
   "/clinic/settings": "clinic-settings",
   "/clinic/approvals": "clinic-doctors",
 };
@@ -275,11 +277,8 @@ function AppContent() {
 
   const isDoctor = patient?.role === "doctor";
 
-  // Support Agent Dashboard View
-  if (
-    patient?.role === "support" ||
-    (patient?.role === "clinic_admin" && location.pathname === "/support")
-  ) {
+  // Support Agent Dashboard View (Support Staff only; never redirect Patient, Doctor, or Clinic Admin)
+  if (patient?.role === "support") {
     return <SupportDashboardScreen user={patient} onLogout={signOut} />;
   }
 
@@ -308,6 +307,7 @@ function AppContent() {
           activeTab={routedTab}
           onSelectTab={handleNavigate}
           navParams={navParams}
+          user={patient}
         />
       );
     }
@@ -324,7 +324,16 @@ function AppContent() {
         case "doctor-availability":
           return <DoctorAvailabilityScreen />;
         case "doctor-settings":
-          return <DoctorSettingsScreen />;
+          return <DoctorSettingsScreen onNavigate={handleNavigate} />;
+        case "doctor-support":
+        case "support":
+          return (
+            <SupportScreen
+              portalRole="doctor"
+              user={patient}
+              onNavigate={handleNavigate}
+            />
+          );
         case "doctor-consultation":
           return (
             <DoctorConsultationScreen
@@ -390,7 +399,13 @@ function AppContent() {
       case "consent":
         return <ConsentScreen onNavigate={handleNavigate} />;
       case "support":
-        return <SupportScreen onNavigate={handleNavigate} />;
+        return (
+          <SupportScreen
+            portalRole="patient"
+            user={patient}
+            onNavigate={handleNavigate}
+          />
+        );
       default:
         return <DashboardScreen onNavigate={handleNavigate} />;
     }

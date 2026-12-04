@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { doctorApi, supportDashboardApi } from "../../lib/api";
+import { doctorApi, portalSupportApi } from "../../lib/api";
 import { QRCodeSVG } from "qrcode.react";
 
-export default function DoctorSettingsScreen() {
+export default function DoctorSettingsScreen({ onNavigate }) {
   const [enrollment, setEnrollment] = useState(null);
   const [code, setCode] = useState("");
   const [message, setMessage] = useState("");
@@ -47,14 +47,14 @@ export default function DoctorSettingsScreen() {
     setTicketSubmitting(true);
     setTicketMsg("");
     try {
-      await supportDashboardApi.createTicket({
+      await portalSupportApi.createTicket({
         subject: ticketSubject,
         description: ticketDescription,
         category: ticketCategory,
-        user_type: "doctor",
+        priority: "medium",
       });
       setTicketMsg(
-        "Support ticket submitted successfully! A support agent will review your issue.",
+        "Support ticket submitted successfully! View status and replies under Help & support.",
       );
       setTicketSubject("");
       setTicketDescription("");
@@ -561,7 +561,7 @@ export default function DoctorSettingsScreen() {
             </p>
           )}
 
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
               type="submit"
               disabled={ticketSubmitting}
@@ -571,6 +571,15 @@ export default function DoctorSettingsScreen() {
                 ? "Submitting Ticket…"
                 : "Submit Support Request"}
             </button>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate("doctor-support")}
+                className="px-4 py-2.5 rounded-xl border border-[#25836F]/30 text-xs font-semibold text-[#185A4D] hover:bg-[#F0F5F7] transition cursor-pointer"
+              >
+                Open Help &amp; Support Center →
+              </button>
+            )}
           </div>
         </form>
       </div>
