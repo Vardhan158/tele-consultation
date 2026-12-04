@@ -4,11 +4,13 @@ These routes deliberately do not use the legacy SQL session. Every query carries
 the authenticated tenant (and, where present, clinic) scope explicitly.
 """
 from datetime import UTC, datetime, timedelta
+import re
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal, require_permission
@@ -264,14 +266,17 @@ async def update_clinic_settings(payload: ClinicSettings, principal: MongoPrinci
 
 class SupportStaffCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=100)
-    email: str = Field(max_length=254)
+    email: str = Field(min_length=5, max_length=254)
     mobile_number: str = Field(default="", max_length=32)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class SupportStaffStatusUpdate(BaseModel):
     active: bool | None = None
-    password: str | None = Field(default=None, min_length=6, max_length=128)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 @router.get("/support-staff")
@@ -284,22 +289,49 @@ async def list_support_staff(principal: MongoPrincipal = Depends(clinic_admin)) 
     return items
 
 
-@router.post("/support-staff")
+@router.post("/support-staff", status_code=201)
 async def create_support_staff(payload: SupportStaffCreate, principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, Any]:
-    from teleconsult.modules.identity.auth_routes import password_hash
+    from teleconsult.modules.identity.auth_routes import (
+        password_hash,
+        password_matches,
+        validate_password_strength,
+    )
+
     db, scope = mongo_database.database(), _scope(principal)
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(422, "Full name must be at least 2 characters.")
     email = payload.email.strip().lower()
-    existing = await db["users"].find_one({"tenant_id": principal.tenant_id, "email": email})
+    if not EMAIL_PATTERN.match(email):
+        raise HTTPException(422, "Enter a valid email address.")
+
+    admin_user = await db["users"].find_one({"tenant_id": principal.tenant_id, "id": principal.user_id})
+    admin_email = (admin_user or {}).get("email", "").strip().lower()
+    if admin_email and email == admin_email:
+        raise HTTPException(409, "Support agent cannot reuse the administrator's email address.")
+
+    existing = await db["users"].find_one({
+        "tenant_id": principal.tenant_id,
+        "email": {"$regex": f"^{re.escape(email)}$", "$options": "i"},
+    })
     if existing:
         raise HTTPException(409, "An account with this email already exists.")
+
+    if admin_user and password_matches(payload.password, admin_user.get("password_hash", "")):
+        raise HTTPException(422, "Support agent initial password cannot reuse the administrator's password.")
+
+    strength_error = validate_password_strength(payload.password, email=email, full_name=full_name)
+    if strength_error:
+        raise HTTPException(422, strength_error)
+
     user_id = str(uuid4())
     now = datetime.now(UTC)
     user_doc = {
         "id": user_id,
         **scope,
-        "full_name": payload.full_name.strip(),
+        "full_name": full_name,
         "email": email,
-        "mobile_number": payload.mobile_number,
+        "mobile_number": payload.mobile_number.strip(),
         "password_hash": password_hash(payload.password),
         "terms_version": "v1.0",
         "terms_accepted_at": now,
@@ -307,25 +339,37 @@ async def create_support_staff(payload: SupportStaffCreate, principal: MongoPrin
         "role": "support",
         "active": True,
         "mfa_enabled": False,
+        "must_change_password": True,
         "created_by": principal.user_id,
         "created_at": now,
     }
-    await db["users"].insert_one(user_doc)
+    try:
+        await db["users"].insert_one(user_doc)
+    except DuplicateKeyError as exc:
+        raise HTTPException(409, "An account with this email already exists.") from exc
+
     await db["audit_logs"].insert_one({
         "id": str(uuid4()),
         **scope,
         "actor_id": principal.user_id,
         "action": "support_staff.created",
         "target_id": user_id,
-        "metadata": {"email": email, "full_name": payload.full_name},
+        "metadata": {"email": email, "full_name": full_name, "must_change_password": True},
         "created_at": now,
     })
-    return _clean(user_doc)
+    cleaned = _clean(dict(user_doc))
+    cleaned.pop("password_hash", None)
+    return cleaned
 
 
 @router.patch("/support-staff/{user_id}")
 async def update_support_staff(user_id: str, payload: SupportStaffStatusUpdate, principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, str]:
-    from teleconsult.modules.identity.auth_routes import password_hash
+    from teleconsult.modules.identity.auth_routes import (
+        password_hash,
+        password_matches,
+        validate_password_strength,
+    )
+
     db, scope = mongo_database.database(), _scope(principal)
     user = await db["users"].find_one({**scope, "id": user_id, "role": "support"})
     if not user:
@@ -335,7 +379,18 @@ async def update_support_staff(user_id: str, payload: SupportStaffStatusUpdate, 
     if payload.active is not None:
         updates["active"] = payload.active
     if payload.password:
+        admin_user = await db["users"].find_one({"tenant_id": principal.tenant_id, "id": principal.user_id})
+        if admin_user and password_matches(payload.password, admin_user.get("password_hash", "")):
+            raise HTTPException(422, "Support agent password cannot reuse the administrator's password.")
+        strength_error = validate_password_strength(
+            payload.password,
+            email=user.get("email", ""),
+            full_name=user.get("full_name", ""),
+        )
+        if strength_error:
+            raise HTTPException(422, strength_error)
         updates["password_hash"] = password_hash(payload.password)
+        updates["must_change_password"] = True
     await db["users"].update_one({**scope, "id": user_id}, {"$set": updates})
     await db["audit_logs"].insert_one({
         "id": str(uuid4()),
