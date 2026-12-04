@@ -65,6 +65,7 @@ export default function ForcePasswordChangeScreen({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -162,9 +163,16 @@ export default function ForcePasswordChangeScreen({
               <button
                 type="button"
                 onClick={() => setShowCurrent((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[#25836F] cursor-pointer"
+                aria-label={
+                  showCurrent
+                    ? "Hide current temporary password"
+                    : "Show current temporary password"
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#577877] hover:text-[#162623] cursor-pointer flex items-center justify-center"
               >
-                {showCurrent ? "Hide" : "Show"}
+                <span className="material-symbols-outlined text-base">
+                  {showCurrent ? "visibility_off" : "visibility"}
+                </span>
               </button>
             </div>
           </div>
@@ -187,14 +195,19 @@ export default function ForcePasswordChangeScreen({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Choose a strong personal password"
-                className="w-full rounded-xl border border-[#577877]/25 bg-[#F0F5F7] px-3.5 py-2.5 pr-16 text-sm text-[#162623] outline-none focus:border-[#25836F] focus:bg-white"
+                className="w-full rounded-xl border border-[#577877]/25 bg-[#F0F5F7] px-3.5 py-2.5 pr-10 text-sm text-[#162623] outline-none focus:border-[#25836F] focus:bg-white"
               />
               <button
                 type="button"
                 onClick={() => setShowNew((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[#25836F] cursor-pointer"
+                aria-label={
+                  showNew ? "Hide new password" : "Show new password"
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#577877] hover:text-[#162623] cursor-pointer flex items-center justify-center"
               >
-                {showNew ? "Hide" : "Show"}
+                <span className="material-symbols-outlined text-base">
+                  {showNew ? "visibility_off" : "visibility"}
+                </span>
               </button>
             </div>
           </div>
@@ -206,18 +219,34 @@ export default function ForcePasswordChangeScreen({
             >
               Confirm New Password
             </label>
-            <input
-              id="force-confirm-password"
-              name="confirm_new_password"
-              type={showNew ? "text" : "password"}
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter your new password"
-              className="w-full rounded-xl border border-[#577877]/25 bg-[#F0F5F7] px-3.5 py-2.5 text-sm text-[#162623] outline-none focus:border-[#25836F] focus:bg-white"
-            />
+            <div className="relative">
+              <input
+                id="force-confirm-password"
+                name="confirm_new_password"
+                type={showConfirm ? "text" : "password"}
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter your new password"
+                className="w-full rounded-xl border border-[#577877]/25 bg-[#F0F5F7] px-3.5 py-2.5 pr-10 text-sm text-[#162623] outline-none focus:border-[#25836F] focus:bg-white"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((v) => !v)}
+                aria-label={
+                  showConfirm
+                    ? "Hide confirm new password"
+                    : "Show confirm new password"
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#577877] hover:text-[#162623] cursor-pointer flex items-center justify-center"
+              >
+                <span className="material-symbols-outlined text-base">
+                  {showConfirm ? "visibility_off" : "visibility"}
+                </span>
+              </button>
+            </div>
           </div>
 
           <div className="rounded-xl bg-[#F0F5F7]/80 border border-[#577877]/15 p-3.5 space-y-1.5">

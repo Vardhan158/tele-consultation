@@ -565,14 +565,21 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
                       }))
                     }
                     placeholder="Unique temporary password (8+ chars)"
-                    className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 pr-16 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
+                    className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 pr-10 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowInitialPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#1A7D67] cursor-pointer"
+                    aria-label={
+                      showInitialPassword
+                        ? "Hide initial password"
+                        : "Show initial password"
+                    }
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-800 cursor-pointer flex items-center justify-center"
                   >
-                    {showInitialPassword ? "Hide" : "Show"}
+                    <span className="material-symbols-outlined text-base">
+                      {showInitialPassword ? "visibility_off" : "visibility"}
+                    </span>
                   </button>
                 </div>
 
@@ -672,14 +679,21 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Enter strong temporary password"
-                    className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 pr-16 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
+                    className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 pr-10 text-sm text-zinc-900 outline-none focus:border-[#1A7D67] focus:ring-1 focus:ring-[#1A7D67]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowResetPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#1A7D67] cursor-pointer"
+                    aria-label={
+                      showResetPassword
+                        ? "Hide new password"
+                        : "Show new password"
+                    }
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-800 cursor-pointer flex items-center justify-center"
                   >
-                    {showResetPassword ? "Hide" : "Show"}
+                    <span className="material-symbols-outlined text-base">
+                      {showResetPassword ? "visibility_off" : "visibility"}
+                    </span>
                   </button>
                 </div>
                 <ul className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px]">
