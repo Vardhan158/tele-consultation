@@ -111,7 +111,7 @@ export default function ClinicAdminDashboard({
       case "audit":
         return <AuditLogsTab />;
       case "support-staff":
-        return <SupportStaffManagementTab />;
+        return <SupportStaffManagementTab currentUser={user} />;
       case "secops":
         return <SecOpsDashboardScreen />;
       case "support":

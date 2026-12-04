@@ -4,6 +4,7 @@ import { authApi, patientApi } from "./lib/api";
 import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
 import Layout from "./components/layout/Layout";
 import AuthScreen from "./components/auth/AuthScreen";
+import ForcePasswordChangeScreen from "./components/auth/ForcePasswordChangeScreen";
 import LandingScreen from "./components/public/LandingScreen";
 import ContactScreen from "./components/public/ContactScreen";
 import DashboardScreen from "./components/screens/DashboardScreen";
@@ -274,6 +275,16 @@ function AppContent() {
     setPatient(null);
     navigate("/", { replace: true });
   };
+
+  if (patient?.must_change_password) {
+    return (
+      <ForcePasswordChangeScreen
+        user={patient}
+        onPasswordChanged={refreshUser}
+        onSignOut={signOut}
+      />
+    );
+  }
 
   const isDoctor = patient?.role === "doctor";
 

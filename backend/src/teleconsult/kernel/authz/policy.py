@@ -85,6 +85,10 @@ async def get_principal(request: Request) -> Principal:
         })
         user = await database["users"].find_one({"id": auth_session["user_id"]}) if auth_session else None
         if user:
+            if user.get("active") is False:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+            if user.get("must_change_password"):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Password change required before accessing workspace")
             role = user.get("role", "patient")
             if role in {"clinic_admin", "admin"}:
                 permissions = {

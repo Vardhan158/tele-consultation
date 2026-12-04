@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 import struct
 from collections.abc import AsyncIterator
@@ -18,6 +19,7 @@ from teleconsult.adapters.email.templates import (
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.modules.identity.schemas import (
+    ChangePasswordRequest,
     LoginRequest,
     RecoveryRequest,
     RegisterRequest,
@@ -57,6 +59,37 @@ def password_matches(password: str, encoded: str) -> bool:
         return hmac.compare_digest(actual.hex(), expected)
     except (ValueError, TypeError):
         return False
+
+
+def validate_password_strength(password: str, *, email: str = "", full_name: str = "") -> str | None:
+    """Validate password complexity and return an error message or None if strong."""
+    if not password or len(password) < 8:
+        return "Password must be at least 8 characters long"
+    if len(password) > 128:
+        return "Password must be at most 128 characters long"
+    if any(ch.isspace() for ch in password):
+        return "Password must not contain spaces"
+    if not re.search(r"[A-Z]", password):
+        return "Password must include at least one uppercase letter"
+    if not re.search(r"[a-z]", password):
+        return "Password must include at least one lowercase letter"
+    if not re.search(r"\d", password):
+        return "Password must include at least one number"
+    if not re.search(r"[^A-Za-z0-9]", password):
+        return "Password must include at least one special character (e.g. !@#$%)"
+    lower_pwd = password.lower()
+    clean_email = (email or "").strip().lower()
+    if clean_email:
+        if lower_pwd == clean_email:
+            return "Password cannot be the same as the email address"
+        local_part = clean_email.split("@", 1)[0]
+        if len(local_part) >= 4 and local_part in lower_pwd:
+            return "Password must not contain the account email username"
+    clean_name = (full_name or "").strip().lower()
+    for part in clean_name.split():
+        if len(part) >= 4 and part in lower_pwd:
+            return "Password must not contain the account holder's name"
+    return None
 
 
 def token_hash(token: str) -> str:
@@ -262,7 +295,7 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
 
 
 @router.post("/login")
-async def login(payload: LoginRequest, response: Response) -> dict[str, str]:
+async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
     settings = get_settings()
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
@@ -273,6 +306,8 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, str]:
     })
     if user is None or not password_matches(payload.password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail=GENERIC_AUTH_ERROR)
+    if user.get("active") is False:
+        raise HTTPException(status_code=403, detail="Account is deactivated; contact your administrator")
     restricted_until = user.get("restricted_until")
     if restricted_until and restricted_until > datetime.now(UTC):
         raise HTTPException(status_code=423, detail="Account temporarily restricted; try again later")
@@ -301,6 +336,7 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, str]:
         "status": "authenticated", "user_id": user["id"],
         "full_name": user.get("full_name", "User"), "email": user.get("email", ""),
         "role": user.get("role", "patient"),
+        "must_change_password": bool(user.get("must_change_password", False)),
         "token": raw_token,
     }
 
@@ -407,10 +443,73 @@ async def get_me(request: Request) -> dict[str, object]:
             "approval_status": approval_status,
             "rejection_reason": rejection_reason,
             "email_verified": bool(user.get("verified_at")),
+            "must_change_password": bool(user.get("must_change_password", False)),
             "avatar_url": avatar_url,
         }
     except Exception:
         return {"authenticated": False}
+
+
+@router.post("/change-password")
+async def change_password_authenticated(
+    payload: ChangePasswordRequest,
+    request: Request,
+) -> dict[str, Any]:
+    settings = get_settings()
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
+    raw_token = request.cookies.get("teleconsult_session")
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    database = mongo_database.database()
+    session = await database["user_sessions"].find_one({
+        "tenant_id": settings.default_tenant_id,
+        "token_hash": token_hash(raw_token),
+        "revoked_at": {"$exists": False},
+        "expires_at": {"$gt": datetime.now(UTC)},
+    })
+    if not session:
+        raise HTTPException(status_code=401, detail="Session expired or invalid")
+    user = await database["users"].find_one({
+        "tenant_id": settings.default_tenant_id,
+        "id": session["user_id"],
+    })
+    if not user:
+        raise HTTPException(status_code=401, detail="User account not found")
+    if not password_matches(payload.current_password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    if password_matches(payload.new_password, user.get("password_hash", "")):
+        raise HTTPException(status_code=422, detail="New password must be different from your current password")
+    strength_error = validate_password_strength(
+        payload.new_password,
+        email=user.get("email", ""),
+        full_name=user.get("full_name", ""),
+    )
+    if strength_error:
+        raise HTTPException(status_code=422, detail=strength_error)
+
+    now = datetime.now(UTC)
+    await database["users"].update_one(
+        {"tenant_id": user["tenant_id"], "id": user["id"]},
+        {
+            "$set": {
+                "password_hash": password_hash(payload.new_password),
+                "must_change_password": False,
+                "password_changed_at": now,
+                "updated_at": now,
+            }
+        },
+    )
+    await database["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        "tenant_id": user["tenant_id"],
+        "actor_id": user["id"],
+        "action": "auth.password_changed",
+        "target_id": user["id"],
+        "metadata": {"role": user.get("role")},
+        "created_at": now,
+    })
+    return {"status": "password_updated", "must_change_password": False}
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

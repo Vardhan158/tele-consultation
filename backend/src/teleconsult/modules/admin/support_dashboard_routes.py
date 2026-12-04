@@ -43,6 +43,10 @@ async def support_agent(request: Request) -> MongoPrincipal:
     user = await db["users"].find_one({"tenant_id": settings.default_tenant_id, "id": session["user_id"]}) if session else None
     if not user or user.get("role") not in {"support", "clinic_admin", "admin"}:
         raise HTTPException(403, "Platform support access required")
+    if user.get("active") is False:
+        raise HTTPException(403, "Account is deactivated")
+    if user.get("must_change_password"):
+        raise HTTPException(403, "Password change required on first login before accessing Support Portal")
     return MongoPrincipal(user_id=user["id"], tenant_id=user["tenant_id"], role=user["role"], clinic_id=user.get("clinic_id"))
 
 
