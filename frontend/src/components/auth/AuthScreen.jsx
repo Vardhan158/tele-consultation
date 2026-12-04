@@ -113,6 +113,8 @@ export default function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const otpRefs = useRef([]);
 
   const update = (e) =>
@@ -126,6 +128,8 @@ export default function AuthScreen({
     setMode(next);
     setError("");
     setMessage("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
   };
 
   const submit = async (e) => {
@@ -481,15 +485,29 @@ export default function AuthScreen({
                       </button>
                     )}
                   </div>
-                  <input
-                    required
-                    minLength={8}
-                    type="password"
-                    name="password"
-                    value={form.password}
-                    onChange={update}
-                    className={inputClass}
-                  />
+                  <div className="relative">
+                    <input
+                      required
+                      minLength={8}
+                      type={showPassword ? "text" : "password"}
+                      name="password"
+                      value={form.password}
+                      onChange={update}
+                      className={`${inputClass} pr-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                      className="absolute right-3 top-1/2 mt-0.75 -translate-y-1/2 text-[#577877] hover:text-[#162623] cursor-pointer flex items-center justify-center"
+                    >
+                      <span className="material-symbols-outlined text-base">
+                        {showPassword ? "visibility_off" : "visibility"}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -519,15 +537,33 @@ export default function AuthScreen({
                     <label className="text-xs font-semibold text-[#162623]">
                       Confirm Password
                     </label>
-                    <input
-                      required
-                      minLength={8}
-                      type="password"
-                      name="confirm_password"
-                      value={form.confirm_password}
-                      onChange={update}
-                      className={inputClass}
-                    />
+                    <div className="relative">
+                      <input
+                        required
+                        minLength={8}
+                        type={showConfirmPassword ? "text" : "password"}
+                        name="confirm_password"
+                        value={form.confirm_password}
+                        onChange={update}
+                        className={`${inputClass} pr-10`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        aria-label={
+                          showConfirmPassword
+                            ? "Hide confirm password"
+                            : "Show confirm password"
+                        }
+                        className="absolute right-3 top-1/2 mt-0.75 -translate-y-1/2 text-[#577877] hover:text-[#162623] cursor-pointer flex items-center justify-center"
+                      >
+                        <span className="material-symbols-outlined text-base">
+                          {showConfirmPassword
+                            ? "visibility_off"
+                            : "visibility"}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                   <label className="flex items-start gap-2 text-xs text-[#577877]">
                     <input
