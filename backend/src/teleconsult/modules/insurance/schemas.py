@@ -314,7 +314,7 @@ class ClaimDocumentItem(BaseModel):
     category: str
     title: str
     description: str
-    status: Literal["Available", "Missing", "Not Applicable"]
+    status: Literal["Available", "Missing", "Not Applicable", "Pending"]
     is_mandatory: bool
     file_name: str | None = None
     content_type: str | None = None
