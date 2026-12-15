@@ -91,7 +91,7 @@ async def _atomic_upsert_event_and_notify(
         # Dispatch notification to assignee or department supervisors
         assignee_id = ticket.get("assigned_to")
         if assignee_id:
-            if "notifications" in db or not isinstance(db, dict):
+            if db is not None:
                 await db["notifications"].insert_one({
                     "id": str(uuid4()),
                     "tenant_id": tenant_id,
