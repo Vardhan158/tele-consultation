@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends
@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.modules.notifications.service import queue_patient_notification
+from teleconsult.services import support_sla
+from teleconsult.services.support_rbac import resolve_ticket_department
 
 router = APIRouter(prefix="/patient", tags=["follow-up-support"])
 
@@ -209,10 +211,12 @@ async def create_ticket(
         "created_at": now.isoformat(),
     }
 
+    department = await resolve_ticket_department(db, tenant_id, payload.category)
     doc = {
         "id": ticket_id,
         "ticket_id": ticket_id,
         "tenant_id": tenant_id,
+        "department_id": (department or {}).get("id"),
         "requester_id": user_id,
         "requester_name": req_name,
         "requester_email": req_email,
@@ -226,8 +230,6 @@ async def create_ticket(
         "description": payload.description,
         "status": "open",
         "priority": "medium",
-        "sla_priority": "medium",
-        "sla_due_at": now + timedelta(hours=12),
         "assigned_to": None,
         "assigned_to_name": None,
         "escalated_to": None,
@@ -238,6 +240,15 @@ async def create_ticket(
         "created_at": now.isoformat(),
         "updated_at": now.isoformat(),
     }
+
+    sla_cfg = await support_sla.get_tenant_sla_config(db, tenant_id)
+    sla_init = support_sla.init_ticket_sla_snapshot(
+        {"priority": "medium", "department_id": (department or {}).get("id")},
+        sla_cfg,
+        created_at=now,
+    )
+    doc.update(sla_init)
+
     await db["support_tickets"].insert_one(dict(doc))
     await queue_patient_notification(
         tenant_id=principal.tenant_id,

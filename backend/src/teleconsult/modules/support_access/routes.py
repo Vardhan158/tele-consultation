@@ -6,11 +6,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from pymongo.errors import PyMongoError
 
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.services import ai_assistance, outage_detector, support_sla, ticket_search
+from teleconsult.services import knowledge_base as kb
+from teleconsult.services import support_rbac as rbac
+from teleconsult.services import ticket_lifecycle as lifecycle
+from teleconsult.services.support_rbac import resolve_ticket_department
 
 router = APIRouter(prefix="/support-access", tags=["support_access"])
 
@@ -40,6 +46,9 @@ class PortalTicketCreate(BaseModel):
     subject: str = Field(min_length=3, max_length=150)
     description: str = Field(min_length=5, max_length=5000)
     appointment_id: str | None = Field(default=None, max_length=100)
+    payment_id: str | None = Field(default=None, max_length=100)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    context_metadata: dict[str, Any] | None = Field(default_factory=dict)
 
 
 class PortalTicketReplyCreate(BaseModel):
@@ -47,7 +56,23 @@ class PortalTicketReplyCreate(BaseModel):
 
 
 class PortalTicketReopenCreate(BaseModel):
-    reason: str = Field(min_length=3, max_length=1000)
+    reason: str = Field(min_length=1, max_length=1000)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class PortalAcceptResolutionRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class ArticleFeedbackRequest(BaseModel):
+    vote: str = Field(min_length=3, max_length=20)
+
+
+class ArticleRecommendationRequest(BaseModel):
+    category: str = Field(default="general", max_length=50)
+    source_module: str | None = Field(default=None, max_length=50)
+    language: str = Field(default="en", max_length=10)
 
 
 def _ensure_portal_role(principal: Principal) -> str:
@@ -92,28 +117,7 @@ def _iso_or_none(value: Any) -> str | None:
 
 
 def _compute_sla(doc: dict[str, Any]) -> dict[str, Any]:
-    created_dt = _as_utc(doc.get("created_at"))
-    prio = str(doc.get("sla_priority") or doc.get("priority") or "medium").lower()
-    if prio not in PRIORITY_SLA_HOURS:
-        prio = "medium"
-    hours = PRIORITY_SLA_HOURS[prio]
-    due_dt = _as_utc(doc.get("sla_due_at"), fallback=created_dt + timedelta(hours=hours)) if doc.get("sla_due_at") else (created_dt + timedelta(hours=hours))
-    status_val = str(doc.get("status") or "open").lower()
-    now = datetime.now(UTC)
-    if status_val in {"resolved", "closed"}:
-        resolved_dt = _as_utc(doc.get("resolved_at"), fallback=now)
-        sla_state = "met" if resolved_dt <= due_dt else "breached"
-    elif now > due_dt:
-        sla_state = "breached"
-    elif (due_dt - now).total_seconds() <= 3600:
-        sla_state = "near_breach"
-    else:
-        sla_state = "on_track"
-    return {
-        "due_at": due_dt.isoformat(),
-        "status": sla_state,
-        "hours_target": hours,
-    }
+    return support_sla.calculate_ticket_sla_info(doc)
 
 
 async def _resolve_requester_profile(db: Any, principal: Principal, portal_role: str) -> dict[str, Any]:
@@ -203,7 +207,7 @@ def _ownership_query(principal: Principal, portal_role: str, profile: dict[str, 
 
 async def _serialize_portal_ticket(db: Any, tenant_id: str, doc: dict[str, Any]) -> dict[str, Any]:
     ticket_id = str(doc.get("id") or doc.get("ticket_id") or doc.get("_id"))
-    esc = await db["escalations"].find_one({
+    esc = await db["support_escalations"].find_one({
         "tenant_id": tenant_id,
         "original_ticket_id": ticket_id,
     })
@@ -244,12 +248,16 @@ async def _serialize_portal_ticket(db: Any, tenant_id: str, doc: dict[str, Any])
     resolution_history = []
     for entry in raw_history:
         action = str(entry.get("action") or "").lower()
-        if action in INTERNAL_ONLY_HISTORY_ACTIONS:
+        if action in INTERNAL_ONLY_HISTORY_ACTIONS or entry.get("internal_only") is True:
             continue
         resolution_history.append({
             "id": str(entry.get("id") or uuid4()),
             "action": action or "event",
+            "previous_status": entry.get("previous_status"),
+            "new_status": entry.get("new_status"),
             "actor_name": str(entry.get("actor_name") or entry.get("actor_id") or "Support Team"),
+            "actor_role": entry.get("actor_role"),
+            "reason": entry.get("reason"),
             "details": str(entry.get("details") or ""),
             "created_at": _iso_or_none(entry.get("created_at")) or datetime.now(UTC).isoformat(),
         })
@@ -261,6 +269,7 @@ async def _serialize_portal_ticket(db: Any, tenant_id: str, doc: dict[str, Any])
     )
     escalation_team = (esc or {}).get("destination_team") or doc.get("escalated_to")
     escalation_summary = (esc or {}).get("resolution_summary") or doc.get("escalation_resolution_summary")
+    lifecycle_meta = lifecycle.serialize_lifecycle_fields(doc, actor_category="requester")
 
     return {
         "id": ticket_id,
@@ -273,6 +282,10 @@ async def _serialize_portal_ticket(db: Any, tenant_id: str, doc: dict[str, Any])
         "category": str(doc.get("category") or "general").lower(),
         "priority": str(doc.get("priority") or "medium").lower(),
         "status": str(doc.get("status") or "open").lower(),
+        "effective_status": lifecycle_meta["effective_status"],
+        "is_legacy_status": lifecycle_meta["is_legacy_status"],
+        "version": lifecycle_meta["version"],
+        "allowed_requester_actions": lifecycle_meta["allowed_transitions"],
         "subject": str(doc.get("subject") or "Support Request"),
         "description": str(doc.get("description") or ""),
         "appointment_id": doc.get("appointment_id"),
@@ -287,6 +300,15 @@ async def _serialize_portal_ticket(db: Any, tenant_id: str, doc: dict[str, Any])
         "resolution_summary": doc.get("resolution_summary"),
         "resolved_at": _iso_or_none(doc.get("resolved_at")),
         "resolved_by_name": resolved_by_name,
+        "resolutions": lifecycle_meta["resolutions"],
+        "reopened_count": lifecycle_meta["reopened_count"],
+        "last_reopen_reason": lifecycle_meta["last_reopen_reason"],
+        "closed_at": lifecycle_meta["closed_at"],
+        "closed_by_name": lifecycle_meta["closed_by_name"],
+        "closed_by_role": lifecycle_meta["closed_by_role"],
+        "closure_reason": lifecycle_meta["closure_reason"],
+        "resolution_accepted": lifecycle_meta["resolution_accepted"],
+        "resolution_accepted_at": lifecycle_meta["resolution_accepted_at"],
         "sla": _compute_sla(doc),
         "replies": replies,
         "resolution_history": resolution_history,
@@ -357,9 +379,33 @@ async def list_my_support_tickets(
     return results
 
 
+@router.get("/tickets/check-related")
+async def check_portal_related_tickets(
+    category: str = Query(default=""),
+    appointment_id: str = Query(default=""),
+    payment_id: str = Query(default=""),
+    principal: Principal = Depends(require("support:read")),
+) -> dict[str, Any]:
+    portal_role = _ensure_portal_role(principal)
+    if not mongo_database.enabled:
+        return {"has_related": False, "related_tickets": []}
+    db = mongo_database.database()
+    profile = await _resolve_requester_profile(db, principal, portal_role)
+    related = await ticket_search.find_related_unresolved_tickets(
+        db,
+        tenant_id=str(principal.tenant_id),
+        requester_id=profile["user_id"],
+        category=category,
+        appointment_id=appointment_id,
+        payment_id=payment_id,
+    )
+    return {"has_related": bool(related), "related_tickets": related}
+
+
 @router.post("/tickets", status_code=status.HTTP_201_CREATED)
 async def create_portal_support_ticket(
     payload: PortalTicketCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     principal: Principal = Depends(require("support:create")),
 ) -> dict[str, Any]:
     portal_role = _ensure_portal_role(principal)
@@ -367,6 +413,15 @@ async def create_portal_support_ticket(
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
     profile = await _resolve_requester_profile(db, principal, portal_role)
+
+    raw_key = getattr(payload, "idempotency_key", None) or idempotency_key
+    scoped_key = ticket_search.scope_idempotency_key(str(principal.tenant_id), profile["user_id"], raw_key)
+    payload_hash = ticket_search.compute_payload_hash(payload.model_dump())
+
+    if scoped_key:
+        existing = await ticket_search.check_idempotent_ticket(db, str(principal.tenant_id), scoped_key, payload_hash)
+        if existing:
+            return await _serialize_portal_ticket(db, str(principal.tenant_id), existing)
 
     category = payload.category.strip().lower().replace(" ", "_")
     if category not in ALLOWED_CATEGORIES:
@@ -394,10 +449,56 @@ async def create_portal_support_ticket(
         "created_at": now.isoformat(),
     }
 
+    # Server-Side Resource Ownership & Context Validation (Checkpoint 14)
+    ctx_meta = payload.context_metadata or {}
+    target_apt_id = payload.appointment_id or ctx_meta.get("appointment_id")
+    target_pay_id = getattr(payload, "payment_id", None) or ctx_meta.get("payment_id")
+    target_claim_id = ctx_meta.get("insurance_claim_id")
+    target_payout_ref = ctx_meta.get("payout_reference")
+    target_session_id = ctx_meta.get("session_id")
+
+    if target_apt_id and target_apt_id.strip():
+        apt = await db["appointments"].find_one({"tenant_id": str(principal.tenant_id), "id": target_apt_id.strip()})
+        if not apt:
+            apt = await db["video_sessions"].find_one({"tenant_id": str(principal.tenant_id), "$or": [{"id": target_apt_id.strip()}, {"appointment_id": target_apt_id.strip()}]})
+        if apt:
+            if portal_role == "patient" and apt.get("patient_id") and str(apt.get("patient_id")) != str(profile["patient_id"]):
+                raise HTTPException(403, "Unauthorized access to referenced appointment")
+            if portal_role == "doctor" and apt.get("doctor_id") and str(apt.get("doctor_id")) != str(profile["doctor_id"]):
+                raise HTTPException(403, "Unauthorized access to referenced appointment")
+
+    if target_pay_id and target_pay_id.strip():
+        pay = await db["payments"].find_one({"tenant_id": str(principal.tenant_id), "$or": [{"id": target_pay_id.strip()}, {"appointment_id": target_pay_id.strip()}]})
+        if not pay:
+            raise HTTPException(404, "Referenced payment record not found")
+        if portal_role == "patient" and str(pay.get("patient_id")) != str(profile["patient_id"]):
+            raise HTTPException(403, "Unauthorized access to referenced payment")
+
+    if target_claim_id and target_claim_id.strip():
+        claim = await db["insurance_claims"].find_one({"tenant_id": str(principal.tenant_id), "$or": [{"id": target_claim_id.strip()}, {"claim_number": target_claim_id.strip()}]})
+        if not claim:
+            raise HTTPException(404, "Referenced insurance claim not found")
+        if portal_role == "patient" and str(claim.get("patient_id")) != str(profile["patient_id"]):
+            raise HTTPException(403, "Unauthorized access to referenced insurance claim")
+
+    if target_payout_ref and target_payout_ref.strip():
+        payout = await db["doctor_payout_ledger"].find_one({"tenant_id": str(principal.tenant_id), "$or": [{"id": target_payout_ref.strip()}, {"payout_reference": target_payout_ref.strip()}]})
+        if not payout:
+            raise HTTPException(404, "Referenced doctor payout ledger record not found")
+        if portal_role == "doctor" and str(payout.get("doctor_id")) != str(profile["doctor_id"]):
+            raise HTTPException(403, "Unauthorized access to referenced doctor payout")
+
+    if target_session_id and target_session_id.strip():
+        session_rec = await db["video_sessions"].find_one({"tenant_id": str(principal.tenant_id), "id": target_session_id.strip()})
+        if not session_rec:
+            raise HTTPException(404, "Referenced video consultation session not found")
+
+    department = await resolve_ticket_department(db, str(principal.tenant_id), category)
     ticket_doc = {
         "id": ticket_id,
         "ticket_id": ticket_id,
         "tenant_id": str(principal.tenant_id),
+        "department_id": (department or {}).get("id"),
         "clinic_id": profile.get("clinic_id"),
         "requester_id": profile["user_id"],
         "requester_name": profile["full_name"],
@@ -405,7 +506,8 @@ async def create_portal_support_ticket(
         "requester_role": portal_role.upper(),
         "patient_id": profile["patient_id"],
         "doctor_id": profile["doctor_id"],
-        "appointment_id": payload.appointment_id.strip() if payload.appointment_id and payload.appointment_id.strip() else None,
+        "appointment_id": (payload.appointment_id.strip() if payload.appointment_id and payload.appointment_id.strip() else None) or (payload.context_metadata or {}).get("appointment_id"),
+        "payment_id": getattr(payload, "payment_id", None) or (payload.context_metadata or {}).get("payment_id"),
         "reporter_name": profile["full_name"],
         "reporter_email": profile["email"],
         "user_type": portal_role,
@@ -421,10 +523,15 @@ async def create_portal_support_ticket(
         "assigned_to_name": None,
         "escalated_to": None,
         "related_resources": {
-            "appointment_id": payload.appointment_id.strip() if payload.appointment_id and payload.appointment_id.strip() else None,
+            "appointment_id": (payload.appointment_id.strip() if payload.appointment_id and payload.appointment_id.strip() else None) or (payload.context_metadata or {}).get("appointment_id"),
             "doctor_id": profile["doctor_id"],
         },
+        "context_metadata": dict(payload.context_metadata or {}),
+        "idempotency_key": scoped_key,
+        "payload_hash": payload_hash,
         "version": 1,
+        "reopened_count": 0,
+        "resolutions": [],
         "notes": [],
         "replies": [],
         "history": [history_entry],
@@ -436,9 +543,41 @@ async def create_portal_support_ticket(
         "resolution_summary": None,
     }
 
-    insert_res = await db["support_tickets"].insert_one(ticket_doc)
-    if not insert_res.acknowledged:
-        raise HTTPException(status_code=503, detail="Support ticket could not be persisted")
+    sla_cfg = await support_sla.get_tenant_sla_config(db, str(principal.tenant_id))
+    sla_init = support_sla.init_ticket_sla_snapshot(
+        {"priority": priority, "department_id": (department or {}).get("id")},
+        sla_cfg,
+        created_at=now,
+    )
+    ticket_doc.update(sla_init)
+
+    # Attach WebRTC technical diagnostics if requested for video consultation issues
+    ctx_meta = ticket_doc.get("context_metadata") or {}
+    if ctx_meta.get("include_diagnostics") and ticket_doc.get("appointment_id"):
+        search_target = str(ticket_doc["appointment_id"])
+        session_rec = await db["video_sessions"].find_one({"tenant_id": str(principal.tenant_id), "$or": [{"id": search_target}, {"appointment_id": search_target}]})
+        if session_rec:
+            telem_sample = await db["video_telemetry_samples"].find_one({"tenant_id": str(principal.tenant_id), "session_id": session_rec["id"]})
+            if telem_sample:
+                ticket_doc["context_metadata"]["technical_diagnostics"] = {
+                    "sample_id": telem_sample.get("id"),
+                    "rtt_ms": telem_sample.get("rtt_ms"),
+                    "packet_loss_pct": telem_sample.get("packet_loss_pct"),
+                    "frame_rate": telem_sample.get("frame_rate"),
+                    "bitrate_kbps": telem_sample.get("bitrate_kbps"),
+                    "recorded_at": telem_sample.get("created_at") or telem_sample.get("timestamp"),
+                }
+
+    try:
+        insert_res = await db["support_tickets"].insert_one(ticket_doc)
+        if not insert_res.acknowledged:
+            raise HTTPException(status_code=503, detail="Support ticket could not be persisted")
+    except PyMongoError:
+        if scoped_key:
+            existing = await db["support_tickets"].find_one({"tenant_id": str(principal.tenant_id), "idempotency_key": scoped_key})
+            if existing:
+                return await _serialize_portal_ticket(db, str(principal.tenant_id), existing)
+        raise
 
     await db["support_ticket_events"].insert_one({
         "id": str(uuid4()),
@@ -475,6 +614,100 @@ async def create_portal_support_ticket(
         "id": ticket_id,
     })
     return await _serialize_portal_ticket(db, str(principal.tenant_id), persisted or ticket_doc)
+
+
+@router.get("/knowledge-base/articles")
+async def list_public_knowledge_base_articles(
+    q: str = "",
+    category: str = "",
+    language: str = "en",
+    target_audience: str = "all",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    principal: Principal = Depends(require("support:read")),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    is_staff = any(r in {"support", "support_supervisor", "admin", "clinic_admin"} for r in (principal.roles or []))
+    aud = "patient" if "patient" in principal.roles else "doctor" if "doctor" in principal.roles else target_audience
+    return await kb.search_knowledge_base_articles(
+        db,
+        tenant_id=str(principal.tenant_id),
+        q=q,
+        category=category,
+        language=language,
+        target_audience=aud,
+        is_staff=is_staff,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/knowledge-base/articles/{article_id}")
+async def get_public_knowledge_base_article(
+    article_id: str,
+    principal: Principal = Depends(require("support:read")),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    tenant_id = str(principal.tenant_id)
+    await kb.seed_default_knowledge_base_articles(db, tenant_id)
+
+    article = await db["knowledge_base_articles"].find_one({
+        "tenant_id": tenant_id,
+        "id": article_id,
+        "status": "published",
+    })
+    if not article:
+        orig_art = await db["knowledge_base_articles"].find_one({"tenant_id": tenant_id, "id": article_id})
+        if orig_art and orig_art.get("translation_group_id"):
+            fallback = await db["knowledge_base_articles"].find_one({
+                "tenant_id": tenant_id,
+                "translation_group_id": orig_art["translation_group_id"],
+                "language": "en",
+                "status": "published",
+            })
+            if fallback:
+                article = fallback
+
+    if not article:
+        raise HTTPException(404, "Knowledge base article not found")
+
+    await db["knowledge_base_articles"].update_one({"_id": article["_id"]}, {"$inc": {"views_count": 1}})
+    cleaned = dict(article)
+    cleaned.pop("_id", None)
+    return cleaned
+
+
+@router.post("/knowledge-base/articles/{article_id}/feedback")
+async def post_knowledge_base_feedback(
+    article_id: str,
+    payload: ArticleFeedbackRequest,
+    principal: Principal = Depends(require("support:create")),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    return await kb.record_article_feedback(
+        db,
+        tenant_id=str(principal.tenant_id),
+        article_id=article_id,
+        user_id=str(principal.user_id),
+        vote=payload.vote,
+    )
+
+
+@router.post("/knowledge-base/recommendations")
+async def get_contextual_article_recommendations(
+    payload: ArticleRecommendationRequest,
+    principal: Principal = Depends(require("support:create")),
+) -> list[dict[str, Any]]:
+    db = mongo_database.database()
+    is_staff = any(r in {"support", "support_supervisor", "admin", "clinic_admin"} for r in (principal.roles or []))
+    return await kb.recommend_contextual_articles(
+        db,
+        tenant_id=str(principal.tenant_id),
+        category=payload.category,
+        source_module=payload.source_module or "",
+        language=payload.language,
+        is_staff=is_staff,
+    )
 
 
 @router.get("/tickets/{ticket_id}")
@@ -521,7 +754,8 @@ async def reply_to_my_support_ticket(
         raise HTTPException(status_code=404, detail="Support ticket not found")
 
     current_status = str(ticket.get("status") or "open").lower()
-    if current_status == "closed":
+    eff_status = lifecycle.effective_status(current_status)
+    if eff_status == "closed":
         raise HTTPException(status_code=409, detail="Closed tickets cannot receive replies; reopen the ticket first")
 
     now = datetime.now(UTC)
@@ -537,40 +771,44 @@ async def reply_to_my_support_ticket(
         "message": clean_msg,
         "created_at": now.isoformat(),
     }
-
-    history_entries = [
-        {
-            "id": str(uuid4()),
-            "action": "user_reply",
-            "actor_id": profile["user_id"],
-            "actor_name": profile["full_name"],
-            "details": f"Reply posted by {profile['full_name']} ({portal_role.replace('_', ' ').title()})",
-            "created_at": now.isoformat(),
-        }
-    ]
-    updates: dict[str, Any] = {"updated_at": now}
-    if current_status == "waiting_for_user":
-        updates["status"] = "in_progress"
-        history_entries.append({
-            "id": str(uuid4()),
-            "action": "status_changed",
-            "actor_id": profile["user_id"],
-            "actor_name": profile["full_name"],
-            "details": "Status updated to In Progress after requester reply",
-            "created_at": (now + timedelta(milliseconds=10)).isoformat(),
-        })
+    user_reply_history = {
+        "id": str(uuid4()),
+        "action": "user_reply",
+        "actor_id": profile["user_id"],
+        "actor_name": profile["full_name"],
+        "actor_role": portal_role,
+        "details": f"Reply posted by {profile['full_name']} ({portal_role.replace('_', ' ').title()})",
+        "created_at": now.isoformat(),
+    }
 
     canon_id = str(ticket.get("id") or ticket_id)
-    await db["support_tickets"].update_one(
-        {"tenant_id": str(principal.tenant_id), "id": canon_id},
-        {
-            "$set": updates,
-            "$push": {
-                "replies": reply_entry,
-                "history": {"$each": history_entries},
+    if eff_status == "waiting_for_user":
+        await lifecycle.transition_ticket_status(
+            db,
+            client=mongo_database.client,
+            tenant_id=str(principal.tenant_id),
+            ticket_id=canon_id,
+            target_status="in_progress",
+            actor_id=profile["user_id"],
+            actor_name=profile["full_name"],
+            actor_role=portal_role,
+            actor_category="requester",
+            reason=f"Requester replied: {clean_msg[:120]}",
+            extra_history=[user_reply_history],
+            extra_replies=[reply_entry],
+            now=now,
+        )
+    else:
+        await db["support_tickets"].update_one(
+            {"tenant_id": str(principal.tenant_id), "id": canon_id},
+            {
+                "$set": {"updated_at": now},
+                "$push": {
+                    "replies": reply_entry,
+                    "history": user_reply_history,
+                },
             },
-        },
-    )
+        )
 
     await db["support_ticket_events"].insert_one({
         "id": reply_entry["id"],
@@ -582,6 +820,18 @@ async def reply_to_my_support_ticket(
         "details": clean_msg,
         "created_at": now.isoformat(),
     })
+
+    from teleconsult.services import support_events as events
+    await events.publish_support_event(
+        db,
+        tenant_id=str(principal.tenant_id),
+        event_type="support.ticket.reply",
+        ticket_id=canon_id,
+        actor_id=profile["user_id"],
+        department_id=ticket.get("department_id"),
+        recipient_id=ticket.get("assigned_to"),
+        payload={"message": clean_msg, "author_name": profile["full_name"], "author_role": portal_role},
+    )
 
     if ticket.get("assigned_to"):
         await _notify_support_assignee(
@@ -595,6 +845,60 @@ async def reply_to_my_support_ticket(
 
     updated = await db["support_tickets"].find_one({"tenant_id": str(principal.tenant_id), "id": canon_id})
     return await _serialize_portal_ticket(db, str(principal.tenant_id), updated or ticket)
+
+
+@router.post("/tickets/{ticket_id}/accept-resolution")
+async def accept_my_support_ticket_resolution(
+    ticket_id: str,
+    payload: PortalAcceptResolutionRequest | None = None,
+    principal: Principal = Depends(require("support:create")),
+) -> dict[str, Any]:
+    portal_role = _ensure_portal_role(principal)
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+    profile = await _resolve_requester_profile(db, principal, portal_role)
+    owner_query = _ownership_query(principal, portal_role, profile)
+    ticket = await db["support_tickets"].find_one({
+        "$and": [
+            owner_query,
+            {"$or": [{"id": ticket_id}, {"ticket_id": ticket_id}]},
+        ]
+    })
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Support ticket not found")
+
+    now = datetime.now(UTC)
+    canon_id = str(ticket.get("id") or ticket_id)
+    reason = ((payload.note if payload else None) or "").strip() or "Resolution accepted by ticket requester"
+    expected_version = payload.expected_version if payload else None
+
+    result = await lifecycle.transition_ticket_status(
+        db,
+        client=mongo_database.client,
+        tenant_id=str(principal.tenant_id),
+        ticket_id=canon_id,
+        target_status="closed",
+        actor_id=profile["user_id"],
+        actor_name=profile["full_name"],
+        actor_role=portal_role,
+        actor_category="requester",
+        reason=reason,
+        expected_version=expected_version,
+        now=now,
+    )
+
+    if ticket.get("assigned_to"):
+        await _notify_support_assignee(
+            db,
+            str(principal.tenant_id),
+            ticket.get("assigned_to"),
+            "support_ticket_resolution_accepted",
+            f"Ticket #{canon_id} Resolution Accepted",
+            f"{profile['full_name']} confirmed the resolution and closed ticket '{ticket.get('subject')}'.",
+        )
+
+    return await _serialize_portal_ticket(db, str(principal.tenant_id), result["ticket"])
 
 
 @router.post("/tickets/{ticket_id}/reopen")
@@ -618,21 +922,9 @@ async def reopen_my_support_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Support ticket not found")
 
-    current_status = str(ticket.get("status") or "open").lower()
-    if current_status not in {"resolved", "closed"}:
-        raise HTTPException(status_code=409, detail="Only resolved or closed tickets can be reopened")
-
     now = datetime.now(UTC)
     reason = payload.reason.strip()
     canon_id = str(ticket.get("id") or ticket_id)
-    history_entry = {
-        "id": str(uuid4()),
-        "action": "ticket_reopened",
-        "actor_id": profile["user_id"],
-        "actor_name": profile["full_name"],
-        "details": f"Ticket reopened by requester: {reason}",
-        "created_at": now.isoformat(),
-    }
     reply_entry = {
         "id": str(uuid4()),
         "author_id": profile["user_id"],
@@ -642,32 +934,42 @@ async def reopen_my_support_ticket(
         "created_at": now.isoformat(),
     }
 
-    await db["support_tickets"].update_one(
-        {"tenant_id": str(principal.tenant_id), "id": canon_id},
-        {
-            "$set": {
-                "status": "reopened",
-                "updated_at": now,
-            },
-            "$push": {
-                "replies": reply_entry,
-                "history": history_entry,
-            },
-        },
+    result = await lifecycle.transition_ticket_status(
+        db,
+        client=mongo_database.client,
+        tenant_id=str(principal.tenant_id),
+        ticket_id=canon_id,
+        target_status="reopened",
+        actor_id=profile["user_id"],
+        actor_name=profile["full_name"],
+        actor_role=portal_role,
+        actor_category="requester",
+        reason=reason,
+        expected_version=payload.expected_version,
+        extra_replies=[reply_entry],
+        now=now,
     )
 
-    await db["support_ticket_events"].insert_one({
-        "id": history_entry["id"],
-        "tenant_id": str(principal.tenant_id),
-        "ticket_id": canon_id,
-        "action": "ticket_reopened",
-        "actor_id": profile["user_id"],
-        "actor_name": profile["full_name"],
-        "details": history_entry["details"],
-        "created_at": now.isoformat(),
-    })
-
-    if ticket.get("assigned_to"):
+    if result.get("reopened_to_unassigned_queue"):
+        dept = await rbac.effective_ticket_department(db, result["ticket"])
+        dept_id = (dept or {}).get("id") or ticket.get("department_id")
+        if dept_id:
+            sups = await db["users"].find({
+                "tenant_id": str(principal.tenant_id),
+                "role": rbac.SUPPORT_SUPERVISOR_ROLE,
+                "department_ids": dept_id,
+                "active": True,
+            }).to_list(20)
+            for sup_doc in sups:
+                await _notify_support_assignee(
+                    db,
+                    str(principal.tenant_id),
+                    sup_doc["id"],
+                    "support_ticket_reopened_unassigned",
+                    f"Reopened Ticket #{canon_id} Returned to Unassigned Queue",
+                    f"{profile['full_name']} reopened ticket '{ticket.get('subject')}' and it returned to the unassigned queue due to agent capacity limits.",
+                )
+    elif ticket.get("assigned_to"):
         await _notify_support_assignee(
             db,
             str(principal.tenant_id),
@@ -677,5 +979,46 @@ async def reopen_my_support_ticket(
             f"{profile['full_name']} reopened ticket '{ticket.get('subject')}': {reason}",
         )
 
-    updated = await db["support_tickets"].find_one({"tenant_id": str(principal.tenant_id), "id": canon_id})
-    return await _serialize_portal_ticket(db, str(principal.tenant_id), updated or ticket)
+    serialized = await _serialize_portal_ticket(db, str(principal.tenant_id), result["ticket"])
+    if result.get("reopened_to_unassigned_queue"):
+        serialized["reopened_to_unassigned_queue"] = True
+    return serialized
+
+
+@router.get("/public-disruptions")
+async def get_public_service_disruptions(
+    category: str | None = Query(None),
+    principal: Principal = Depends(require("support:read")),
+) -> list[dict[str, Any]]:
+    """Fetch public active service disruption notices for contextual Report Issue and Help Centre (Checkpoint 18)."""
+    db = mongo_database.database()
+    return await outage_detector.get_active_public_disruptions(
+        db,
+        tenant_id=str(principal.tenant_id),
+        category=category,
+    )
+
+
+@router.post("/tickets/{ticket_id}/ai-summary")
+async def get_portal_ai_ticket_summary(
+    ticket_id: str,
+    principal: Principal = Depends(require("support:read")),
+) -> dict[str, Any]:
+    """Generate structured ticket summary for requesters (internal notes strictly omitted!)."""
+    portal_role = _ensure_portal_role(principal)
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+    profile = await _resolve_requester_profile(db, principal, portal_role)
+    owner_query = _ownership_query(principal, portal_role, profile)
+
+    ticket = await db["support_tickets"].find_one({
+        "$and": [
+            owner_query,
+            {"$or": [{"id": ticket_id}, {"ticket_id": ticket_id}]},
+        ]
+    })
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Support ticket not found")
+
+    return await ai_assistance.summarize_ticket(db, str(principal.tenant_id), ticket["id"], is_staff=False)

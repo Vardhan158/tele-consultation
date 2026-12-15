@@ -19,6 +19,8 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 json={"email": "clinic-admin@teleconsult.local", "password": "AdminPassword123!"},
             )
         ).status_code == 200
+        departments = (await admin_client.get("/clinic-admin/support-departments")).json()["items"]
+        general_department_id = next(d["id"] for d in departments if d["key"] == "general")
 
         # 1. Reject reusing administrator's email
         reuse_email = await admin_client.post(
@@ -27,6 +29,7 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 "full_name": "Agent One",
                 "email": "CLINIC-ADMIN@teleconsult.local",
                 "mobile_number": "+919999999901",
+                "department_ids": [general_department_id],
                 "password": "StrongTemp#Password1",
             },
         )
@@ -39,6 +42,7 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 "full_name": "Agent One",
                 "email": "agent1@teleconsult.local",
                 "mobile_number": "+919999999901",
+                "department_ids": [general_department_id],
                 "password": "AdminPassword123!",
             },
         )
@@ -51,6 +55,7 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 "full_name": "Agent One",
                 "email": "agent1@teleconsult.local",
                 "mobile_number": "+919999999901",
+                "department_ids": [general_department_id],
                 "password": "password123",
             },
         )
@@ -62,6 +67,7 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 "full_name": "Alex Morgan",
                 "email": "alex.morgan@teleconsult.local",
                 "mobile_number": "+919999999901",
+                "department_ids": [general_department_id],
                 "password": "Morgan#TempPassword1",
             },
         )
@@ -74,6 +80,7 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 "full_name": "Alex Morgan",
                 "email": "alex.support@teleconsult.local",
                 "mobile_number": "+919999999901",
+                "department_ids": [general_department_id],
                 "password": "TempAgent#2026Pass!",
             },
         )
@@ -89,6 +96,7 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
                 "full_name": "Alex Duplicate",
                 "email": "ALEX.SUPPORT@teleconsult.local",
                 "mobile_number": "+919999999902",
+                "department_ids": [general_department_id],
                 "password": "Another#Strong2026!",
             },
         )
@@ -135,3 +143,38 @@ async def test_support_staff_creation_security_and_first_login_password_change(m
 
         unlocked_res = await agent_client.get("/api/v1/support-dashboard/tickets")
         assert unlocked_res.status_code == 200
+
+        # 9. Deactivate the agent account -> Agent immediately loses API access via session revocation
+        agent_id = created_body["id"]
+        deact_res = await admin_client.patch(
+            f"/clinic-admin/support-staff/{agent_id}",
+            json={"active": False},
+        )
+        assert deact_res.status_code == 200, deact_res.text
+
+        # Verify active session was revoked
+        revoked_res = await agent_client.get("/api/v1/auth/me")
+        assert revoked_res.status_code == 401
+
+        revoked_dashboard_res = await agent_client.get("/api/v1/support-dashboard/tickets")
+        assert revoked_dashboard_res.status_code == 401
+
+        # 10. Reactivate the agent account -> Requires fresh login
+        react_res = await admin_client.patch(
+            f"/clinic-admin/support-staff/{agent_id}",
+            json={"active": True},
+        )
+        assert react_res.status_code == 200, react_res.text
+
+        still_revoked_res = await agent_client.get("/api/v1/support-dashboard/tickets")
+        assert still_revoked_res.status_code == 401
+
+        # 11. Fresh login restores access
+        relogin_res = await agent_client.post(
+            "/api/v1/auth/login",
+            json={"email": "alex.support@teleconsult.local", "password": "Personal#Strong99Pass!"},
+        )
+        assert relogin_res.status_code == 200
+
+        restored_res = await agent_client.get("/api/v1/support-dashboard/tickets")
+        assert restored_res.status_code == 200

@@ -3,12 +3,11 @@ from __future__ import annotations
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-
-
+from pydantic import BaseModel, ConfigDict, Field
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
@@ -19,6 +18,10 @@ from teleconsult.modules.patient_portal.appointment_access import (
     join_eligible,
     latest_payment,
     patient_identity_ids,
+)
+from teleconsult.services.video_diagnostics import (
+    CLIENT_MEDIA_PERMISSION,
+    CLIENT_PEER_CONNECTION_STATE,
 )
 
 router = APIRouter(prefix="/patient/consultations", tags=["video-consultation"])
@@ -276,3 +279,182 @@ async def mark_disconnected(
     )
     v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
     return VideoStatusResponse(session_id=v_id, status="disconnected")
+
+
+# ---------------------------------------------------------------------------
+# Participant-reported diagnostics (Checkpoint 6)
+#
+# Browsers report only what they actually observed: the outcome of the
+# camera/microphone request and RTCPeerConnection.connectionState changes.
+# No quality metrics are accepted here (advanced telemetry is Checkpoint 12).
+# ---------------------------------------------------------------------------
+CLIENT_DIAGNOSTIC_LIMIT_PER_MINUTE = 30
+
+PermissionValue = Literal["granted", "denied", "prompt", "unavailable", "not_requested", "unknown"]
+
+
+class ClientMediaPermissionReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["media_permission"]
+    request_outcome: Literal["granted", "denied", "device_unavailable", "error"]
+    camera: PermissionValue = "unknown"
+    microphone: PermissionValue = "unknown"
+    audio_only: bool = False
+
+
+class ClientPeerConnectionReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["peer_connection_state"]
+    state: Literal["new", "connecting", "connected", "disconnected", "failed", "closed"]
+
+
+async def _consultation_participant_role(db, principal: Principal, appointment: dict) -> str | None:
+    if "patient" in principal.roles:
+        patient_ids = await patient_identity_ids(db, principal)
+        if str(appointment.get("patient_id")) in patient_ids:
+            return "patient"
+    if "doctor" in principal.roles:
+        doctor = await db["doctors"].find_one({
+            "tenant_id": str(principal.tenant_id),
+            "$or": [
+                {"id": str(principal.user_id)},
+                {"user_id": str(principal.user_id)},
+                {"user_account_id": str(principal.user_id)},
+            ],
+        })
+        if doctor and str(appointment.get("doctor_id")) == str(doctor.get("id")):
+            return "doctor"
+    return None
+
+
+@router.post("/{appointment_id}/client-diagnostics", status_code=status.HTTP_202_ACCEPTED)
+async def report_client_diagnostic(
+    appointment_id: str,
+    report: ClientMediaPermissionReport | ClientPeerConnectionReport,
+    principal: Principal = Depends(require("consultation:join")),
+) -> dict:
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+    appointment = await db["appointments"].find_one({
+        "tenant_id": str(principal.tenant_id),
+        "id": str(appointment_id),
+    })
+    role = await _consultation_participant_role(db, principal, appointment) if appointment else None
+    if not appointment or role is None:
+        raise HTTPException(status_code=404, detail="Consultation not found")
+    video = await db["video_sessions"].find_one({
+        "tenant_id": str(principal.tenant_id),
+        "appointment_id": str(appointment_id),
+    })
+    if not video:
+        raise HTTPException(status_code=409, detail="No video session has been opened for this consultation")
+
+    now = datetime.now(UTC)
+    recent = await db["video_session_events"].count_documents({
+        "tenant_id": str(principal.tenant_id),
+        "session_id": video["id"],
+        "actor_id": str(principal.user_id),
+        "source": "client_reported",
+        "created_at": {"$gt": (now - timedelta(minutes=1)).isoformat()},
+    })
+    if recent >= CLIENT_DIAGNOSTIC_LIMIT_PER_MINUTE:
+        raise HTTPException(status_code=429, detail="Too many diagnostic reports")
+
+    if isinstance(report, ClientMediaPermissionReport):
+        event_type = CLIENT_MEDIA_PERMISSION
+        metadata = report.model_dump(exclude={"kind"})
+    else:
+        event_type = CLIENT_PEER_CONNECTION_STATE
+        metadata = {"state": report.state}
+    event_id = f"event-{secrets.token_hex(8)}"
+    await db["video_session_events"].insert_one({
+        "id": event_id,
+        "tenant_id": str(principal.tenant_id),
+        "session_id": video["id"],
+        "appointment_id": str(appointment_id),
+        "actor_id": str(principal.user_id),
+        "actor_role": role,
+        "event_type": event_type,
+        "source": "client_reported",
+        "metadata_json": {**metadata, "role": role},
+        "created_at": now.isoformat(),
+        "event_at": now,
+    })
+    return {"recorded": True, "event_id": event_id, "event_type": event_type, "recorded_at": now.isoformat()}
+
+
+class WebRTCTelemetryReport(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    bitrate_kbps: float = Field(default=0.0, ge=0.0)
+    audio_bitrate: float = Field(default=0.0, ge=0.0)
+    video_bitrate: float = Field(default=0.0, ge=0.0)
+    packet_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    packets_lost: int = Field(default=0, ge=0)
+    packets_received: int = Field(default=0, ge=0)
+    rtt_ms: float = Field(default=0.0, ge=0.0)
+    jitter_ms: float = Field(default=0.0, ge=0.0)
+    frame_rate: float = Field(default=0.0, ge=0.0)
+    frame_width: int = Field(default=0, ge=0)
+    frame_height: int = Field(default=0, ge=0)
+    audio_level: float = Field(default=0.0, ge=0.0, le=1.0)
+    ice_candidate_pair_type: str = Field(default="host", max_length=50)
+    network_type: str = Field(default="wifi", max_length=50)
+    device_info: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/{appointment_id}/telemetry", status_code=status.HTTP_202_ACCEPTED)
+async def report_webrtc_telemetry(
+    appointment_id: str,
+    report: WebRTCTelemetryReport,
+    principal: Principal = Depends(require("consultation:join")),
+) -> dict[str, Any]:
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+    appointment = await db["appointments"].find_one({
+        "tenant_id": str(principal.tenant_id),
+        "id": str(appointment_id),
+    })
+    role = await _consultation_participant_role(db, principal, appointment) if appointment else None
+    if not appointment or role is None:
+        raise HTTPException(status_code=404, detail="Consultation not found")
+    video = await db["video_sessions"].find_one({
+        "tenant_id": str(principal.tenant_id),
+        "appointment_id": str(appointment_id),
+    })
+    if not video:
+        raise HTTPException(status_code=409, detail="No video session has been opened for this consultation")
+
+    now = datetime.now(UTC)
+    sample_id = f"telem-{secrets.token_hex(8)}"
+    sample_doc = {
+        "id": sample_id,
+        "tenant_id": str(principal.tenant_id),
+        "session_id": video["id"],
+        "appointment_id": str(appointment_id),
+        "actor_id": str(principal.user_id),
+        "actor_role": role,
+        "event_type": "webrtc_telemetry_sample",
+        "source": "client_reported",
+        "timestamp": now.isoformat(),
+        "created_at": now.isoformat(),
+        **report.model_dump(),
+    }
+    await db["video_telemetry_samples"].insert_one(dict(sample_doc))
+
+    await db["video_session_events"].insert_one({
+        "id": sample_id,
+        "tenant_id": str(principal.tenant_id),
+        "session_id": video["id"],
+        "appointment_id": str(appointment_id),
+        "actor_id": str(principal.user_id),
+        "actor_role": role,
+        "event_type": "webrtc_telemetry_sample",
+        "source": "client_reported",
+        "metadata_json": report.model_dump(),
+        "created_at": now.isoformat(),
+        "event_at": now,
+    })
+
+    return {"recorded": True, "sample_id": sample_id, "timestamp": now.isoformat()}

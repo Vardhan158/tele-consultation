@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -15,6 +15,7 @@ from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, get_principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.timezone import get_ist_timezone, get_safe_timezone
+from teleconsult.services.refund_workflow import create_refund_request
 
 router = APIRouter(
     prefix="/admin",
@@ -251,7 +252,7 @@ async def _compute_clinic_analytics(
             apt_by_id[aid] = apt
 
     # 1. Reconcile Payments & Refunds consistently across all flow styles
-    #    - In-place update (refund_payment_admin / patient refund): single payment doc updated to status="refunded" -> net 0
+    #    - In-place update after verified settlement: a fully refunded payment is excluded from net revenue
     #    - Dual payment docs for same appointment (captured + refunded): captured - refunded -> net 0
     #    - Unlinked ledger docs (no appointment_id): max(0, captured - refunded)
     apt_captured_paise: dict[str, int] = {}
@@ -1633,6 +1634,8 @@ async def cancel_doctor_slot(
 # --- 05. Appointment Management ---
 class CancelAppointmentPayload(BaseModel):
     reason: str = Field(default="Administrative scheduling adjustment")
+    idempotency_key: str | None = Field(default=None, max_length=200)
+    override_policy: bool = False
 
 
 @router.get("/appointments")
@@ -1799,33 +1802,23 @@ async def cancel_appointment_admin(
     settings = get_settings()
 
     if settings.mongodb_enabled:
+        from teleconsult.services.appointment_lifecycle import cancel_appointment_core
+
         db = mongo_database.database()
-        res = await db["appointments"].update_one(
-            {"tenant_id": settings.default_tenant_id, "id": appointment_id},
-            {
-                "$set": {
-                    "status": "cancelled",
-                    "cancelled_by": "admin",
-                    "cancel_reason": payload.reason,
-                }
-            },
-        )
-        if res.matched_count == 0:
-            raise HTTPException(status_code=404, detail="Appointment not found")
-        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
-        await sync_payout_ledger_reversal(
+        tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
+        actor_role = "clinic_admin" if "clinic_admin" in principal.roles else "admin"
+        idempotency_key = payload.idempotency_key or request.headers.get("Idempotency-Key")
+        await cancel_appointment_core(
             db,
-            settings.default_tenant_id,
+            client=mongo_database.client,
+            tenant_id=tenant_id,
             appointment_id=appointment_id,
-            reason=f"Appointment cancelled by admin: {payload.reason}",
-            reversal_status="cancelled",
-        )
-        await _audit_log(
-            principal,
-            action="appointment.cancel",
-            resource_type="appointment",
-            resource_id=appointment_id,
-            metadata={"reason": payload.reason},
+            actor_id=str(principal.user_id),
+            actor_role=actor_role,
+            reason=payload.reason,
+            idempotency_key=idempotency_key,
+            override_policy=payload.override_policy,
+            audit_action="appointment.cancel",
         )
         return {"status": "cancelled", "id": appointment_id, "reason": payload.reason}
     return {}
@@ -1833,7 +1826,8 @@ async def cancel_appointment_admin(
 
 # --- 06. Payment Oversight ---
 class RefundPayload(BaseModel):
-    reason: str = Field(default="Customer service goodwill / Administrative refund")
+    reason: str = Field(min_length=3, max_length=500)
+    amount_paise: int | None = Field(default=None, gt=0)
 
 
 @router.get("/payments")
@@ -2030,120 +2024,41 @@ async def get_payments_reconciliation(
     }
 
 
-@router.post("/payments/{payment_id}/refund")
+@router.post("/payments/{payment_id}/refund", status_code=status.HTTP_202_ACCEPTED)
 async def refund_payment_admin(
     payment_id: str,
     payload: RefundPayload,
     request: Request,
     session: Any | None = None,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict[str, Any]:
     principal = await _verify_admin(request)
     settings = get_settings()
 
     if settings.mongodb_enabled:
+        if not idempotency_key:
+            raise HTTPException(status_code=422, detail="Idempotency-Key header is required")
         db = mongo_database.database()
-        payment = await db["payments"].find_one({
-            "tenant_id": settings.default_tenant_id,
-            "$or": [{"id": str(payment_id)}, {"id": str(payment_id).lower()}],
-        })
-        if not payment:
-            raise HTTPException(status_code=404, detail="Payment record not found")
-
-        # Duplicate Refund Prevention
-        if payment.get("status") == "refunded" or payment.get("refund_id"):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Payment has already been refunded. Duplicate refund prevented.",
-            )
-
-        if payment.get("status") not in {"captured", "success", "paid"}:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Payment is not eligible for refund.",
-            )
-
-        amount_paise = int(payment.get("amount_paise") or payment.get("amount") or 0)
-        currency = str(payment.get("currency", "INR"))
-        symbol = "₹" if currency == "INR" else "$" if currency == "USD" else f"{currency} "
-        formatted_amount = f"{symbol}{(amount_paise / 100.0):.2f}"
-        now_dt = datetime.now(UTC)
-        now_iso = now_dt.isoformat()
-
-        # Process Razorpay Refund if configured
-        razorpay_refund_id = f"rfnd_{secrets.token_hex(8)}"
-        from teleconsult.modules.payments.patient_routes import get_razorpay_client
-        rzp_client = get_razorpay_client()
-        tx_id = payment.get("provider_transaction_id") or payment.get("razorpay_payment_id")
-
-        refund_type = "simulated"
-        if rzp_client and tx_id and not tx_id.startswith("tx_pending"):
-            if not tx_id.startswith("pay_synth_"):
-                # Real provider transaction
-                try:
-                    rzp_refund = rzp_client.payment.refund(tx_id, {"amount": amount_paise})
-                    if isinstance(rzp_refund, dict) and rzp_refund.get("id"):
-                        razorpay_refund_id = rzp_refund["id"]
-                        refund_type = "provider_confirmed"
-                    else:
-                        raise HTTPException(status_code=502, detail="Provider refund failed to return confirmation")
-                except HTTPException:
-                    raise
-                except Exception as exc:
-                    raise HTTPException(status_code=502, detail=f"Provider refund failed: {str(exc)}") from exc
-            else:
-                refund_type = "simulated"
-
-        await db["payments"].update_one(
-            {"tenant_id": settings.default_tenant_id, "$or": [{"id": str(payment_id)}, {"id": str(payment_id).lower()}]},
-            {
-                "$set": {
-                    "status": "refunded",
-                    "refund_reason": payload.reason,
-                    "refund_type": refund_type,
-                    "refund_status": "confirmed" if refund_type == "provider_confirmed" else "simulated",
-                    "refund_id": razorpay_refund_id,
-                    "razorpay_refund_id": razorpay_refund_id,
-                    "refunded_at": now_iso,
-                }
-            },
-        )
-
-        apt_id = payment.get("appointment_id")
-        if apt_id:
-            await db["appointments"].update_one(
-                {"tenant_id": settings.default_tenant_id, "id": str(apt_id)},
-                {"$set": {"payment_status": "refunded", "status": "cancelled"}},
-            )
-
-        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
-        await sync_payout_ledger_reversal(
+        refund = await create_refund_request(
             db,
-            settings.default_tenant_id,
-            payment_id=str(payment.get("id") or payment_id),
-            appointment_id=str(apt_id) if apt_id else None,
-            reason=f"Payment refunded: {payload.reason}",
-            reversal_status="refunded",
+            mongo_database.client,
+            tenant_id=str(principal.tenant_id),
+            payment_id=str(payment_id),
+            requester_id=str(principal.user_id),
+            requester_role=next(iter(principal.roles)),
+            reason=payload.reason,
+            idempotency_key=idempotency_key,
+            amount_paise=payload.amount_paise,
         )
-
-        await _audit_log(
-            principal,
-            action="payment.refund",
-            resource_type="payment",
-            resource_id=payment_id,
-            metadata={"reason": payload.reason, "refund_id": razorpay_refund_id, "amount_paise": amount_paise},
-        )
-
         return {
-            "status": "refunded",
-            "id": payment_id,
-            "amount_paise": amount_paise,
-            "formatted_amount": formatted_amount,
-            "razorpay_refund_id": razorpay_refund_id,
-            "provider_transaction_id": tx_id,
-            "reason": payload.reason,
-            "refunded_at": now_iso,
+            "status": refund["status"],
+            "id": refund["id"],
+            "payment_id": refund["payment_id"],
+            "amount_paise": refund["amount_paise"],
+            "currency": refund["currency"],
+            "reason": refund["reason"],
         }
-    return {}
+    raise HTTPException(status_code=503, detail="Refund requests require the MongoDB refund workflow")
 
 
 # --- 07. Operational Reports ---

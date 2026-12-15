@@ -38,6 +38,7 @@ COLLECTIONS = {
     "support_tickets": {"bsonType": "object", "required": ["tenant_id", "requester_id"]},
     "support_ticket_events": {"bsonType": "object", "required": ["tenant_id", "ticket_id", "action"]},
     "support_escalations": {"bsonType": "object", "required": ["tenant_id", "original_ticket_id", "destination_team"]},
+    "support_departments": {"bsonType": "object", "required": ["tenant_id", "id", "key", "name", "modules"]},
     "secops_incidents": {"bsonType": "object", "required": ["tenant_id", "severity"]},
     "secops_incident_events": {"bsonType": "object", "required": ["tenant_id", "incident_id", "action"]},
     "secops_alerts": {"bsonType": "object", "required": ["tenant_id", "severity"]},
@@ -76,7 +77,14 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "appointments": [
         ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)], {}),
         ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("starts_at", ASCENDING)], {}),
-        ([("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)], {"unique": True, "sparse": True}),
+        (
+            [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)],
+            {
+                "name": "uq_appointment_idempotency_key",
+                "unique": True,
+                "partialFilterExpression": {"idempotency_key": {"$type": "string"}},
+            },
+        ),
         (
             [("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)],
             {
@@ -99,12 +107,95 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "payment_status_history": [([("tenant_id", ASCENDING), ("payment_id", ASCENDING), ("occurred_at", DESCENDING)], {})],
     "payment_receipts": [([("tenant_id", ASCENDING), ("receipt_id", ASCENDING)], {"unique": True})],
     "payment_webhooks": [([("provider", ASCENDING), ("event_id", ASCENDING)], {"unique": True})],
-    "refunds": [([("tenant_id", ASCENDING), ("payment_id", ASCENDING)], {"unique": True})],
+    "refunds": [
+        (
+            [("tenant_id", ASCENDING), ("id", ASCENDING)],
+            {
+                "name": "uq_refunds_tenant_id_id",
+                "unique": True,
+                "partialFilterExpression": {"id": {"$type": "string"}},
+            },
+        ),
+        (
+            [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)],
+            {
+                "name": "uq_refund_idempotency_key",
+                "unique": True,
+                "partialFilterExpression": {"idempotency_key": {"$type": "string"}},
+            },
+        ),
+        ([("tenant_id", ASCENDING), ("payment_id", ASCENDING), ("status", ASCENDING)], {}),
+    ],
+    "refund_transactions": [
+        ([("tenant_id", ASCENDING), ("refund_id", ASCENDING)], {"unique": True}),
+    ],
     "clinical_notes": [([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {})],
     "medical_records": [([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {})],
     "user_sessions": [([("tenant_id", ASCENDING), ("token_hash", ASCENDING)], {"unique": True})],
+    "support_tickets": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+        (
+            [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)],
+            {
+                "unique": True,
+                "name": "uq_support_tickets_idempotency_key",
+                "partialFilterExpression": {"idempotency_key": {"$type": "string"}},
+            },
+        ),
+        ([("tenant_id", ASCENDING), ("requester_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("department_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("assigned_to", ASCENDING), ("created_at", DESCENDING)], {}),
+    ],
+    "support_ticket_events": [
+        (
+            [("tenant_id", ASCENDING), ("sla_dedup_id", ASCENDING)],
+            {
+                "unique": True,
+                "name": "uq_ticket_events_sla_dedup",
+                "partialFilterExpression": {"sla_dedup_id": {"$type": "string"}},
+            },
+        ),
+        ([("tenant_id", ASCENDING), ("ticket_id", ASCENDING), ("created_at", ASCENDING)], {}),
+    ],
+    "ticket_attachments": [
+        ([("tenant_id", ASCENDING), ("ticket_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+    ],
+    "support_departments": [
+        ([("tenant_id", ASCENDING), ("key", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+    ],
+    "support_escalations": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("original_ticket_id", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("incident_id", ASCENDING)], {}),
+    ],
     "clinics": [([("tenant_id", ASCENDING), ("clinic_id", ASCENDING)], {"unique": True, "sparse": True})],
     "audit_logs": [([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {})],
+    "video_telemetry_samples": [([("created_at", ASCENDING)], {"expireAfterSeconds": 2592000})],
+    "knowledge_base_articles": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("translation_group_id", ASCENDING), ("language", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("category", ASCENDING)], {}),
+    ],
+    "knowledge_base_feedback": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+    ],
+    "knowledge_base_article_revisions": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("article_id", ASCENDING), ("version", ASCENDING)], {"unique": True}),
+    ],
+    "support_outbox_events": [
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("next_retry_at", ASCENDING)], {}),
+    ],
+    "ai_suggestions": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("ticket_id", ASCENDING)], {}),
+    ],
+    "ai_assistance_config": [
+        ([("tenant_id", ASCENDING)], {"unique": True}),
+    ],
     "blocked_dates": [([("tenant_id", ASCENDING), ("date", ASCENDING)], {"unique": True})],
     "notifications": [([("tenant_id", ASCENDING), ("recipient_id", ASCENDING), ("created_at", DESCENDING)], {})],
     "consents": [
@@ -261,6 +352,28 @@ async def ensure_schema(db: Any = None) -> dict[str, Any]:
             except Exception:
                 # Dedicated test users with readWrite permissions may lack collMod privileges on existing collections
                 pass
+        if name == "appointments" and hasattr(db[name], "index_information"):
+            indexes = await db[name].index_information()
+            idempotency_key = [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)]
+            for index_name, index_spec in indexes.items():
+                index_fields = [(key, direction) for key, direction in index_spec.get("key", [])]
+                if (
+                    index_spec.get("unique")
+                    and index_fields == idempotency_key
+                    and (
+                        index_name != "uq_appointment_idempotency_key"
+                        or index_spec.get("partialFilterExpression")
+                        != {"idempotency_key": {"$type": "string"}}
+                    )
+                ):
+                    await db[name].drop_index(index_name)
+        if name == "refunds" and hasattr(db[name], "index_information"):
+            indexes = await db[name].index_information()
+            legacy_refund_key = [("tenant_id", ASCENDING), ("payment_id", ASCENDING)]
+            for index_name, index_spec in indexes.items():
+                index_fields = [(key, direction) for key, direction in index_spec.get("key", [])]
+                if index_spec.get("unique") and index_fields == legacy_refund_key:
+                    await db[name].drop_index(index_name)
         specs = INDEXES.get(name, [])
         if name == "doctor_credentials" and hasattr(db[name], "index_information") and hasattr(db[name], "drop_index"):
             try:

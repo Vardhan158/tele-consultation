@@ -465,7 +465,10 @@ export const paymentApi = {
       }),
     }),
   refund: (paymentId) =>
-    apiRequest(`/patient/payments/${paymentId}/refund`, { method: "POST" }),
+    apiRequest(`/patient/payments/${paymentId}/refund`, {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+    }),
 };
 
 export const notificationApi = {
@@ -521,6 +524,13 @@ export const consultationApi = {
     apiRequest(`/patient/consultations/${id}/disconnected`, { method: "POST" }),
   complete: (id) =>
     apiRequest(`/patient/consultations/${id}/complete`, { method: "POST" }),
+  // Reports only what the browser actually observed (permission outcome or
+  // RTCPeerConnection.connectionState). Server records time and source.
+  reportDiagnostic: (appointmentId, payload) =>
+    apiRequest(
+      `/patient/consultations/${encodeURIComponent(appointmentId)}/client-diagnostics`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
 };
 
 export const recordsApi = {
@@ -632,18 +642,70 @@ export const supportApi = {
 };
 
 export const portalSupportApi = {
-  tickets: ({ status = "", priority = "", q = "" } = {}) => {
-    const params = new URLSearchParams();
-    if (status) params.set("status", status);
-    if (priority) params.set("priority", priority);
-    if (q) params.set("q", q);
-    const qs = params.toString();
+  tickets: (...args) => {
+    if (args.length > 0 && typeof args[0] === "string") {
+      const [status = "", priority = "", q = ""] = args;
+      const urlParams = new URLSearchParams();
+      if (status) urlParams.set("status", status);
+      if (priority) urlParams.set("priority", priority);
+      if (q) urlParams.set("q", q);
+      const qs = urlParams.toString();
+      return apiRequest(`/api/v1/support-access/tickets${qs ? `?${qs}` : ""}`);
+    }
+    const params = args[0] || {};
+    const urlParams = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        urlParams.append(k, String(v));
+      }
+    });
+    const qs = urlParams.toString();
     return apiRequest(`/api/v1/support-access/tickets${qs ? `?${qs}` : ""}`);
+  },
+  checkRelatedTickets: (params = {}) => {
+    const urlParams = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        urlParams.append(k, String(v));
+      }
+    });
+    const qs = urlParams.toString();
+    return apiRequest(`/api/v1/support-access/tickets/check-related${qs ? `?${qs}` : ""}`);
+  },
+  searchKnowledgeBase: (params = {}) => {
+    const urlParams = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        urlParams.append(k, String(v));
+      }
+    });
+    const qs = urlParams.toString();
+    return apiRequest(`/api/v1/support-access/knowledge-base/articles${qs ? `?${qs}` : ""}`);
+  },
+  getKnowledgeBaseArticle: (id) => apiRequest(`/api/v1/support-access/knowledge-base/articles/${id}`),
+  submitArticleFeedback: (id, payload) =>
+    apiRequest(`/api/v1/support-access/knowledge-base/articles/${id}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getArticleRecommendations: (payload) =>
+    apiRequest("/api/v1/support-access/knowledge-base/recommendations", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getPublicDisruptions: (params = {}) => {
+    const urlParams = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") urlParams.append(k, String(v));
+    });
+    const qs = urlParams.toString();
+    return apiRequest(`/api/v1/support-access/public-disruptions${qs ? `?${qs}` : ""}`);
   },
   createTicket: (payload) =>
     apiRequest("/api/v1/support-access/tickets", {
       method: "POST",
       body: JSON.stringify(payload),
+      headers: payload?.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {},
     }),
   ticketDetails: (id) =>
     apiRequest(`/api/v1/support-access/tickets/${encodeURIComponent(id)}`),
@@ -661,6 +723,14 @@ export const portalSupportApi = {
       {
         method: "POST",
         body: JSON.stringify({ reason }),
+      },
+    ),
+  acceptResolution: (id, note = "") =>
+    apiRequest(
+      `/api/v1/support-access/tickets/${encodeURIComponent(id)}/accept-resolution`,
+      {
+        method: "POST",
+        body: JSON.stringify({ note }),
       },
     ),
 };
@@ -833,10 +903,18 @@ export const adminApi = {
     apiRequest(
       `/admin/payments/reconciliation?${new URLSearchParams({ time_range: range })}`,
     ),
-  refundPayment: (id, reason = "Administrative refund") =>
+  refundPayment: (id, reason, amountPaise = null) =>
     apiRequest(`/admin/payments/${id}/refund`, {
       method: "POST",
-      body: JSON.stringify({ reason }),
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ reason, amount_paise: amountPaise }),
+    }),
+  refundRequests: () =>
+    apiRequest("/api/v1/support-dashboard/refunds"),
+  decideRefund: (id, decision, reason) =>
+    apiRequest(`/api/v1/support-dashboard/refunds/${id}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ decision, reason }),
     }),
   reports: (range = "30d") =>
     apiRequest(`/admin/reports?${new URLSearchParams({ time_range: range })}`),
@@ -876,9 +954,31 @@ export const supportStaffApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  updateAccess: (id, payload) =>
+    apiRequest(`/clinic-admin/support-staff/${id}/access`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   delete: (id) =>
     apiRequest(`/clinic-admin/support-staff/${id}`, {
       method: "DELETE",
+    }),
+  departments: () => apiRequest("/clinic-admin/support-departments"),
+  createDepartment: (payload) =>
+    apiRequest("/clinic-admin/support-departments", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateDepartment: (id, payload) =>
+    apiRequest(`/clinic-admin/support-departments/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  workloadSettings: () => apiRequest("/clinic-admin/support-workload-settings"),
+  updateWorkloadSettings: (payload) =>
+    apiRequest("/clinic-admin/support-workload-settings", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
 };
 
@@ -1399,7 +1499,37 @@ export const insuranceApi = {
 
 export const supportDashboardApi = {
   overview: () => apiRequest("/api/v1/support-dashboard/overview"),
-  agents: () => apiRequest("/api/v1/support-dashboard/agents"),
+  agents: (departmentId = "") =>
+    apiRequest(
+      `/api/v1/support-dashboard/agents${departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : ""}`,
+    ),
+  // Effective role, departments, modules and capabilities (MongoDB, per session).
+  access: () => apiRequest("/api/v1/support-dashboard/access"),
+  team: () => apiRequest("/api/v1/support-dashboard/team"),
+  updateAvailability: (availabilityStatus, reason = null) =>
+    apiRequest("/api/v1/support-dashboard/availability", {
+      method: "PATCH",
+      body: JSON.stringify({
+        availability_status: availabilityStatus,
+        ...(reason ? { reason } : {}),
+      }),
+    }),
+  heartbeat: () =>
+    apiRequest("/api/v1/support-dashboard/presence/heartbeat", {
+      method: "POST",
+    }),
+  disconnect: () =>
+    apiRequest("/api/v1/support-dashboard/presence/disconnect", {
+      method: "POST",
+    }),
+  recommendedAgents: (ticketId) =>
+    apiRequest(
+      `/api/v1/support-dashboard/tickets/${encodeURIComponent(ticketId)}/recommended-agents`,
+    ),
+  agentRecommendations: (departmentId = "") =>
+    apiRequest(
+      `/api/v1/support-dashboard/agents/recommendations${departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : ""}`,
+    ),
   accountDiagnostics: (query) =>
     apiRequest(
       `/api/v1/support-dashboard/account-diagnostics?query=${encodeURIComponent(query)}`,
@@ -1449,23 +1579,39 @@ export const supportDashboardApi = {
     apiRequest(
       `/api/v1/support-dashboard/appointments?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&date=${encodeURIComponent(date)}&offset=${offset}&limit=${limit}`,
     ),
-  appointmentAction: (id, action, reason, startsAt = null) =>
+  appointmentAction: (
+    id,
+    action,
+    reason,
+    startsAt = null,
+    ticketId = null,
+    slotId = null,
+  ) =>
     apiRequest(`/api/v1/support-dashboard/appointments/${id}/action`, {
       method: "POST",
       body: JSON.stringify({
         action,
         reason,
         ...(startsAt ? { starts_at: startsAt } : {}),
+        ...(slotId ? { slot_id: slotId } : {}),
+        ticket_id: ticketId,
       }),
     }),
   payments: (search = "", status = "", offset = 0, limit = 25) =>
     apiRequest(
       `/api/v1/support-dashboard/payments?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&offset=${offset}&limit=${limit}`,
     ),
-  refundPayment: (id, reason, amount = null) =>
+  refundRequests: () => apiRequest("/api/v1/support-dashboard/refunds"),
+  refundPayment: (id, reason, amountPaise = null) =>
     apiRequest(`/api/v1/support-dashboard/payments/${id}/refund`, {
       method: "POST",
-      body: JSON.stringify({ reason, amount }),
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ reason, amount_paise: amountPaise }),
+    }),
+  decideRefund: (id, decision, reason) =>
+    apiRequest(`/api/v1/support-dashboard/refunds/${id}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ decision, reason }),
     }),
   videoSessions: (status = "") =>
     apiRequest(
@@ -1490,19 +1636,42 @@ export const supportDashboardApi = {
       method: "POST",
     }),
   tickets: (
-    status = "",
+    statusOrParams = "",
     priority = "",
     category = "",
     offset = 0,
     limit = 25,
-  ) =>
-    apiRequest(
-      `/api/v1/support-dashboard/tickets?status=${encodeURIComponent(status)}&priority=${encodeURIComponent(priority)}&category=${encodeURIComponent(category)}&offset=${offset}&limit=${limit}`,
-    ),
+    departmentId = "",
+  ) => {
+    if (typeof statusOrParams === "object" && statusOrParams !== null) {
+      const urlParams = new URLSearchParams();
+      Object.entries(statusOrParams).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== "") {
+          urlParams.append(k, String(v));
+        }
+      });
+      const qs = urlParams.toString();
+      return apiRequest(`/api/v1/support-dashboard/tickets${qs ? `?${qs}` : ""}`);
+    }
+    return apiRequest(
+      `/api/v1/support-dashboard/tickets?status=${encodeURIComponent(statusOrParams)}&priority=${encodeURIComponent(priority)}&category=${encodeURIComponent(category)}&department_id=${encodeURIComponent(departmentId)}&offset=${offset}&limit=${limit}`,
+    );
+  },
+  checkRelatedTickets: (params = {}) => {
+    const urlParams = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        urlParams.append(k, String(v));
+      }
+    });
+    const qs = urlParams.toString();
+    return apiRequest(`/api/v1/support-dashboard/tickets/check-related${qs ? `?${qs}` : ""}`);
+  },
   createTicket: (payload) =>
     apiRequest("/api/v1/support-dashboard/tickets", {
       method: "POST",
       body: JSON.stringify(payload),
+      headers: payload?.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {},
     }),
   updateTicket: (id, payload) =>
     apiRequest(`/api/v1/support-dashboard/tickets/${id}`, {
@@ -1574,6 +1743,13 @@ export const supportDashboardApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  getServiceHealth: () => apiRequest("/api/v1/support-dashboard/service-health"),
+  getOutageRules: () => apiRequest("/api/v1/support-dashboard/outage-rules"),
+  updateOutageRules: (payload) =>
+    apiRequest("/api/v1/support-dashboard/outage-rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   uploadAttachment: (ticketId, file) => {
     const formData = new FormData();
     formData.append("file", file);
@@ -1585,6 +1761,30 @@ export const supportDashboardApi = {
       },
     );
   },
+  kbListArticles: (params = {}) => {
+    const urlParams = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        urlParams.append(k, String(v));
+      }
+    });
+    const qs = urlParams.toString();
+    return apiRequest(`/api/v1/support-dashboard/knowledge-base/articles${qs ? `?${qs}` : ""}`);
+  },
+  kbCreateArticle: (payload) =>
+    apiRequest("/api/v1/support-dashboard/knowledge-base/articles", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  kbPublishArticle: (id) =>
+    apiRequest(`/api/v1/support-dashboard/knowledge-base/articles/${id}/publish`, {
+      method: "POST",
+    }),
+  kbUnpublishArticle: (id) =>
+    apiRequest(`/api/v1/support-dashboard/knowledge-base/articles/${id}/unpublish`, {
+      method: "POST",
+    }),
+  kbAnalytics: () => apiRequest("/api/v1/support-dashboard/knowledge-base/analytics"),
 };
 
 export const secopsDashboardApi = {

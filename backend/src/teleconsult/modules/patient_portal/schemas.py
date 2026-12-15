@@ -1,6 +1,6 @@
-from typing import Any
 import re
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -131,10 +131,13 @@ class AppointmentResponse(BaseModel):
 class AppointmentReschedule(BaseModel):
     starts_at: datetime | None = None
     slot_id: str | None = None
+    reason: str | None = Field(default=None, max_length=500)
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 class AppointmentCancelRequest(BaseModel):
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=500)
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 

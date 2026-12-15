@@ -9,6 +9,7 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
   const [patientProfile, setPatientProfile] = useState(null);
   const [dbTransactions, setDbTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [selectedReceipt, setSelectedReceipt] = useState(null);
 
   // Billing tab states
@@ -19,21 +20,35 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
 
   const fetchPaymentsData = async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const profile = await patientApi.profile().catch(() => null);
       if (profile) setPatientProfile(profile);
 
-      const items = await paymentApi.list().catch(() => []);
-      if (Array.isArray(items)) {
-        const formatted = items.map((t) => {
+      const items = await paymentApi.list();
+      if (!Array.isArray(items)) {
+        throw new Error("Payment service returned an invalid response.");
+      }
+      const formatted = items.map((t) => {
           const rawStatus = strVal(t.status).toLowerCase();
           const isPaid = ["captured", "success", "paid"].includes(rawStatus);
           const isRefunded = rawStatus === "refunded";
-          const statusText = isPaid
-            ? "Paid"
-            : isRefunded
-              ? "Refunded"
-              : "Pending";
+          const refundStatus = strVal(t.refund_status);
+          const refundedAmountPaise = Number(t.refunded_amount_paise || 0);
+          const refundStatusLabel = {
+            "Pending Approval": "Refund Pending Approval",
+            Approved: "Refund Approved",
+            Processing: "Refund Processing",
+            Processed: refundedAmountPaise < Number(t.amount_paise || 0)
+              ? "Partially Refunded"
+              : "Refunded",
+            Rejected: "Refund Rejected",
+            Failed: "Refund Failed",
+          }[refundStatus];
+          const statusText = isRefunded
+            ? "Refunded"
+            : refundStatusLabel ||
+              (isPaid ? "Paid" : "Pending");
           const symbol =
             t.currency === "USD"
               ? "$"
@@ -72,6 +87,9 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
             amountPaise: t.amount_paise || 0,
             status: statusText,
             rawStatus,
+            refundStatus,
+            refundReservedPaise: Number(t.refund_reserved_paise || 0),
+            refundedAmountPaise,
             isPaid,
             method: "Razorpay Online Payment",
             description: `${t.appointment_type || "Video Consultation"} · ${t.doctor_name || "Clinician"}`,
@@ -80,14 +98,18 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
               `TXN-${strVal(t.id).slice(-8).toUpperCase()}`,
             rawItem: t,
           };
-        });
-        setDbTransactions(formatted);
-        if (formatted.length > 0 && !selectedReceipt) {
-          setSelectedReceipt(formatted[0]);
-        }
+      });
+      setDbTransactions(formatted);
+      if (formatted.length > 0 && !selectedReceipt) {
+        setSelectedReceipt(formatted[0]);
       }
-    } catch {
-      // Handled
+    } catch (error) {
+      const detail = error?.message || "Unable to load payment records.";
+      setLoadError(
+        dbTransactions.length
+          ? `${detail} Previously loaded records may be stale.`
+          : detail,
+      );
     } finally {
       setLoading(false);
     }
@@ -207,6 +229,16 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
   );
   const pendingAmountFormatted =
     pendingAmountNum > 0 ? `₹${(pendingAmountNum / 100).toFixed(2)}` : "₹0.00";
+  const activeRefunds = dbTransactions.filter(
+    (transaction) =>
+      ["Pending Approval", "Approved", "Processing"].includes(
+        transaction.refundStatus,
+      ) && transaction.refundReservedPaise > 0,
+  );
+  const refundReservedPaise = activeRefunds.reduce(
+    (total, transaction) => total + transaction.refundReservedPaise,
+    0,
+  );
 
   // ========================================================
   // VIEW 1: PAYMENT RECEIPT / PENDING STATEMENT VIEW
@@ -231,6 +263,22 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
               className="text-[#577877] hover:text-[#162623]"
             >
               <span className="material-symbols-outlined text-sm">close</span>
+            </button>
+          </div>
+        )}
+        {loading && (
+          <p role="status" className="text-sm text-[#577877]">
+            Loading payment records…
+          </p>
+        )}
+        {loadError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+          >
+            <span>{loadError}</span>
+            <button type="button" onClick={fetchPaymentsData} className="font-semibold underline">
+              Retry
             </button>
           </div>
         )}
@@ -548,6 +596,22 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
           </button>
         </div>
       )}
+      {loading && (
+        <p role="status" className="text-sm text-[#577877]">
+          Loading payment records…
+        </p>
+      )}
+      {loadError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+        >
+          <span>{loadError}</span>
+          <button type="button" onClick={fetchPaymentsData} className="font-semibold underline">
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Compact Heading Banner matching Portal Brand System */}
       <div className="rounded-2xl bg-gradient-to-r from-[#25836F] via-[#1F6E5E] to-[#185A4D] text-white px-6 py-5 sm:px-8 sm:py-6 shadow-sm border border-[#185A4D]/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -653,9 +717,13 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
             </span>
           </div>
           <p className="text-3xl font-bold text-[#162623] tracking-tight">
-            ₹0.00
+            ₹{(refundReservedPaise / 100).toFixed(2)}
           </p>
-          <p className="text-xs text-[#577877]">No pending refunds</p>
+          <p className="text-xs text-[#577877]">
+            {activeRefunds.length
+              ? `${activeRefunds.length} refund ${activeRefunds.length === 1 ? "request" : "requests"} awaiting approval or settlement`
+              : "No refund requests awaiting settlement"}
+          </p>
         </div>
       </div>
 
@@ -744,9 +812,13 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
                         <td className="py-3.5 px-4">
                           <span
                             className={`inline-block px-2.5 py-0.5 rounded-full font-bold text-[10px] uppercase ${
-                              item.isPaid
+                              item.status === "Paid" ||
+                              item.status === "Partially Refunded"
                                 ? "bg-emerald-100 text-emerald-800"
-                                : "bg-amber-100 text-amber-900"
+                                : item.status === "Refund Failed" ||
+                                    item.status === "Refund Rejected"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-amber-100 text-amber-900"
                             }`}
                           >
                             {item.status}

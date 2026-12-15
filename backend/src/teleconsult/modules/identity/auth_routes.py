@@ -8,9 +8,9 @@ import struct
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from teleconsult.adapters.email.templates import (
     render_recovery_email_html,
@@ -305,6 +305,15 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
         "email": payload.email.strip().lower(),
     })
     if user is None or not password_matches(payload.password, user.get("password_hash", "")):
+        await database["audit_logs"].insert_one({
+            "id": str(uuid4()),
+            "tenant_id": settings.default_tenant_id,
+            "actor_id": (user or {}).get("id") or "unauthenticated",
+            "action": "auth.login.failed",
+            "target_id": "auth",
+            "metadata": {"attempted_email": payload.email.strip().lower(), "reason": "invalid_credentials"},
+            "created_at": datetime.now(UTC),
+        })
         raise HTTPException(status_code=401, detail=GENERIC_AUTH_ERROR)
     if user.get("active") is False:
         raise HTTPException(status_code=403, detail="Account is deactivated; contact your administrator")
@@ -319,6 +328,15 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
         recovery_hash = hashlib.sha256(payload.recovery_code.encode()).hexdigest() if payload.recovery_code else None
         recovery_ok = bool(recovery_hash and recovery_hash in (user.get("mfa_recovery_code_hashes") or []))
         if not totp_ok and not recovery_ok:
+            await database["audit_logs"].insert_one({
+                "id": str(uuid4()),
+                "tenant_id": settings.default_tenant_id,
+                "actor_id": user["id"],
+                "action": "auth.login.mfa_failed",
+                "target_id": user["id"],
+                "metadata": {"reason": "mfa_verification_failed"},
+                "created_at": datetime.now(UTC),
+            })
             raise HTTPException(status_code=401, detail="MFA verification is required")
         if recovery_ok:
             await database["users"].update_one({"tenant_id": settings.default_tenant_id, "id": user["id"]}, {"$pull": {"mfa_recovery_code_hashes": recovery_hash}})
@@ -329,8 +347,25 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
         "user_id": user["id"], "token_hash": token_hash(raw_token),
         "expires_at": now + timedelta(hours=8),
         "mfa_verified": bool(user.get("role") != "doctor" or not user.get("mfa_enabled") or payload.mfa_code),
+        "last_seen_at": now,
         "created_at": now,
     })
+    await database["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        "tenant_id": settings.default_tenant_id,
+        "actor_id": user["id"],
+        "action": "auth.login.success",
+        "target_id": user["id"],
+        "metadata": {"role": user.get("role"), "login_type": "password_verified"},
+        "created_at": now,
+    })
+    try:
+        await database["users"].update_one(
+            {"tenant_id": settings.default_tenant_id, "id": user["id"]},
+            {"$set": {"last_activity_at": now}},
+        )
+    except Exception:
+        pass
     response.set_cookie("teleconsult_session", raw_token, **session_cookie_options())
     return {
         "status": "authenticated", "user_id": user["id"],
@@ -367,87 +402,147 @@ async def verify_email(payload: VerifyEmailRequest, response: Response) -> dict[
         "id": secrets.token_hex(16), "tenant_id": settings.default_tenant_id,
         "user_id": user["id"], "token_hash": token_hash(raw_token),
         "expires_at": now + timedelta(hours=8), "mfa_verified": False,
+        "last_seen_at": now,
         "created_at": now,
     })
+    try:
+        await database["users"].update_one(
+            {"tenant_id": settings.default_tenant_id, "id": user["id"]},
+            {"$set": {"last_activity_at": now}},
+        )
+    except Exception:
+        pass
     response.set_cookie("teleconsult_session", raw_token, **session_cookie_options())
     doctor = await database["doctors"].find_one({"tenant_id": settings.default_tenant_id, "$or": [{"id": user["id"]}, {"user_id": user["id"]}]}) if user.get("role") == "doctor" else None
     return {"status": "authenticated", "user_id": user["id"], "full_name": user["full_name"], "email": user["email"], "approval_status": doctor.get("approval_status", "pending") if doctor else "approved", "token": raw_token}
 
 
+def _extract_session_token(request: Request) -> str | None:
+    raw_token = request.cookies.get("teleconsult_session")
+    if raw_token:
+        return raw_token
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        bearer = auth_header[7:].strip()
+        return bearer or None
+    return None
+
+
+def _active_session_query(raw_token: str, tenant_id: str | None = None) -> dict[str, Any]:
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
+    query: dict[str, Any] = {
+        "token_hash": token_hash(raw_token),
+        "revoked_at": {"$exists": False},
+        "$or": [
+            {"expires_at": {"$gt": now_dt}},
+            {"expires_at": {"$gt": now_iso}},
+        ],
+    }
+    if tenant_id:
+        query["tenant_id"] = tenant_id
+    return query
+
+
+def _is_restricted(user: dict[str, Any], now_dt: datetime) -> bool:
+    restricted_until = user.get("restricted_until")
+    if not restricted_until:
+        return False
+    if isinstance(restricted_until, str):
+        try:
+            restricted_until = datetime.fromisoformat(restricted_until.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    if getattr(restricted_until, "tzinfo", None) is None:
+        restricted_until = restricted_until.replace(tzinfo=UTC)
+    return restricted_until > now_dt
+
+
 @router.get("/me")
 async def get_me(request: Request) -> dict[str, object]:
     settings = get_settings()
-    try:
-        if not mongo_database.enabled:
-            return {"authenticated": False}
-        raw_token = request.cookies.get("teleconsult_session")
-        if not raw_token:
-            return {"authenticated": False}
-        database = mongo_database.database()
-        session = await database["user_sessions"].find_one({
-            "tenant_id": settings.default_tenant_id,
-            "token_hash": token_hash(raw_token),
-            "revoked_at": {"$exists": False},
-            "expires_at": {"$gt": datetime.now(UTC)},
-        })
-        if not session:
-            return {"authenticated": False}
-        user = await database["users"].find_one({
-            "tenant_id": settings.default_tenant_id, "id": session["user_id"]
-        })
-        if not user:
-            return {"authenticated": False}
-        approval_status = "approved"
-        rejection_reason = None
-        doc = None
-        if user.get("role") == "doctor":
-            doc = await database["doctors"].find_one({
-                "tenant_id": settings.default_tenant_id,
-                "$or": [{"id": user["id"]}, {"user_id": user["id"]}, {"user_account_id": user["id"]}]
-            })
-            approval_status = doc.get("approval_status", "pending") if doc else "pending"
-            rejection_reason = doc.get("rejection_reason") if doc else None
-
-        avatar_url = None
-        patient_doc = None
-        if user.get("role") == "doctor":
-            if doc and doc.get("avatar_url"):
-                avatar_url = doc.get("avatar_url")
-        else:
-            patient_doc = await database["patients"].find_one({
-                "$or": [{"user_id": user["id"]}, {"id": user["id"]}]
-            })
-            if patient_doc and patient_doc.get("avatar_url"):
-                avatar_url = patient_doc.get("avatar_url")
-
-        if not avatar_url:
-            avatar_url = user.get("avatar_url")
-        elif user.get("avatar_url") != avatar_url:
-            try:
-                await database["users"].update_one(
-                    {"_id": user["_id"]},
-                    {"$set": {"avatar_url": avatar_url}}
-                )
-            except Exception:
-                pass
-
-        full_name = (patient_doc.get("full_name") if patient_doc and patient_doc.get("full_name") else None) or user.get("full_name")
-
-        return {
-            "authenticated": True, "user_id": user["id"],
-            "tenant_id": user["tenant_id"], "full_name": full_name,
-            "email": user.get("email"), "phone": user.get("mobile_number"),
-            "date_of_birth": user.get("date_of_birth") or (doc.get("date_of_birth") if user.get("role") == "doctor" and doc else None),
-            "gender": user.get("gender") or (doc.get("gender") if user.get("role") == "doctor" and doc else None),
-            "role": user.get("role", "patient"),
-            "approval_status": approval_status,
-            "rejection_reason": rejection_reason,
-            "email_verified": bool(user.get("verified_at")),
-            "must_change_password": bool(user.get("must_change_password", False)),
-            "avatar_url": avatar_url,
-        }
-    except Exception:
+    raw_token = _extract_session_token(request)
+    if not raw_token:
         return {"authenticated": False}
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    database = mongo_database.database()
+    now_dt = datetime.now(UTC)
+    session = await database["user_sessions"].find_one(_active_session_query(raw_token))
+    if not session:
+        raise HTTPException(status_code=401, detail="Session expired or invalid")
+
+    user = await database["users"].find_one({
+        "tenant_id": session.get("tenant_id", settings.default_tenant_id),
+        "id": session["user_id"],
+    })
+    if not user or user.get("active") is False or _is_restricted(user, now_dt):
+        raise HTTPException(status_code=401, detail="Session expired or invalid")
+
+    try:
+        await database["user_sessions"].update_one(
+            {"token_hash": token_hash(raw_token), "revoked_at": {"$exists": False}},
+            {"$set": {"last_seen_at": now_dt}, "$unset": {"disconnected_at": ""}},
+        )
+        await database["users"].update_one(
+            {"tenant_id": user.get("tenant_id", settings.default_tenant_id), "id": user["id"]},
+            {"$set": {"last_activity_at": now_dt}},
+        )
+    except Exception:
+        pass
+
+    user_tenant_id = user.get("tenant_id", settings.default_tenant_id)
+    approval_status = "approved"
+    rejection_reason = None
+    doc = None
+    if user.get("role") == "doctor":
+        doc = await database["doctors"].find_one({
+            "tenant_id": user_tenant_id,
+            "$or": [{"id": user["id"]}, {"user_id": user["id"]}, {"user_account_id": user["id"]}]
+        })
+        approval_status = doc.get("approval_status", "pending") if doc else "pending"
+        rejection_reason = doc.get("rejection_reason") if doc else None
+
+    avatar_url = None
+    patient_doc = None
+    if user.get("role") == "doctor":
+        if doc and doc.get("avatar_url"):
+            avatar_url = doc.get("avatar_url")
+    else:
+        patient_doc = await database["patients"].find_one({
+            "tenant_id": user_tenant_id,
+            "$or": [{"user_id": user["id"]}, {"id": user["id"]}],
+        })
+        if patient_doc and patient_doc.get("avatar_url"):
+            avatar_url = patient_doc.get("avatar_url")
+
+    if not avatar_url:
+        avatar_url = user.get("avatar_url")
+    elif user.get("avatar_url") != avatar_url:
+        try:
+            await database["users"].update_one(
+                {"_id": user["_id"]},
+                {"$set": {"avatar_url": avatar_url}}
+            )
+        except Exception:
+            pass
+
+    full_name = (patient_doc.get("full_name") if patient_doc and patient_doc.get("full_name") else None) or user.get("full_name")
+
+    return {
+        "authenticated": True, "user_id": user["id"],
+        "tenant_id": user_tenant_id, "full_name": full_name,
+        "email": user.get("email"), "phone": user.get("mobile_number"),
+        "date_of_birth": user.get("date_of_birth") or (doc.get("date_of_birth") if user.get("role") == "doctor" and doc else None),
+        "gender": user.get("gender") or (doc.get("gender") if user.get("role") == "doctor" and doc else None),
+        "role": user.get("role", "patient"),
+        "approval_status": approval_status,
+        "rejection_reason": rejection_reason,
+        "email_verified": bool(user.get("verified_at")),
+        "must_change_password": bool(user.get("must_change_password", False)),
+        "avatar_url": avatar_url,
+    }
 
 
 @router.post("/change-password")
@@ -458,24 +553,22 @@ async def change_password_authenticated(
     settings = get_settings()
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
-    raw_token = request.cookies.get("teleconsult_session")
+    raw_token = _extract_session_token(request)
     if not raw_token:
         raise HTTPException(status_code=401, detail="Authentication required")
     database = mongo_database.database()
-    session = await database["user_sessions"].find_one({
-        "tenant_id": settings.default_tenant_id,
-        "token_hash": token_hash(raw_token),
-        "revoked_at": {"$exists": False},
-        "expires_at": {"$gt": datetime.now(UTC)},
-    })
+    now = datetime.now(UTC)
+    session = await database["user_sessions"].find_one(_active_session_query(raw_token))
     if not session:
         raise HTTPException(status_code=401, detail="Session expired or invalid")
     user = await database["users"].find_one({
-        "tenant_id": settings.default_tenant_id,
+        "tenant_id": session.get("tenant_id", settings.default_tenant_id),
         "id": session["user_id"],
     })
     if not user:
         raise HTTPException(status_code=401, detail="User account not found")
+    if user.get("active") is False or _is_restricted(user, now):
+        raise HTTPException(status_code=403, detail="Account is deactivated")
     if not password_matches(payload.current_password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Current password is incorrect")
     if password_matches(payload.new_password, user.get("password_hash", "")):
@@ -488,7 +581,6 @@ async def change_password_authenticated(
     if strength_error:
         raise HTTPException(status_code=422, detail=strength_error)
 
-    now = datetime.now(UTC)
     await database["users"].update_one(
         {"tenant_id": user["tenant_id"], "id": user["id"]},
         {
@@ -499,6 +591,24 @@ async def change_password_authenticated(
                 "updated_at": now,
             }
         },
+    )
+    # Revoke any other sessions/refresh tokens while keeping current session active
+    await database["user_sessions"].update_many(
+        {
+            "tenant_id": user["tenant_id"],
+            "user_id": user["id"],
+            "token_hash": {"$ne": token_hash(raw_token)},
+            "revoked_at": {"$exists": False},
+        },
+        {"$set": {"revoked_at": now}},
+    )
+    await database["refresh_tokens"].update_many(
+        {
+            "tenant_id": user["tenant_id"],
+            "user_id": user["id"],
+            "revoked_at": {"$exists": False},
+        },
+        {"$set": {"revoked_at": now}},
     )
     await database["audit_logs"].insert_one({
         "id": str(uuid4()),
@@ -514,12 +624,13 @@ async def change_password_authenticated(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(request: Request, response: Response) -> None:
-    raw_token = request.cookies.get("teleconsult_session")
+    raw_token = _extract_session_token(request)
     if raw_token:
         if mongo_database.enabled:
-            await mongo_database.database()["user_sessions"].update_one(
-                {"token_hash": token_hash(raw_token), "tenant_id": get_settings().default_tenant_id},
-                {"$set": {"revoked_at": datetime.now(UTC)}},
+            now = datetime.now(UTC)
+            await mongo_database.database()["user_sessions"].update_many(
+                {"token_hash": token_hash(raw_token), "revoked_at": {"$exists": False}},
+                {"$set": {"revoked_at": now, "disconnected_at": now}},
             )
     response.delete_cookie(
         "teleconsult_session",
@@ -569,6 +680,14 @@ async def reset_password(payload: ResetPasswordRequest) -> dict[str, str]:
     if not user:
         raise HTTPException(status_code=400, detail="Recovery token is invalid or expired")
     now = datetime.now(UTC)
-    await db["users"].update_one({"_id": user["_id"]}, {"$set": {"password_hash": password_hash(payload.password), "updated_at": now}})
+    await db["users"].update_one({"_id": user["_id"]}, {"$set": {"password_hash": password_hash(payload.password), "must_change_password": False, "password_changed_at": now, "updated_at": now}})
     await db["recovery_tokens"].update_one({"_id": token_doc["_id"]}, {"$set": {"used_at": now}})
+    await db["user_sessions"].update_many(
+        {"tenant_id": user["tenant_id"], "user_id": user["id"], "revoked_at": {"$exists": False}},
+        {"$set": {"revoked_at": now}},
+    )
+    await db["refresh_tokens"].update_many(
+        {"tenant_id": user["tenant_id"], "user_id": user["id"], "revoked_at": {"$exists": False}},
+        {"$set": {"revoked_at": now}},
+    )
     return {"status": "password_updated"}

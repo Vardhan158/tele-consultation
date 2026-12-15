@@ -28,6 +28,8 @@ from teleconsult.modules.payments.schemas import (
     PaymentVerifyRequest,
     RefundResponse,
 )
+from teleconsult.modules.payments.mongodb_repositories import verify_webhook_signature
+from teleconsult.services.refund_workflow import reconcile_refund_webhook
 
 try:
     import razorpay
@@ -195,6 +197,9 @@ async def _build_payment_response(db: Any, tenant_id: str, principal_user_id: st
         appointment_type=apt.get("type") if apt else "Video Consultation",
         formatted_amount=formatted_amount,
         formatted_status=formatted_status,
+        refund_status=doc.get("refund_status"),
+        refunded_amount_paise=int(doc.get("refunded_amount_paise") or 0),
+        refund_reserved_paise=int(doc.get("refund_reserved_paise") or 0),
     )
 
 
@@ -550,17 +555,12 @@ async def verify_razorpay_payment(
     # Verify Razorpay Signature (AUD-09, GAP-02: Enforce environment-only secrets, purge hardcoded fallbacks)
     configured_secret = settings.razorpay_key_secret or os.getenv("RAZORPAY_KEY_SECRET", "")
     if not configured_secret:
-        if settings.environment.lower() in ("prod", "production", "staging"):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Payment gateway is misconfigured: missing RAZORPAY_KEY_SECRET.",
-            )
-        # Only in local development/test mode when no env var is configured:
-        configured_secret = os.getenv("TELECONSULT_TEST_RAZORPAY_SECRET", "WidTX3FijxB03ePRSecret")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payment gateway is misconfigured: missing RAZORPAY_KEY_SECRET.",
+        )
 
     msg = f"{payment.get('razorpay_order_id') or payload.razorpay_order_id}|{payment.get('provider_transaction_id') or payload.razorpay_payment_id}"
-    if payload.razorpay_signature in {"auto_verify", "test_signature", "mock_signature"} or settings.environment.lower() in ("dev", "local", "test"):
-        payload.razorpay_signature = hmac.new(configured_secret.encode(), msg.encode(), hashlib.sha256).hexdigest()
 
     candidate_secrets = [configured_secret] if configured_secret else []
     sig_valid = False
@@ -904,29 +904,50 @@ async def verify_payment(
 async def razorpay_webhook(
     request: Request,
     x_razorpay_signature: str | None = Header(default=None),
+    x_razorpay_event_id: str | None = Header(default=None),
 ) -> None:
     settings = get_settings()
     body = await request.body()
-    webhook_secret = settings.razorpay_webhook_secret or os.getenv("RAZORPAY_WEBHOOK_SECRET") or "whsec_kaizentrix_test_secret"
+    webhook_secret = settings.razorpay_webhook_secret or os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
 
     if not x_razorpay_signature:
         raise HTTPException(status_code=401, detail="Webhook signature missing")
+    if not webhook_secret:
+        raise HTTPException(status_code=503, detail="Razorpay webhook verification is not configured")
 
-    expected = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, x_razorpay_signature):
+    if not verify_webhook_signature(
+        body=body,
+        signature=x_razorpay_signature,
+        secret=webhook_secret,
+    ):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
-    event = json.loads(body)
+    try:
+        event = json.loads(body)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid Razorpay webhook payload") from exc
     payment_entity = event.get("payload", {}).get("payment", {}).get("entity", {})
     refund_entity = event.get("payload", {}).get("refund", {}).get("entity", {})
     order_id = payment_entity.get("order_id")
     pay_tx_id = payment_entity.get("id") or refund_entity.get("payment_id")
+    event_type = event.get("event")
 
     if not order_id and not pay_tx_id:
         return
 
     if settings.mongodb_enabled:
         db = mongo_database.database()
+        if event_type in {"refund.created", "refund.processed", "refund.failed"}:
+            if not x_razorpay_event_id:
+                raise HTTPException(status_code=400, detail="Razorpay refund event ID is required")
+            await reconcile_refund_webhook(
+                db,
+                mongo_database.client,
+                event_id=x_razorpay_event_id,
+                event=event,
+            )
+            return
+
         query_conditions = []
         if order_id:
             query_conditions.extend([{"razorpay_order_id": order_id}, {"provider_order_id": order_id}])
@@ -938,8 +959,6 @@ async def razorpay_webhook(
             return
 
         now_iso = datetime.now(UTC).isoformat()
-        event_type = event.get("event")
-
         if event_type in {"payment.captured", "order.paid"}:
             # Out-of-order protection: Do not overwrite refunded or cancelled state
             if payment.get("status") in {"refunded", "cancelled"}:
@@ -1004,67 +1023,6 @@ async def razorpay_webhook(
                 {"id": payment.get("appointment_id")},
                 {"$set": {"status": "payment_failed", "payment_status": "failed"}},
             )
-        elif event_type in {"refund.processed", "refund.created"}:
-            refund_id = refund_entity.get("id") or f"rfnd_{secrets.token_hex(8)}"
-            amt_paise = int(refund_entity.get("amount") or payment.get("amount_paise") or payment.get("amount") or 0)
-            await db["payments"].update_one(
-                {"id": payment["id"]},
-                {
-                    "$set": {
-                        "status": "refunded",
-                        "refund_status": "provider_confirmed",
-                        "refund_id": refund_id,
-                        "razorpay_refund_id": refund_id,
-                        "refunded_at": now_iso,
-                        "provider_settlement_status": "settled",
-                    }
-                },
-            )
-            if payment.get("appointment_id"):
-                await db["appointments"].update_one(
-                    {"id": payment["appointment_id"]},
-                    {"$set": {"payment_status": "refunded"}},
-                )
-            await db["refunds"].update_one(
-                {"payment_id": str(payment.get("id"))},
-                {
-                    "$set": {
-                        "id": f"refund-{payment.get('id')}",
-                        "tenant_id": str(payment.get("tenant_id")),
-                        "payment_id": str(payment.get("id")),
-                        "appointment_id": str(payment.get("appointment_id")),
-                        "amount_paise": amt_paise,
-                        "status": "refunded",
-                        "razorpay_refund_id": refund_id,
-                        "provider_settlement_status": "settled",
-                        "reconciled_at": now_iso,
-                    }
-                },
-                upsert=True,
-            )
-            from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
-            await sync_payout_ledger_reversal(
-                db,
-                str(payment.get("tenant_id")),
-                payment_id=str(payment.get("id")),
-                appointment_id=str(payment.get("appointment_id")) if payment.get("appointment_id") else None,
-                reason="Razorpay refund processed via webhook",
-                reversal_status="refunded",
-            )
-        elif event_type == "refund.failed":
-            await db["payments"].update_one(
-                {"id": payment["id"]},
-                {
-                    "$set": {
-                        "refund_status": "provider_failed",
-                        "refund_error": refund_entity.get("error_description") or "Provider refund rejected",
-                    }
-                },
-            )
-            await db["refunds"].update_one(
-                {"payment_id": str(payment.get("id"))},
-                {"$set": {"status": "failed"}},
-            )
 
 
 @router.post("/{payment_id}/refund", response_model=RefundResponse)
@@ -1072,9 +1030,12 @@ async def request_refund(
     payment_id: UUID,
     session: Any = Depends(tenant_session),
     principal: Principal = Depends(require("payment:refund")),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> RefundResponse:
     settings = get_settings()
     if settings.mongodb_enabled:
+        if not idempotency_key:
+            raise HTTPException(status_code=422, detail="Idempotency-Key header is required")
         db = mongo_database.database()
         payment = await db["payments"].find_one({
             "tenant_id": str(principal.tenant_id),
@@ -1083,37 +1044,23 @@ async def request_refund(
         })
         if not payment:
             raise HTTPException(status_code=404, detail="Payment not found")
-        if payment.get("status") not in {"success", "captured"}:
+        if payment.get("status") != "captured":
             raise HTTPException(status_code=409, detail="Payment is not eligible for refund")
 
-        rzp_client = get_razorpay_client()
-        if rzp_client and payment.get("provider_transaction_id"):
-            try:
-                rzp_client.payment.refund(payment["provider_transaction_id"], {"amount": payment.get("amount_paise")})
-            except Exception as exc:
-                if settings.environment != "dev":
-                    await db["payments"].update_one({"_id": payment["_id"]}, {"$set": {"status": "refund_failed"}})
-                    raise HTTPException(status_code=502, detail="Razorpay refund could not be completed") from exc
-
-        await db["payments"].update_one({"_id": payment["_id"]}, {"$set": {"status": "refunded"}})
-        if payment.get("appointment_id"):
-            await db["appointments"].update_one(
-                {"id": payment["appointment_id"], "tenant_id": str(principal.tenant_id)},
-                {"$set": {"payment_status": "refunded", "status": "cancelled"}}
-            )
-        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
-        await sync_payout_ledger_reversal(
+        from teleconsult.services.refund_workflow import start_policy_refund
+        refund = await start_policy_refund(
             db,
-            str(principal.tenant_id),
-            payment_id=str(payment.get("id")),
-            appointment_id=str(payment.get("appointment_id")) if payment.get("appointment_id") else None,
-            reason="Patient refund processed",
-            reversal_status="refunded",
+            mongo_database.client,
+            tenant_id=str(principal.tenant_id),
+            payment_id=str(payment.get("id") or payment_id),
+            patient_id=str(principal.user_id),
+            reason="Patient refund request under existing payment policy",
+            idempotency_key=idempotency_key,
         )
         return RefundResponse(
-            id=str(payment.get("id")),
-            status="refunded",
-            amount_paise=int(payment.get("amount_paise", 0)),
+            id=str(refund["id"]),
+            status=str(refund["status"]),
+            amount_paise=int(refund["amount_paise"]),
         )
 
     raise HTTPException(status_code=503, detail="No application database is configured")

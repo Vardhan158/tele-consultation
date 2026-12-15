@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supportDashboardApi } from "../../lib/api";
 import { ToastProvider, useToast } from "../common/Toast";
 
@@ -19,6 +19,25 @@ function safeFormatDate(
   }
 }
 
+function clinicDateTimeInputValue(value, timeZone = "Asia/Kolkata") {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(date)
+      .map(({ type, value: partValue }) => [type, partValue]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
 const ESCALATION_STATUS_TRANSITIONS = {
   PENDING: ["ACCEPTED", "IN_PROGRESS", "REASSIGNED", "RESOLVED", "REJECTED"],
   ACCEPTED: ["IN_PROGRESS", "REASSIGNED", "RESOLVED", "REJECTED"],
@@ -35,10 +54,108 @@ function canTransitionEscalation(currentStatus, nextStatus) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Evidence-based video diagnostics (Checkpoint 6)
+// Values are shown only with a recorded source and timestamp; missing evidence
+// is shown as Unknown / Not Measured / No Diagnostic Data Available.
+// ---------------------------------------------------------------------------
+const POSITIVE_EVIDENCE = new Set(["granted", "connected"]);
+const NEGATIVE_EVIDENCE = new Set([
+  "denied",
+  "failed",
+  "disconnected",
+  "unavailable",
+  "left",
+  "closed",
+]);
+
+function evidenceTone(item) {
+  if (!item?.evidence) return "text-zinc-500";
+  if (item.stale) return "text-amber-700";
+  if (POSITIVE_EVIDENCE.has(item.status)) return "text-green-700";
+  if (NEGATIVE_EVIDENCE.has(item.status)) return "text-red-600";
+  return "text-zinc-800";
+}
+
+function EvidenceMeta({ item }) {
+  if (!item?.evidence) {
+    return (
+      <p className="text-[10px] text-zinc-400 leading-snug">
+        {item?.reason || "No recorded evidence"}
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-0.5">
+      <p className="text-[10px] text-zinc-500 leading-snug">
+        {item.source_description || item.source} ·{" "}
+        {safeFormatDate(item.recorded_at, "datetime", "time unknown")}
+      </p>
+      {item.stale && (
+        <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+          Stale · {Math.round((item.age_seconds || 0) / 60)} min old
+        </span>
+      )}
+      {item.reason && (
+        <p className="text-[10px] text-zinc-400 leading-snug">{item.reason}</p>
+      )}
+    </div>
+  );
+}
+
+function EvidenceTile({ title, perRole }) {
+  return (
+    <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-2">
+      <p className="text-zinc-500 font-medium">{title}</p>
+      {["patient", "doctor"].map((role) => {
+        const item = perRole?.[role];
+        return (
+          <div key={role} className="space-y-0.5">
+            <p className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
+              {role}
+            </p>
+            <p className={`font-bold text-sm ${evidenceTone(item)}`}>
+              {item?.label || "Unknown"}
+            </p>
+            <EvidenceMeta item={item} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RecordTile({ title, record, emptyLabel, note }) {
+  return (
+    <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-1">
+      <p className="text-zinc-500 font-medium">{title}</p>
+      <p className="font-bold text-sm text-zinc-900 capitalize">
+        {record?.value ? String(record.value).replace(/_/g, " ") : emptyLabel}
+      </p>
+      <p className="text-[10px] text-zinc-500">
+        {record?.value
+          ? `Source: ${record.source}${
+              record.recorded_at
+                ? ` · ${safeFormatDate(record.recorded_at, "datetime", "")}`
+                : ""
+            }`
+          : "No record"}
+      </p>
+      {note && <p className="text-[10px] text-zinc-400 leading-snug">{note}</p>}
+    </div>
+  );
+}
+
 function SupportDashboardContent({ user, onLogout }) {
   const { showToast } = useToast();
   const addToast = showToast;
   const [activeTab, setActiveTab] = useState("overview");
+  // Checkpoint 7: role/department access resolved by the backend for this session.
+  const [access, setAccess] = useState(null);
+  const [team, setTeam] = useState(null);
+  const accessVersionRef = useRef(null);
+  const can = (capability) => Boolean(access?.capabilities?.[capability]);
+  const hasModule = (module) => Boolean(access?.modules?.includes(module));
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // Overview State
@@ -76,13 +193,17 @@ function SupportDashboardContent({ user, onLogout }) {
   const [actionType, setActionType] = useState("reschedule"); // reschedule | cancel
   const [actionReason, setActionReason] = useState("");
   const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduleSlotId, setRescheduleSlotId] = useState("");
+  const [actionTicketId, setActionTicketId] = useState("");
 
   // Payments State
   const [payments, setPayments] = useState([]);
+  const [refundRequests, setRefundRequests] = useState([]);
   const [paymentSearch, setPaymentSearch] = useState("");
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [refundModalPayment, setRefundModalPayment] = useState(null);
   const [refundReason, setRefundReason] = useState("");
+  const [refundAmount, setRefundAmount] = useState("");
 
   // Video Sessions & Diagnostics State
   const [videoSessions, setVideoSessions] = useState([]);
@@ -130,10 +251,21 @@ function SupportDashboardContent({ user, onLogout }) {
   const [auditResultFilter, setAuditResultFilter] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
 
-  // Tickets State
+  // Tickets State (Checkpoint 11 Enterprise Search, Filters & Pagination)
   const [tickets, setTickets] = useState([]);
+  const [ticketSearchQuery, setTicketSearchQuery] = useState("");
   const [ticketStatus, setTicketStatus] = useState("");
   const [ticketPriority, setTicketPriority] = useState("");
+  const [ticketCategoryFilter, setTicketCategoryFilter] = useState("");
+  const [ticketDepartment, setTicketDepartment] = useState("");
+  const [ticketSLAFilter, setTicketSLAFilter] = useState("");
+  const [ticketUnassignedFilter, setTicketUnassignedFilter] = useState(false);
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketPageSize, setTicketPageSize] = useState(25);
+  const [ticketSortBy, setTicketSortBy] = useState("created_at");
+  const [ticketSortOrder, setTicketSortOrder] = useState("desc");
+  const [ticketTotalCount, setTicketTotalCount] = useState(0);
+  const [ticketTotalPages, setTicketTotalPages] = useState(1);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [newNoteText, setNewNoteText] = useState("");
@@ -142,11 +274,84 @@ function SupportDashboardContent({ user, onLogout }) {
   const [sendingReply, setSendingReply] = useState(false);
   const [supportAgents, setSupportAgents] = useState([]);
   const [supportAgentsLoading, setSupportAgentsLoading] = useState(false);
+  const [recommendedAgents, setRecommendedAgents] = useState(null);
+  const [recommendedLoading, setRecommendedLoading] = useState(false);
+  const [updatingAvailability, setUpdatingAvailability] = useState(false);
 
   // Ticket Resolution Modal State
   const [ticketToResolve, setTicketToResolve] = useState(null);
   const [ticketResolutionSummary, setTicketResolutionSummary] = useState("");
   const [isResolvingTicket, setIsResolvingTicket] = useState(false);
+
+  // Knowledge Base Management State (Checkpoint 15)
+  const [adminKbArticles, setAdminKbArticles] = useState([]);
+  const [adminKbLoading, setAdminKbLoading] = useState(false);
+  const [kbStatusFilter, setKbStatusFilter] = useState("");
+  const [kbCategoryFilter, setKbCategoryFilter] = useState("");
+  const [kbAnalyticsData, setKbAnalyticsData] = useState(null);
+  const [showCreateKbModal, setShowCreateKbModal] = useState(false);
+  const [newKbForm, setNewKbForm] = useState({
+    title: "",
+    short_description: "",
+    content: "",
+    category: "general",
+    language: "en",
+    target_audience: "patient",
+  });
+
+  const loadAdminKbArticles = useCallback(async () => {
+    setAdminKbLoading(true);
+    try {
+      const res = await supportDashboardApi.kbListArticles({
+        status_filter: kbStatusFilter,
+        category_filter: kbCategoryFilter,
+      });
+      setAdminKbArticles(res.items || []);
+      const analytics = await supportDashboardApi.kbAnalytics();
+      setKbAnalyticsData(analytics);
+    } catch (err) {
+      addToast(err.message || "Failed to load Knowledge Base articles", "error");
+    } finally {
+      setAdminKbLoading(false);
+    }
+  }, [kbStatusFilter, kbCategoryFilter, addToast]);
+
+  useEffect(() => {
+    if (activeTab === "knowledge_base" && access) loadAdminKbArticles();
+  }, [activeTab, kbStatusFilter, kbCategoryFilter, access, loadAdminKbArticles]);
+
+  const handleCreateKbArticle = async (e) => {
+    e.preventDefault();
+    try {
+      await supportDashboardApi.kbCreateArticle(newKbForm);
+      addToast("Knowledge Base article draft created", "success");
+      setShowCreateKbModal(false);
+      setNewKbForm({ title: "", short_description: "", content: "", category: "general", language: "en", target_audience: "patient" });
+      loadAdminKbArticles();
+    } catch (err) {
+      addToast(err.message || "Failed to create article", "error");
+    }
+  };
+
+  const handlePublishKbArticle = async (id) => {
+    try {
+      await supportDashboardApi.kbPublishArticle(id);
+      addToast("Article published successfully", "success");
+      loadAdminKbArticles();
+    } catch (err) {
+      addToast(err.message || "Failed to publish article", "error");
+    }
+  };
+
+  const handleUnpublishKbArticle = async (id) => {
+    try {
+      await supportDashboardApi.kbUnpublishArticle(id);
+      addToast("Article archived successfully", "success");
+      loadAdminKbArticles();
+    } catch (err) {
+      addToast(err.message || "Failed to archive article", "error");
+    }
+  };
 
   // Selected Appointment Details Modal State
   const [selectedAppointmentDetails, setSelectedAppointmentDetails] =
@@ -204,6 +409,139 @@ function SupportDashboardContent({ user, onLogout }) {
   };
 
   // Load Overview Data
+  const loadAccess = async () => {
+    try {
+      const profile = await supportDashboardApi.access();
+      const previous = accessVersionRef.current;
+      accessVersionRef.current = profile.permissions_version;
+      setAccess(profile);
+      if (previous !== null && previous !== profile.permissions_version) {
+        addToast("Your support permissions were updated", "info");
+        setSelectedTicket(null);
+      }
+      if (profile.capabilities?.can_view_team) {
+        supportDashboardApi
+          .team()
+          .then(setTeam)
+          .catch(() => setTeam(null));
+      } else {
+        setTeam(null);
+      }
+      return profile;
+    } catch (err) {
+      if (/401|session|authentication/i.test(err.message || "")) {
+        onLogout?.();
+      }
+      setAccess((current) => current);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    loadAccess();
+    const timer = setInterval(loadAccess, 30000);
+    const heartbeatTimer = setInterval(() => {
+      supportDashboardApi
+        .heartbeat()
+        .then((hb) => {
+          setAccess((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  is_online: hb.is_online,
+                  presence_status: hb.presence_status,
+                  presence_reason: hb.presence_reason,
+                  active_session_count: hb.active_session_count,
+                  last_activity_at: hb.last_activity_at,
+                }
+              : prev,
+          );
+        })
+        .catch(() => {});
+    }, 60000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(heartbeatTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadTeam = async () => {
+    if (!can("can_view_team")) return null;
+    try {
+      const res = await supportDashboardApi.team();
+      setTeam(res);
+      return res;
+    } catch {
+      return null;
+    }
+  };
+
+  const loadRecommendedAgents = async (ticketId) => {
+    if (!ticketId || !can("can_assign")) {
+      setRecommendedAgents(null);
+      return null;
+    }
+    setRecommendedLoading(true);
+    try {
+      const res = await supportDashboardApi.recommendedAgents(ticketId);
+      setRecommendedAgents(res);
+      return res;
+    } catch {
+      setRecommendedAgents(null);
+      return null;
+    } finally {
+      setRecommendedLoading(false);
+    }
+  };
+
+  const handleAvailabilityChange = async (nextStatus) => {
+    if (!nextStatus || updatingAvailability) return;
+    setUpdatingAvailability(true);
+    try {
+      const res = await supportDashboardApi.updateAvailability(nextStatus);
+      setAccess((prev) =>
+        prev
+          ? {
+              ...prev,
+              availability_status: res.availability_status,
+              availability_label: res.availability_label,
+              availability_updated_at: res.availability_updated_at,
+              is_online: res.is_online,
+              presence_status: res.presence_status,
+              presence_reason: res.presence_reason,
+              active_session_count: res.active_session_count,
+              active_ticket_count: res.active_ticket_count,
+              configured_capacity: res.configured_capacity,
+              remaining_capacity: res.remaining_capacity,
+              last_activity_at: res.last_activity_at,
+            }
+          : prev,
+      );
+      addToast(`Availability updated to ${res.availability_label}`, "success");
+      await Promise.all([
+        loadTeam(),
+        activeTab === "tickets" ? loadSupportAgents() : Promise.resolve(),
+        selectedTicket?.id && can("can_assign")
+          ? loadRecommendedAgents(selectedTicket.id)
+          : Promise.resolve(),
+      ]);
+    } catch (err) {
+      addToast(err.message || "Failed to update availability", "error");
+    } finally {
+      setUpdatingAvailability(false);
+    }
+  };
+
+  const handleSupportLogout = async () => {
+    try {
+      await supportDashboardApi.disconnect();
+    } catch {
+      // ignore disconnect errors during logout
+    }
+    onLogout?.();
+  };
+
   const loadOverview = async () => {
     setOverviewLoading(true);
     try {
@@ -262,8 +600,12 @@ function SupportDashboardContent({ user, onLogout }) {
   const loadPayments = async () => {
     setPaymentsLoading(true);
     try {
-      const res = await supportDashboardApi.payments(paymentSearch);
+      const [res, refundRes] = await Promise.all([
+        supportDashboardApi.payments(paymentSearch),
+        supportDashboardApi.refundRequests(),
+      ]);
       setPayments(res.items || []);
+      setRefundRequests(refundRes.items || []);
     } catch (err) {
       addToast(err.message || "Failed to load payments", "error");
     } finally {
@@ -284,15 +626,31 @@ function SupportDashboardContent({ user, onLogout }) {
     }
   };
 
-  // Load Tickets
+  // Load Tickets (Checkpoint 11 Enterprise Search & Filters)
   const loadTickets = async () => {
     setTicketsLoading(true);
     try {
-      const res = await supportDashboardApi.tickets(
-        ticketStatus,
-        ticketPriority,
-      );
+      const res = await supportDashboardApi.tickets({
+        q: ticketSearchQuery,
+        status: ticketStatus,
+        priority: ticketPriority,
+        category: ticketCategoryFilter,
+        department_id: ticketDepartment,
+        sla_status: ticketSLAFilter,
+        unassigned_only: ticketUnassignedFilter ? "true" : "",
+        page: ticketPage,
+        page_size: ticketPageSize,
+        sort_by: ticketSortBy,
+        sort_order: ticketSortOrder,
+      });
       setTickets(res.items || []);
+      if (res.pagination) {
+        setTicketTotalCount(res.pagination.total);
+        setTicketTotalPages(res.pagination.total_pages);
+      } else {
+        setTicketTotalCount(res.total || (res.items || []).length);
+        setTicketTotalPages(1);
+      }
     } catch (err) {
       addToast(err.message || "Failed to load tickets", "error");
     } finally {
@@ -392,8 +750,10 @@ function SupportDashboardContent({ user, onLogout }) {
     }
   };
 
-  const loadVideoDiagnostics = async () => {
-    if (!videoQuery || videoQuery.length < 2) {
+  const loadVideoDiagnostics = async (queryOverride) => {
+    const query =
+      typeof queryOverride === "string" ? queryOverride : videoQuery;
+    if (!query || query.length < 2) {
       addToast(
         "Please enter at least 2 characters (Session ID or Appointment ID)",
         "warning",
@@ -402,7 +762,7 @@ function SupportDashboardContent({ user, onLogout }) {
     }
     setVideoDiagLoading(true);
     try {
-      const data = await supportDashboardApi.videoDiagnostics(videoQuery);
+      const data = await supportDashboardApi.videoDiagnostics(query);
       setVideoDiagData(data);
     } catch (err) {
       addToast(err.message || "Video session record not found", "error");
@@ -413,7 +773,8 @@ function SupportDashboardContent({ user, onLogout }) {
   };
 
   const handleVideoAction = async (action, ticketId = null) => {
-    const targetId = videoDiagData?.consultation_id;
+    const targetId =
+      videoDiagData?.consultation_id || videoDiagData?.appointment_id;
     if (!targetId) return;
     try {
       await supportDashboardApi.videoAction(targetId, action, ticketId);
@@ -421,7 +782,7 @@ function SupportDashboardContent({ user, onLogout }) {
         `Video support action '${action.replace(/_/g, " ")}' completed`,
         "success",
       );
-      loadVideoDiagnostics();
+      loadVideoDiagnostics(targetId);
       loadVideoSessions();
     } catch (err) {
       addToast(err.message || "Failed to execute video action", "error");
@@ -634,17 +995,25 @@ function SupportDashboardContent({ user, onLogout }) {
       addToast("Please provide a reason", "warning");
       return;
     }
+    if (!actionTicketId.trim()) {
+      addToast("Please provide the linked support ticket ID", "warning");
+      return;
+    }
     try {
       await supportDashboardApi.appointmentAction(
         actionModalAppointment.id,
         actionType,
         actionReason,
         actionType === "reschedule" ? rescheduleDate : null,
+        actionTicketId.trim(),
+        actionType === "reschedule" ? rescheduleSlotId : null,
       );
       addToast(`Appointment ${actionType}d successfully`, "success");
       setActionModalAppointment(null);
       setActionReason("");
       setRescheduleDate("");
+      setRescheduleSlotId("");
+      setActionTicketId("");
       loadAppointments();
     } catch (err) {
       addToast(err.message || `Failed to ${actionType} appointment`, "error");
@@ -654,18 +1023,25 @@ function SupportDashboardContent({ user, onLogout }) {
   // Payment Refund Submit
   const handleRefundSubmit = async (e) => {
     e.preventDefault();
-    if (!refundReason) {
+    const amountPaise = Math.round(Number(refundAmount) * 100);
+    if (!refundReason.trim()) {
       addToast("Please provide a refund reason", "warning");
+      return;
+    }
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      addToast("Enter a valid refund amount", "warning");
       return;
     }
     try {
       await supportDashboardApi.refundPayment(
         refundModalPayment.id,
         refundReason,
+        amountPaise,
       );
-      addToast("Refund request processed successfully", "success");
+      addToast("Refund request submitted for approval", "success");
       setRefundModalPayment(null);
       setRefundReason("");
+      setRefundAmount("");
       loadPayments();
     } catch (err) {
       addToast(err.message || "Failed to process refund", "error");
@@ -712,6 +1088,9 @@ function SupportDashboardContent({ user, onLogout }) {
       await Promise.all([
         loadTickets({ notifyOnError: false }),
         loadOverview({ notifyOnError: false }),
+        loadTeam(),
+        loadSupportAgents(),
+        can("can_assign") ? loadRecommendedAgents(targetId) : Promise.resolve(),
         loadAuditHistory({ notifyOnError: false }),
       ]);
     } catch (err) {
@@ -790,11 +1169,19 @@ function SupportDashboardContent({ user, onLogout }) {
       setRequesterSearchResults([]);
 
       // Synchronize all backend data views: Overview KPIs, Tickets queue, and Audit Trail
-      await Promise.all([loadOverview(), loadTickets(), loadAuditHistory()]);
+      await Promise.all([
+        loadOverview(),
+        loadTickets(),
+        hasModule("audit") ? loadAuditHistory() : Promise.resolve(),
+      ]);
 
       if (createdTicket && createdTicket.id) {
         setSelectedTicket(createdTicket);
+        if (can("can_assign")) {
+          loadRecommendedAgents(createdTicket.id);
+        }
       }
+      await loadTeam();
     } catch (err) {
       addToast(err.message || "Failed to create ticket", "error");
     }
@@ -814,9 +1201,22 @@ function SupportDashboardContent({ user, onLogout }) {
           : "Ticket updated",
         "success",
       );
-      await Promise.all([loadTickets(), loadOverview(), loadAuditHistory()]);
+      await Promise.all([
+        loadTickets(),
+        loadOverview(),
+        loadTeam(),
+        loadSupportAgents(),
+        can("can_assign")
+          ? loadRecommendedAgents(selectedTicket.id)
+          : Promise.resolve(),
+        hasModule("audit") ? loadAuditHistory() : Promise.resolve(),
+      ]);
     } catch (err) {
       addToast(err.message || "Failed to update ticket", "error");
+      if (selectedTicket?.id && can("can_assign")) {
+        loadRecommendedAgents(selectedTicket.id);
+      }
+      loadTeam();
     }
   };
 
@@ -861,6 +1261,11 @@ function SupportDashboardContent({ user, onLogout }) {
 
   const handleSelectTicket = async (ticket) => {
     setSelectedTicket(ticket);
+    if (can("can_assign")) {
+      loadRecommendedAgents(ticket.id);
+    } else {
+      setRecommendedAgents(null);
+    }
     try {
       const fresh = await supportDashboardApi.ticketDetails(ticket.id);
       if (fresh?.id) setSelectedTicket(fresh);
@@ -869,27 +1274,54 @@ function SupportDashboardContent({ user, onLogout }) {
     }
   };
 
-  const tabs = [
-    { id: "overview", label: "Live Operations", icon: "grid_view" },
+  const allTabs = [
+    { id: "overview", label: "Live Operations", icon: "grid_view", module: "overview" },
     {
       id: "account_access",
       label: "Account & Access",
       icon: "manage_accounts",
+      module: "accounts",
     },
-    { id: "booking_issues", label: "Booking Issues", icon: "event_busy" },
-    { id: "patients", label: "Patient Support", icon: "groups" },
-    { id: "doctors", label: "Doctor Assistance", icon: "badge" },
-    { id: "appointments", label: "Appointments", icon: "calendar_month" },
-    { id: "payments", label: "Payments & Refunds", icon: "payments" },
-    { id: "video", label: "Video Diagnostics", icon: "video_camera_front" },
+    { id: "booking_issues", label: "Booking Issues", icon: "event_busy", module: "bookings" },
+    { id: "patients", label: "Patient Support", icon: "groups", module: "patients" },
+    { id: "doctors", label: "Doctor Assistance", icon: "badge", module: "doctors" },
+    { id: "appointments", label: "Appointments", icon: "calendar_month", module: "appointments" },
+    { id: "payments", label: "Payments & Refunds", icon: "payments", module: "payments" },
+    { id: "video", label: "Video Diagnostics", icon: "video_camera_front", module: "video" },
     {
       id: "escalations",
       label: "Inter-Team Escalations",
       icon: "published_with_changes",
+      module: "escalations",
     },
-    { id: "audit_history", label: "Support Audit History", icon: "policy" },
-    { id: "tickets", label: "Support Desk", icon: "headset_mic" },
+    { id: "knowledge_base", label: "Knowledge Base", icon: "auto_stories", module: "overview" },
+    { id: "audit_history", label: "Support Audit History", icon: "policy", module: "audit" },
+    { id: "tickets", label: "Support Desk", icon: "headset_mic", module: "tickets" },
   ];
+  // Only modules the backend authorises for this role and department set are shown.
+  const tabs = access
+    ? allTabs.filter((tab) => hasModule(tab.module))
+    : allTabs.filter((tab) => tab.id === "overview");
+  useEffect(() => {
+    if (activeTab === "tickets" && access) loadTickets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketStatus, ticketPriority, ticketDepartment]);
+
+  useEffect(() => {
+    if (access && !tabs.some((tab) => tab.id === activeTab)) {
+      setActiveTab("overview");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [access]);
+
+  const roleLabel =
+    access?.role === "support_supervisor"
+      ? "Support Supervisor"
+      : access?.role === "support"
+        ? "Support Agent"
+        : access?.role
+          ? "Administrator"
+          : "";
 
   return (
     <div className="h-screen w-full overflow-hidden bg-[#F0F5F7] text-[#172B2B] font-sans flex flex-col lg:flex-row">
@@ -940,6 +1372,29 @@ function SupportDashboardContent({ user, onLogout }) {
             </span>
           </div>
         </div>
+        {access && (
+          <div className="px-5 py-3 border-b border-[#176354]/40 space-y-1.5" data-testid="support-access-summary">
+            <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#20C7A7]/15 text-[#20C7A7]">
+              {roleLabel}
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {access.departments.length === 0 ? (
+                <span className="text-[10px] text-white/60">
+                  No department assigned
+                </span>
+              ) : (
+                access.departments.map((dept) => (
+                  <span
+                    key={dept.id}
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white/10 text-white/85"
+                  >
+                    {dept.name}
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Sidebar Nav Items (14px font, 20px icons, no truncation) */}
         <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
@@ -1005,7 +1460,7 @@ function SupportDashboardContent({ user, onLogout }) {
             {onLogout && (
               <button
                 type="button"
-                onClick={onLogout}
+                onClick={handleSupportLogout}
                 title="Sign out"
                 className="p-1.5 rounded-lg text-[#577877] hover:text-white hover:bg-[#176354] transition cursor-pointer shrink-0"
               >
@@ -1032,9 +1487,57 @@ function SupportDashboardContent({ user, onLogout }) {
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#E8F3F3] text-[#176354] border border-[#176354]/20">
-              Agent Portal Active
-            </span>
+            {access && (
+              <>
+                <span
+                  data-testid="presence-status-badge"
+                  title={
+                    access.presence_reason === "online"
+                      ? `${access.active_session_count || 1} active connection session(s)`
+                      : `Connection state: ${access.presence_reason || "offline"}`
+                  }
+                  className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full border ${
+                    access.is_online
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-zinc-100 text-zinc-600 border-zinc-200"
+                  }`}
+                >
+                  <span
+                    className={`size-2 rounded-full ${
+                      access.is_online ? "bg-emerald-500" : "bg-zinc-400"
+                    }`}
+                  />
+                  Connection: {access.is_online ? "Online" : "Offline"}
+                </span>
+
+                <label className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-white border border-zinc-200 text-zinc-700">
+                  <span className="text-zinc-500">Availability</span>
+                  <select
+                    aria-label="My Availability"
+                    data-testid="availability-select"
+                    value={access.availability_status || "available"}
+                    disabled={updatingAvailability}
+                    onChange={(e) => handleAvailabilityChange(e.target.value)}
+                    className="bg-transparent font-bold text-[#176354] outline-none cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="available">Available</option>
+                    <option value="busy">Busy</option>
+                    <option value="away">Away</option>
+                    <option value="offline">Offline</option>
+                  </select>
+                </label>
+
+                {access.configured_capacity != null && (
+                  <span
+                    data-testid="header-workload-badge"
+                    className="text-xs font-semibold px-3 py-1 rounded-full bg-[#E8F3F3] text-[#176354] border border-[#176354]/20"
+                  >
+                    Workload: {access.active_ticket_count ?? 0}/
+                    {access.configured_capacity}
+                  </span>
+                )}
+              </>
+            )}
           </div>
         </header>
 
@@ -1144,6 +1647,163 @@ function SupportDashboardContent({ user, onLogout }) {
                 </div>
               </div>
 
+              {/* Supervisor team monitoring (MongoDB-backed availability, presence, workload & capacity) */}
+              {can("can_view_team") && team && (
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200 shadow-xs space-y-4" data-testid="support-team-panel">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-wider">
+                        My Team &amp; Departments
+                      </h3>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Live availability, session presence, active workload &amp; capacity limits
+                      </p>
+                    </div>
+                    <span className="text-[11px] text-zinc-400">
+                      {team.total_members} member
+                      {team.total_members === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {team.departments.map((dept) => (
+                      <span
+                        key={dept.id}
+                        className="text-xs px-3 py-1.5 rounded-xl bg-[#EEF6F3] text-[#155f50] font-semibold"
+                      >
+                        {dept.name} · {dept.unassigned_open_tickets} unassigned ·{" "}
+                        {dept.eligible_agents ?? 0}/{dept.total_members ?? 0} eligible
+                      </span>
+                    ))}
+                  </div>
+                  {team.members.length === 0 ? (
+                    <p className="text-xs text-zinc-400 italic">
+                      No support staff are assigned to your departments.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead className="bg-[#F8FAF9] border-b border-zinc-200 text-[11px] font-semibold text-zinc-500 uppercase">
+                          <tr>
+                            <th className="px-4 py-2.5">Member</th>
+                            <th className="px-4 py-2.5">Role</th>
+                            <th className="px-4 py-2.5">Departments</th>
+                            <th className="px-4 py-2.5">Availability</th>
+                            <th className="px-4 py-2.5">Presence</th>
+                            <th className="px-4 py-2.5">Active / Capacity</th>
+                            <th className="px-4 py-2.5">Last Activity</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {team.members.map((member) => {
+                            const avail = member.availability_status || "available";
+                            const availTone =
+                              avail === "available"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : avail === "busy"
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : avail === "away"
+                                    ? "bg-blue-50 text-blue-700 border-blue-200"
+                                    : "bg-zinc-100 text-zinc-600 border-zinc-200";
+                            const activeCount =
+                              member.active_ticket_count ?? member.open_assigned_tickets ?? 0;
+                            return (
+                              <tr key={member.id} data-testid={`team-member-row-${member.id}`}>
+                                <td className="px-4 py-2.5">
+                                  <p className="font-semibold text-zinc-900 text-xs">
+                                    {member.full_name}
+                                  </p>
+                                  <p className="text-[10px] text-zinc-400">
+                                    {member.email}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-2.5 text-xs text-zinc-600">
+                                  {member.role === "support_supervisor"
+                                    ? "Supervisor"
+                                    : "Agent"}
+                                  {!member.active && (
+                                    <span className="ml-1 text-[10px] text-red-600">
+                                      (inactive)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 text-xs text-zinc-600">
+                                  {member.department_ids
+                                    .map(
+                                      (id) =>
+                                        team.departments.find((d) => d.id === id)
+                                          ?.name,
+                                    )
+                                    .filter(Boolean)
+                                    .join(", ")}
+                                </td>
+                                <td className="px-4 py-2.5 text-xs">
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ${availTone}`}
+                                  >
+                                    {member.availability_label || "Available"}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-2.5 text-xs">
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-semibold ${
+                                      member.is_online ? "text-emerald-700" : "text-zinc-500"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`size-1.5 rounded-full ${
+                                        member.is_online ? "bg-emerald-500" : "bg-zinc-400"
+                                      }`}
+                                    />
+                                    {member.is_online ? "Online" : "Offline"}
+                                  </span>
+                                  <p className="text-[10px] text-zinc-400">
+                                    {member.is_online
+                                      ? `${member.active_session_count || 1} session(s)`
+                                      : (member.presence_reason || "offline").replace(/_/g, " ")}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-2.5 text-xs">
+                                  {member.configured_capacity != null ? (
+                                    <div>
+                                      <span
+                                        className={`font-bold ${
+                                          member.is_overloaded
+                                            ? "text-red-600"
+                                            : "text-zinc-900"
+                                        }`}
+                                      >
+                                        {activeCount} / {member.configured_capacity}
+                                      </span>
+                                      <p className="text-[10px] text-zinc-500">
+                                        {member.remaining_capacity} remaining
+                                      </p>
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      <span className="font-bold text-zinc-900">
+                                        {activeCount}
+                                      </span>
+                                      <p className="text-[10px] text-zinc-400">
+                                        No cap set
+                                      </p>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 text-[11px] text-zinc-500">
+                                  {member.last_activity_at
+                                    ? safeFormatDate(member.last_activity_at, "datetime", "Never")
+                                    : "Never"}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Ticket Category Summary Distribution */}
               {overviewData?.category_summary && (
                 <div className="bg-white p-5 rounded-2xl border border-zinc-200 shadow-xs space-y-3">
@@ -1204,7 +1864,7 @@ function SupportDashboardContent({ user, onLogout }) {
                         <div
                           key={ticket.id}
                           onClick={() => {
-                            setSelectedTicket(ticket);
+                            handleSelectTicket(ticket);
                             setActiveTab("tickets");
                           }}
                           className="p-3.5 rounded-xl border border-zinc-100 hover:border-[#1A7D67]/30 bg-[#F9FBFA] hover:bg-[#EEF6F3]/50 transition cursor-pointer flex items-center justify-between gap-3"
@@ -1778,10 +2438,13 @@ function SupportDashboardContent({ user, onLogout }) {
                                     id: bookingDiagData.booking_id,
                                   });
                                   setActionType("reschedule");
-                                  setRescheduleDate(
-                                    slot.starts_at
-                                      ? slot.starts_at.slice(0, 16)
-                                      : "",
+                                  setRescheduleSlotId(slot.id || "");
+                                  setRescheduleDate(clinicDateTimeInputValue(
+                                    slot.starts_at,
+                                    bookingDiagData.clinic_timezone,
+                                  ));
+                                  setActionTicketId(
+                                    bookingDiagData.linked_tickets?.[0]?.id || "",
                                   );
                                 }}
                                 className="px-2.5 py-1 bg-white hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-semibold rounded-lg transition cursor-pointer"
@@ -1807,6 +2470,10 @@ function SupportDashboardContent({ user, onLogout }) {
                               id: bookingDiagData.booking_id,
                             });
                             setActionType("reschedule");
+                            setRescheduleSlotId("");
+                            setActionTicketId(
+                              bookingDiagData.linked_tickets?.[0]?.id || "",
+                            );
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-50 text-blue-700 text-xs font-semibold rounded-xl hover:bg-blue-100 border border-blue-200 cursor-pointer"
                         >
@@ -1823,6 +2490,10 @@ function SupportDashboardContent({ user, onLogout }) {
                               id: bookingDiagData.booking_id,
                             });
                             setActionType("cancel");
+                            setRescheduleSlotId("");
+                            setActionTicketId(
+                              bookingDiagData.linked_tickets?.[0]?.id || "",
+                            );
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-red-50 text-red-700 text-xs font-semibold rounded-xl hover:bg-red-100 border border-red-200 cursor-pointer"
                         >
@@ -1941,6 +2612,50 @@ function SupportDashboardContent({ user, onLogout }) {
                 >
                   Search Doctors
                 </button>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden">
+                <div className="px-5 py-3 border-b border-zinc-100">
+                  <h3 className="text-sm font-bold text-zinc-800">
+                    Refund request status
+                  </h3>
+                </div>
+                {refundRequests.length === 0 ? (
+                  <p className="p-5 text-xs text-zinc-500">
+                    No refund requests are recorded for this tenant.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-zinc-50 text-zinc-500 uppercase">
+                        <tr>
+                          <th className="px-5 py-3">Request</th>
+                          <th className="px-5 py-3">Payment</th>
+                          <th className="px-5 py-3">Amount</th>
+                          <th className="px-5 py-3">Status</th>
+                          <th className="px-5 py-3">Provider reference</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {refundRequests.map((refund) => (
+                          <tr key={refund.id}>
+                            <td className="px-5 py-3 font-mono">{refund.id}</td>
+                            <td className="px-5 py-3 font-mono">{refund.payment_id}</td>
+                            <td className="px-5 py-3">
+                              {Number.isInteger(refund.amount_paise)
+                                ? `₹${(refund.amount_paise / 100).toFixed(2)}`
+                                : "Unavailable"}
+                            </td>
+                            <td className="px-5 py-3 font-semibold">{refund.status}</td>
+                            <td className="px-5 py-3 font-mono">
+                              {refund.provider_refund_id || "Awaiting provider"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               <div className="bg-white rounded-2xl border border-zinc-200 shadow-xs overflow-hidden">
@@ -2105,6 +2820,8 @@ function SupportDashboardContent({ user, onLogout }) {
                                         onClick={() => {
                                           setActionModalAppointment(apt);
                                           setActionType("reschedule");
+                                          setRescheduleSlotId("");
+                                          setActionTicketId("");
                                         }}
                                         className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 cursor-pointer"
                                       >
@@ -2115,6 +2832,8 @@ function SupportDashboardContent({ user, onLogout }) {
                                         onClick={() => {
                                           setActionModalAppointment(apt);
                                           setActionType("cancel");
+                                          setRescheduleSlotId("");
+                                          setActionTicketId("");
                                         }}
                                         className="px-2.5 py-1 text-xs font-semibold text-red-700 bg-red-50 rounded-lg hover:bg-red-100 cursor-pointer"
                                       >
@@ -2187,33 +2906,42 @@ function SupportDashboardContent({ user, onLogout }) {
                               {pmt.id}
                             </td>
                             <td className="px-6 py-4 font-bold text-zinc-900">
-                              ₹{pmt.amount || pmt.total_amount || 0}
+                              {Number.isInteger(pmt.amount_paise)
+                                ? `₹${(pmt.amount_paise / 100).toFixed(2)}`
+                                : "Unavailable"}
                             </td>
                             <td className="px-6 py-4 text-xs uppercase">
                               {pmt.payment_method || "card"}
                             </td>
                             <td className="px-6 py-4">
-                              <span
-                                className={`text-xs font-bold px-2.5 py-0.5 rounded-full capitalize ${
-                                  pmt.status === "paid" ||
-                                  pmt.status === "completed"
-                                    ? "bg-green-100 text-green-800"
-                                    : pmt.status === "refunded"
-                                      ? "bg-purple-100 text-purple-800"
-                                      : "bg-amber-100 text-amber-800"
-                                }`}
-                              >
+                              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
                                 {pmt.status}
                               </span>
+                              {pmt.refund_status && (
+                                <span className="block mt-1 text-[10px] text-purple-700">
+                                  Refund: {pmt.refund_status}
+                                </span>
+                              )}
                             </td>
                             <td className="px-6 py-4 text-right">
-                              {pmt.status !== "refunded" && (
+                              {pmt.status === "captured" &&
+                                !["Pending Approval", "Approved", "Processing"].includes(pmt.refund_status) && (
                                 <button
                                   type="button"
-                                  onClick={() => setRefundModalPayment(pmt)}
+                                  onClick={() => {
+                                    setRefundModalPayment(pmt);
+                                    setRefundReason("");
+                                    const refundablePaise = Math.max(
+                                      0,
+                                      Number(pmt.amount_paise || 0) -
+                                        Number(pmt.refunded_amount_paise || 0) -
+                                        Number(pmt.refund_reserved_paise || 0),
+                                    );
+                                    setRefundAmount((refundablePaise / 100).toFixed(2));
+                                  }}
                                   className="px-3 py-1.5 bg-purple-50 text-purple-700 text-xs font-semibold rounded-lg hover:bg-purple-100 transition cursor-pointer"
                                 >
-                                  Issue Refund
+                                  Request Refund
                                 </button>
                               )}
                             </td>
@@ -2261,7 +2989,7 @@ function SupportDashboardContent({ user, onLogout }) {
               {/* Video Diagnostics Card */}
               {videoDiagLoading ? (
                 <div className="bg-white p-12 rounded-2xl border border-zinc-200 text-center text-zinc-400">
-                  Retrieving WebRTC signaling diagnostics…
+                  Retrieving recorded video diagnostics…
                 </div>
               ) : (
                 videoDiagData && (
@@ -2270,7 +2998,9 @@ function SupportDashboardContent({ user, onLogout }) {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs font-bold text-[#1A7D67]">
-                            Consultation #{videoDiagData.consultation_id}
+                            {videoDiagData.consultation_id
+                              ? `Consultation #${videoDiagData.consultation_id}`
+                              : "No video session record"}
                           </span>
                           <span className="text-xs bg-zinc-100 text-zinc-700 px-2.5 py-0.5 rounded-full font-mono">
                             Appt: {videoDiagData.appointment_id || "—"}
@@ -2280,85 +3010,190 @@ function SupportDashboardContent({ user, onLogout }) {
                           {videoDiagData.participant?.patient_name} ↔{" "}
                           {videoDiagData.participant?.doctor_name}
                         </h2>
+                        <p className="text-[11px] text-zinc-400 mt-1">
+                          Retrieved{" "}
+                          {safeFormatDate(videoDiagData.generated_at)} · Last
+                          recorded evidence:{" "}
+                          {safeFormatDate(
+                            videoDiagData.diagnostics?.last_evidence_at,
+                            "datetime",
+                            "none",
+                          )}{" "}
+                          · Stale after{" "}
+                          {Math.round(
+                            (videoDiagData.diagnostics?.stale_after_seconds ||
+                              0) / 60,
+                          )}{" "}
+                          min
+                        </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`text-xs font-bold px-3 py-1 rounded-full uppercase ${
-                            videoDiagData.session_status === "active"
-                              ? "bg-green-100 text-green-800"
-                              : videoDiagData.session_status === "stalled"
-                                ? "bg-red-100 text-red-800"
-                                : "bg-zinc-100 text-zinc-700"
-                          }`}
-                        >
-                          Session: {videoDiagData.session_status}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold px-3 py-1 rounded-full uppercase bg-zinc-100 text-zinc-700">
+                          Session Record:{" "}
+                          {String(videoDiagData.session_status).replace(
+                            /_/g,
+                            " ",
+                          )}
                         </span>
                         <span
                           className={`text-xs font-bold px-3 py-1 rounded-full uppercase ${
-                            videoDiagData.signaling_status === "Connected"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
+                            !videoDiagData.diagnostics?.connection?.overall
+                              ?.evidence
+                              ? "bg-zinc-100 text-zinc-600"
+                              : videoDiagData.diagnostics.connection.overall
+                                    .stale
+                                ? "bg-amber-100 text-amber-800"
+                                : videoDiagData.diagnostics.connection.overall
+                                      .status === "connected"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-red-100 text-red-800"
                           }`}
                         >
-                          Signaling: {videoDiagData.signaling_status}
+                          WebRTC:{" "}
+                          {videoDiagData.diagnostics?.connection?.overall
+                            ?.label || "Unknown"}
+                          {videoDiagData.diagnostics?.connection?.overall
+                            ?.stale
+                            ? " (stale)"
+                            : ""}
                         </span>
                       </div>
                     </div>
 
-                    {/* Technical Diagnostic Fields (PRD 9.3) */}
+                    {/* Workflow records — not evidence of media connectivity */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                      <RecordTile
+                        title="Appointment Status"
+                        record={videoDiagData.appointment_status}
+                        emptyLabel="Unknown"
+                        note="Booking workflow only. Not evidence of video connectivity."
+                      />
+                      <RecordTile
+                        title="Video Session Record"
+                        record={videoDiagData.session_record?.status}
+                        emptyLabel="No Diagnostic Data Available"
+                        note={videoDiagData.session_record?.note}
+                      />
+                      <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-1">
+                        <p className="text-zinc-500 font-medium">
+                          Network Quality
+                        </p>
+                        <p className="font-bold text-sm text-zinc-500">
+                          {videoDiagData.diagnostics?.network_quality?.label ||
+                            "Not Measured"}
+                        </p>
+                        <p className="text-[10px] text-zinc-400 leading-snug">
+                          {videoDiagData.diagnostics?.network_quality?.reason}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Recorded Diagnostic Evidence (PRD 9.3) */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                      <EvidenceTile
+                        title="Camera Permission"
+                        perRole={videoDiagData.diagnostics?.camera_permission}
+                      />
+                      <EvidenceTile
+                        title="Microphone Permission"
+                        perRole={
+                          videoDiagData.diagnostics?.microphone_permission
+                        }
+                      />
+                      <EvidenceTile
+                        title="Signaling Status"
+                        perRole={videoDiagData.diagnostics?.signaling}
+                      />
+                      <EvidenceTile
+                        title="WebRTC Connection"
+                        perRole={videoDiagData.diagnostics?.connection}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                       <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-1">
                         <p className="text-zinc-500 font-medium">
-                          Camera Permission
+                          Recorded Technical Issue & Possible Cause
                         </p>
                         <p
-                          className={`font-bold text-sm ${videoDiagData.camera_permission === "Granted" ? "text-green-700" : "text-amber-700"}`}
+                          className={`font-bold text-sm ${videoDiagData.possible_cause || videoDiagData.error?.category ? "text-red-600" : "text-zinc-500"}`}
                         >
-                          {videoDiagData.camera_permission}
+                          {videoDiagData.possible_cause || videoDiagData.error?.category || "No active technical problems detected"}
                         </p>
+                        {videoDiagData.error?.recorded_at && (
+                          <p className="text-[10px] text-zinc-500">
+                            Reported by {videoDiagData.error.role || "participant"} ·{" "}
+                            {safeFormatDate(videoDiagData.error.recorded_at)}
+                          </p>
+                        )}
                       </div>
 
                       <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-1">
                         <p className="text-zinc-500 font-medium">
-                          Microphone Permission
-                        </p>
-                        <p
-                          className={`font-bold text-sm ${videoDiagData.microphone_permission === "Granted" ? "text-green-700" : "text-amber-700"}`}
-                        >
-                          {videoDiagData.microphone_permission}
-                        </p>
-                      </div>
-
-                      <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-1">
-                        <p className="text-zinc-500 font-medium">
-                          Sanitized Error Category
-                        </p>
-                        <p
-                          className={`font-bold text-sm ${videoDiagData.error_category !== "None" ? "text-red-600" : "text-zinc-800"}`}
-                        >
-                          {videoDiagData.error_category}
-                        </p>
-                      </div>
-
-                      <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-100 space-y-1">
-                        <p className="text-zinc-500 font-medium">
-                          Disconnect Time
+                          Last Recorded Disconnect
                         </p>
                         <p className="font-bold text-zinc-900 text-sm">
-                          {videoDiagData.session_status === "active"
-                            ? videoDiagData.disconnect_time
-                              ? safeFormatDate(
-                                  videoDiagData.disconnect_time,
-                                  "time",
-                                )
-                              : "Active / Connected"
-                            : videoDiagData.disconnect_time
-                              ? safeFormatDate(videoDiagData.disconnect_time)
-                              : "Not recorded"}
+                          {videoDiagData.disconnect
+                            ? safeFormatDate(videoDiagData.disconnect.recorded_at)
+                            : "Not recorded"}
                         </p>
+                        {videoDiagData.disconnect && (
+                          <p className="text-[10px] text-zinc-500">
+                            {String(
+                              videoDiagData.disconnect.event_type,
+                            ).replace(/_/g, " ")}{" "}
+                            · {videoDiagData.disconnect.actor_role || "unknown"}{" "}
+                            · {videoDiagData.disconnect.source}
+                          </p>
+                        )}
                       </div>
                     </div>
+
+                    {/* Participant-Specific Telemetry Panels (Checkpoint 12) */}
+                    {(videoDiagData.patient_diagnostics || videoDiagData.doctor_diagnostics) && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-2">
+                        <div className="p-4 bg-teal-50/50 rounded-xl border border-teal-100 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-teal-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-base text-teal-700">person</span>
+                              Patient WebRTC Telemetry
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">
+                              {videoDiagData.patient_diagnostics?.label || "Not Measured"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-zinc-700">
+                            <div>RTT: <strong className="text-zinc-900">{videoDiagData.patient_diagnostics?.rtt_ms != null ? `${videoDiagData.patient_diagnostics.rtt_ms} ms` : "—"}</strong></div>
+                            <div>Packet Loss: <strong className="text-zinc-900">{videoDiagData.patient_diagnostics?.packet_loss_pct != null ? `${videoDiagData.patient_diagnostics.packet_loss_pct}%` : "—"}</strong></div>
+                            <div>Bitrate: <strong className="text-zinc-900">{videoDiagData.patient_diagnostics?.bitrate_kbps != null ? `${videoDiagData.patient_diagnostics.bitrate_kbps} kbps` : "—"}</strong></div>
+                            <div>Frame Rate: <strong className="text-zinc-900">{videoDiagData.patient_diagnostics?.frame_rate != null ? `${videoDiagData.patient_diagnostics.frame_rate} fps` : "—"}</strong></div>
+                            <div>ICE Candidate: <strong className="text-zinc-900 capitalize">{videoDiagData.patient_diagnostics?.ice_candidate_pair_type || "—"}</strong></div>
+                            <div>Network: <strong className="text-zinc-900 uppercase">{videoDiagData.patient_diagnostics?.network_type || "—"}</strong></div>
+                          </div>
+                        </div>
+
+                        <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-100 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-blue-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-base text-blue-700">medical_services</span>
+                              Doctor WebRTC Telemetry
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                              {videoDiagData.doctor_diagnostics?.label || "Not Measured"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-zinc-700">
+                            <div>RTT: <strong className="text-zinc-900">{videoDiagData.doctor_diagnostics?.rtt_ms != null ? `${videoDiagData.doctor_diagnostics.rtt_ms} ms` : "—"}</strong></div>
+                            <div>Packet Loss: <strong className="text-zinc-900">{videoDiagData.doctor_diagnostics?.packet_loss_pct != null ? `${videoDiagData.doctor_diagnostics.packet_loss_pct}%` : "—"}</strong></div>
+                            <div>Bitrate: <strong className="text-zinc-900">{videoDiagData.doctor_diagnostics?.bitrate_kbps != null ? `${videoDiagData.doctor_diagnostics.bitrate_kbps} kbps` : "—"}</strong></div>
+                            <div>Frame Rate: <strong className="text-zinc-900">{videoDiagData.doctor_diagnostics?.frame_rate != null ? `${videoDiagData.doctor_diagnostics.frame_rate} fps` : "—"}</strong></div>
+                            <div>ICE Candidate: <strong className="text-zinc-900 capitalize">{videoDiagData.doctor_diagnostics?.ice_candidate_pair_type || "—"}</strong></div>
+                            <div>Network: <strong className="text-zinc-900 uppercase">{videoDiagData.doctor_diagnostics?.network_type || "—"}</strong></div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Approved Video Support Actions Toolbar */}
                     <div className="space-y-3 pt-2 border-t border-zinc-100">
@@ -2392,18 +3227,20 @@ function SupportDashboardContent({ user, onLogout }) {
                           <span>Send WebRTC Connectivity Checklist</span>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleVideoAction("end_stalled_session")
-                          }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 text-xs font-semibold rounded-xl hover:bg-amber-100 border border-amber-200 cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-base">
-                            call_end
-                          </span>
-                          <span>Force End Stalled Session</span>
-                        </button>
+                        {videoDiagData.consultation_id && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleVideoAction("end_stalled_session")
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 text-xs font-semibold rounded-xl hover:bg-amber-100 border border-amber-200 cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-base">
+                              call_end
+                            </span>
+                            <span>Force End Stalled Session</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -2422,35 +3259,66 @@ function SupportDashboardContent({ user, onLogout }) {
                       </div>
                     </div>
 
-                    {/* Connection Events Timeline */}
+                    {/* Recorded Session Event Timeline */}
                     <div className="space-y-3 pt-2 border-t border-zinc-100">
                       <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-wider">
-                        Sanitized Connection Event History
+                        Recorded Session Events
                       </h3>
-                      {!videoDiagData.connection_events?.length ? (
+                      {!videoDiagData.session_events?.length &&
+                      !videoDiagData.support_actions?.length ? (
                         <p className="text-xs text-zinc-400 italic">
-                          No connection error logs recorded for this session.
+                          No Diagnostic Data Available — no session events have
+                          been recorded.
                         </p>
                       ) : (
                         <div className="space-y-2 max-h-48 overflow-y-auto">
-                          {videoDiagData.connection_events.map((evt) => (
-                            <div
-                              key={evt.id}
-                              className="p-2.5 bg-zinc-50 rounded-lg border border-zinc-100 text-xs flex justify-between gap-3"
-                            >
-                              <div>
-                                <span className="font-semibold text-zinc-800">
-                                  {evt.action}
+                          {[
+                            ...(videoDiagData.session_events || []).map(
+                              (evt) => ({
+                                id: evt.id,
+                                title: String(evt.event_type).replace(/_/g, " "),
+                                subtitle: `${evt.actor_role || "unknown"} · ${evt.source}${
+                                  evt.details?.state
+                                    ? ` · ${evt.details.state}`
+                                    : evt.details?.request_outcome
+                                      ? ` · ${evt.details.request_outcome}`
+                                      : ""
+                                }`,
+                                at: evt.recorded_at,
+                              }),
+                            ),
+                            ...(videoDiagData.support_actions || []).map(
+                              (act) => ({
+                                id: act.id,
+                                title: act.action,
+                                subtitle: `support · ${act.actor_id}`,
+                                at: act.recorded_at,
+                              }),
+                            ),
+                          ]
+                            .sort(
+                              (a, b) =>
+                                new Date(b.at || 0).getTime() -
+                                new Date(a.at || 0).getTime(),
+                            )
+                            .map((row) => (
+                              <div
+                                key={row.id}
+                                className="p-2.5 bg-zinc-50 rounded-lg border border-zinc-100 text-xs flex justify-between gap-3"
+                              >
+                                <div>
+                                  <span className="font-semibold text-zinc-800 capitalize">
+                                    {row.title}
+                                  </span>
+                                  <p className="text-[10px] text-zinc-500">
+                                    {row.subtitle}
+                                  </p>
+                                </div>
+                                <span className="text-[10px] text-zinc-400 shrink-0">
+                                  {safeFormatDate(row.at)}
                                 </span>
-                                <p className="text-[10px] text-zinc-500">
-                                  Actor: {evt.actor_id}
-                                </p>
                               </div>
-                              <span className="text-[10px] text-zinc-400 shrink-0">
-                                {safeFormatDate(evt.created_at, "time")}
-                              </span>
-                            </div>
-                          ))}
+                            ))}
                         </div>
                       )}
                     </div>
@@ -2458,15 +3326,16 @@ function SupportDashboardContent({ user, onLogout }) {
                 )
               )}
 
-              {/* Live Active Sessions Monitoring List */}
+              {/* Video Session Records List */}
               <div className="bg-white p-6 rounded-2xl border border-zinc-200 shadow-xs space-y-4">
                 <div className="flex justify-between items-center">
                   <div>
                     <h3 className="text-base font-bold text-zinc-900">
-                      Active Consultation Rooms
+                      Recent Consultation Rooms
                     </h3>
                     <p className="text-xs text-zinc-500">
-                      Monitor live WebRTC peer connections across the platform.
+                      Session record status from the consultation workflow.
+                      Inspect a session to see recorded WebRTC evidence.
                     </p>
                   </div>
                   <button
@@ -2474,18 +3343,18 @@ function SupportDashboardContent({ user, onLogout }) {
                     onClick={loadVideoSessions}
                     className="px-4 py-2 bg-[#1A7D67] text-white rounded-xl text-xs font-semibold cursor-pointer"
                   >
-                    Refresh Live Sessions
+                    Refresh Sessions
                   </button>
                 </div>
 
                 <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
                   {videoLoading ? (
                     <div className="p-8 text-center text-zinc-400">
-                      Loading live video rooms…
+                      Loading video session records…
                     </div>
                   ) : videoSessions.length === 0 ? (
                     <div className="p-8 text-center text-zinc-400">
-                      No active consultation rooms at present.
+                      No video session records found.
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
@@ -2494,8 +3363,8 @@ function SupportDashboardContent({ user, onLogout }) {
                           <tr>
                             <th className="px-6 py-3.5">Session ID</th>
                             <th className="px-6 py-3.5">Appointment</th>
-                            <th className="px-6 py-3.5">Status</th>
-                            <th className="px-6 py-3.5">Started At</th>
+                            <th className="px-6 py-3.5">Session Record</th>
+                            <th className="px-6 py-3.5">Last Recorded Event</th>
                             <th className="px-6 py-3.5 text-right">Actions</th>
                           </tr>
                         </thead>
@@ -2507,20 +3376,45 @@ function SupportDashboardContent({ user, onLogout }) {
                               </td>
                               <td className="px-6 py-4 font-mono text-xs text-zinc-600">
                                 {vs.appointment_id || "—"}
+                                {vs.appointment_status && (
+                                  <span className="block font-sans text-[10px] text-zinc-400 capitalize">
+                                    Appointment:{" "}
+                                    {String(vs.appointment_status).replace(
+                                      /_/g,
+                                      " ",
+                                    )}
+                                  </span>
+                                )}
                               </td>
                               <td className="px-6 py-4">
-                                <span
-                                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full capitalize ${
-                                    vs.status === "active"
-                                      ? "bg-green-100 text-green-800"
-                                      : "bg-zinc-100 text-zinc-700"
-                                  }`}
-                                >
-                                  {vs.status}
+                                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full capitalize bg-zinc-100 text-zinc-700">
+                                  {String(vs.status || "unknown").replace(
+                                    /_/g,
+                                    " ",
+                                  )}
                                 </span>
                               </td>
                               <td className="px-6 py-4 text-xs text-zinc-500">
-                                {safeFormatDate(vs.created_at, "time")}
+                                {vs.last_event_at ? (
+                                  <>
+                                    <span className="capitalize">
+                                      {String(vs.last_event_type).replace(
+                                        /_/g,
+                                        " ",
+                                      )}
+                                    </span>
+                                    <span className="block text-[10px] text-zinc-400">
+                                      {safeFormatDate(vs.last_event_at)}
+                                    </span>
+                                    {vs.last_event_stale && (
+                                      <span className="inline-block mt-0.5 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                        Stale
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  "No Diagnostic Data Available"
+                                )}
                               </td>
                               <td className="px-6 py-4 text-right">
                                 <div className="flex justify-end gap-2">
@@ -2528,13 +3422,13 @@ function SupportDashboardContent({ user, onLogout }) {
                                     type="button"
                                     onClick={() => {
                                       setVideoQuery(vs.id);
-                                      loadVideoDiagnostics();
+                                      loadVideoDiagnostics(vs.id);
                                     }}
                                     className="px-3 py-1 bg-blue-50 text-blue-700 text-xs font-semibold rounded-lg hover:bg-blue-100 cursor-pointer"
                                   >
                                     Inspect Diagnostics
                                   </button>
-                                  {vs.status === "active" && (
+                                  {vs.can_end && (
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -2555,6 +3449,210 @@ function SupportDashboardContent({ user, onLogout }) {
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* ========================================================================= */}
+          {/* SCREEN: KNOWLEDGE BASE MANAGEMENT (CHECKPOINT 15)                          */}
+          {/* ========================================================================= */}
+          {activeTab === "knowledge_base" && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              {/* Analytics Summary */}
+              {kbAnalyticsData && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                  <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-zinc-500 uppercase">Total Articles</span>
+                    <p className="text-xl font-bold text-zinc-900 mt-1">{kbAnalyticsData.total_articles || 0}</p>
+                  </div>
+                  <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-zinc-500 uppercase">Published Articles</span>
+                    <p className="text-xl font-bold text-[#1A7D67] mt-1">{kbAnalyticsData.published_articles || 0}</p>
+                  </div>
+                  <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-zinc-500 uppercase">Total Views</span>
+                    <p className="text-xl font-bold text-blue-700 mt-1">{kbAnalyticsData.total_views || 0}</p>
+                  </div>
+                  <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-zinc-500 uppercase">Helpfulness %</span>
+                    <p className="text-xl font-bold text-emerald-700 mt-1">
+                      {kbAnalyticsData.overall_helpfulness_pct != null ? `${kbAnalyticsData.overall_helpfulness_pct}%` : "No feedback yet"}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Toolbar & Filters */}
+              <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
+                <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                  <select
+                    value={kbStatusFilter}
+                    onChange={(e) => setKbStatusFilter(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-xl border border-zinc-300 outline-none bg-white"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="published">Published</option>
+                    <option value="draft">Draft</option>
+                    <option value="under_review">Under Review</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                  <select
+                    value={kbCategoryFilter}
+                    onChange={(e) => setKbCategoryFilter(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-xl border border-zinc-300 outline-none bg-white"
+                  >
+                    <option value="">All Categories</option>
+                    <option value="technical">Technical</option>
+                    <option value="billing">Billing & Finance</option>
+                    <option value="appointment">Appointment</option>
+                    <option value="insurance">Insurance</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateKbModal(true)}
+                  className="px-4 py-2 bg-[#1A7D67] text-white rounded-xl text-xs font-bold hover:bg-[#123D35] transition cursor-pointer"
+                >
+                  + New Article Draft
+                </button>
+              </div>
+
+              {/* Article List Table */}
+              <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden shadow-xs">
+                {adminKbLoading ? (
+                  <div className="p-8 text-center text-zinc-400 text-xs">Loading Knowledge Base articles…</div>
+                ) : adminKbArticles.length === 0 ? (
+                  <div className="p-8 text-center text-zinc-400 text-xs">No Knowledge Base articles match filter.</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#F8FAF9] border-b border-zinc-200 font-bold text-zinc-500 uppercase text-[10px]">
+                        <tr>
+                          <th className="px-5 py-3">Title & Summary</th>
+                          <th className="px-4 py-3">Category</th>
+                          <th className="px-3 py-3">Lang</th>
+                          <th className="px-3 py-3">Status</th>
+                          <th className="px-3 py-3">Version</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {adminKbArticles.map((art) => (
+                          <tr key={art.id} className="hover:bg-zinc-50/50">
+                            <td className="px-5 py-3">
+                              <div className="font-bold text-zinc-900">{art.title}</div>
+                              <div className="text-[11px] text-zinc-500 line-clamp-1">{art.short_description}</div>
+                            </td>
+                            <td className="px-4 py-3 font-semibold capitalize text-zinc-700">{art.category}</td>
+                            <td className="px-3 py-3 font-mono font-bold uppercase text-zinc-600">{art.language}</td>
+                            <td className="px-3 py-3">
+                              <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                art.status === "published" ? "bg-emerald-100 text-emerald-800" :
+                                art.status === "draft" ? "bg-amber-100 text-amber-800" :
+                                art.status === "archived" ? "bg-zinc-100 text-zinc-600" : "bg-purple-100 text-purple-800"
+                              }`}>
+                                {art.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3 font-mono font-bold text-zinc-700">v{art.version || 1}</td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="flex justify-end gap-2">
+                                {art.status !== "published" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePublishKbArticle(art.id)}
+                                    className="px-2.5 py-1 bg-emerald-50 text-emerald-800 rounded-lg font-bold hover:bg-emerald-100 transition cursor-pointer"
+                                  >
+                                    Publish
+                                  </button>
+                                )}
+                                {art.status === "published" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnpublishKbArticle(art.id)}
+                                    className="px-2.5 py-1 bg-zinc-100 text-zinc-700 rounded-lg font-bold hover:bg-zinc-200 transition cursor-pointer"
+                                  >
+                                    Archive
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Create Article Draft Modal */}
+              {showCreateKbModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs">
+                  <div className="w-full max-w-lg bg-white rounded-3xl border border-zinc-200 shadow-2xl p-6 space-y-4 text-xs">
+                    <div className="flex justify-between items-center border-b pb-3">
+                      <h3 className="text-base font-bold text-zinc-900">Create Knowledge Base Article Draft</h3>
+                      <button type="button" onClick={() => setShowCreateKbModal(false)} className="text-zinc-400 hover:text-zinc-700">✕</button>
+                    </div>
+                    <form onSubmit={handleCreateKbArticle} className="space-y-3">
+                      <div>
+                        <label className="block font-bold text-zinc-700 mb-1">Title</label>
+                        <input
+                          type="text" required value={newKbForm.title}
+                          onChange={(e) => setNewKbForm({ ...newKbForm, title: e.target.value })}
+                          className="w-full px-3 py-2 border rounded-xl outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-zinc-700 mb-1">Short Description</label>
+                        <input
+                          type="text" required value={newKbForm.short_description}
+                          onChange={(e) => setNewKbForm({ ...newKbForm, short_description: e.target.value })}
+                          className="w-full px-3 py-2 border rounded-xl outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-zinc-700 mb-1">Content</label>
+                        <textarea
+                          rows={4} required value={newKbForm.content}
+                          onChange={(e) => setNewKbForm({ ...newKbForm, content: e.target.value })}
+                          className="w-full px-3 py-2 border rounded-xl outline-none resize-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-zinc-700 mb-1">Category</label>
+                          <select
+                            value={newKbForm.category}
+                            onChange={(e) => setNewKbForm({ ...newKbForm, category: e.target.value })}
+                            className="w-full px-3 py-2 border rounded-xl bg-white outline-none"
+                          >
+                            <option value="general">General</option>
+                            <option value="technical">Technical</option>
+                            <option value="billing">Billing & Finance</option>
+                            <option value="appointment">Appointment</option>
+                            <option value="insurance">Insurance</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-zinc-700 mb-1">Language</label>
+                          <select
+                            value={newKbForm.language}
+                            onChange={(e) => setNewKbForm({ ...newKbForm, language: e.target.value })}
+                            className="w-full px-3 py-2 border rounded-xl bg-white outline-none"
+                          >
+                            <option value="en">English (en)</option>
+                            <option value="hi">हिंदी (hi)</option>
+                            <option value="kn">ಕನ್ನಡ (kn)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-3 pt-2 border-t">
+                        <button type="button" onClick={() => setShowCreateKbModal(false)} className="px-4 py-2 border rounded-xl font-bold">Cancel</button>
+                        <button type="submit" className="px-4 py-2 bg-[#1A7D67] text-white rounded-xl font-bold">Save Draft</button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -2755,6 +3853,11 @@ function SupportDashboardContent({ user, onLogout }) {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                          {!can("can_manage_escalations") ? (
+                            <span className="px-3 py-1.5 text-xs font-bold rounded-lg border border-purple-300 bg-purple-50 text-purple-900">
+                              {selectedEscalation.status}
+                            </span>
+                          ) : (
                           <select
                             value={selectedEscalation.status}
                             onChange={(e) =>
@@ -2790,6 +3893,7 @@ function SupportDashboardContent({ user, onLogout }) {
                               </option>
                             ))}
                           </select>
+                          )}
                         </div>
                       </div>
 
@@ -2815,7 +3919,8 @@ function SupportDashboardContent({ user, onLogout }) {
                       </div>
 
                       {/* Action Toolbar for Destination Team / Lead */}
-                      {selectedEscalation.status !== "RESOLVED" && (
+                      {selectedEscalation.status !== "RESOLVED" &&
+                        can("can_manage_escalations") && (
                         <div className="space-y-3 pt-2 border-t border-zinc-100">
                           <h4 className="text-xs font-bold text-zinc-500 uppercase tracking-wider">
                             Escalation Management Actions
@@ -3090,23 +4195,60 @@ function SupportDashboardContent({ user, onLogout }) {
           {/* ========================================================================= */}
           {activeTab === "tickets" && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs flex flex-col sm:flex-row gap-3 items-center justify-between">
-                <div className="flex gap-3 w-full sm:w-auto">
+              <div className="bg-white p-4 rounded-2xl border border-zinc-200 shadow-xs space-y-3">
+                {/* Top Row: Search input & Create button */}
+                <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
+                  <div className="relative flex-1 w-full">
+                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 text-lg">
+                      search
+                    </span>
+                    <input
+                      type="text"
+                      value={ticketSearchQuery}
+                      onChange={(e) => {
+                        setTicketSearchQuery(e.target.value);
+                        setTicketPage(1);
+                      }}
+                      placeholder="Search tickets by ID, subject, requester, email, appointment or payment ID..."
+                      className="w-full pl-9 pr-4 py-2.5 bg-zinc-50 rounded-xl border border-zinc-200 text-xs text-zinc-800 outline-none focus:border-[#176354] focus:bg-white transition"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateTicketModal(true)}
+                    className="px-4 py-2.5 bg-[#1A7D67] hover:bg-[#123D35] text-white rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+                  >
+                    + New Support Ticket
+                  </button>
+                </div>
+
+                {/* Bottom Row: Combinable Filters & Reset */}
+                <div className="flex flex-wrap items-center gap-2.5 text-xs pt-1 border-t border-zinc-100">
                   <select
                     value={ticketStatus}
-                    onChange={(e) => setTicketStatus(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-xl border border-zinc-300 outline-none"
+                    onChange={(e) => {
+                      setTicketStatus(e.target.value);
+                      setTicketPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-[#176354]"
                   >
                     <option value="">All Statuses</option>
                     <option value="open">Open</option>
                     <option value="in_progress">In Progress</option>
+                    <option value="waiting_for_user">Waiting for User</option>
+                    <option value="waiting_for_internal_team">Waiting for Internal Team</option>
                     <option value="resolved">Resolved</option>
                     <option value="closed">Closed</option>
+                    <option value="reopened">Reopened</option>
                   </select>
+
                   <select
                     value={ticketPriority}
-                    onChange={(e) => setTicketPriority(e.target.value)}
-                    className="px-3 py-2 text-sm rounded-xl border border-zinc-300 outline-none"
+                    onChange={(e) => {
+                      setTicketPriority(e.target.value);
+                      setTicketPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-[#176354]"
                   >
                     <option value="">All Priorities</option>
                     <option value="urgent">Urgent</option>
@@ -3114,14 +4256,94 @@ function SupportDashboardContent({ user, onLogout }) {
                     <option value="medium">Medium</option>
                     <option value="low">Low</option>
                   </select>
+
+                  <select
+                    value={ticketCategoryFilter}
+                    onChange={(e) => {
+                      setTicketCategoryFilter(e.target.value);
+                      setTicketPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-[#176354]"
+                  >
+                    <option value="">All Categories</option>
+                    <option value="billing">Billing</option>
+                    <option value="technical">Technical</option>
+                    <option value="appointment">Appointment</option>
+                    <option value="account_access">Account Access</option>
+                    <option value="clinical">Clinical</option>
+                    <option value="general">General</option>
+                  </select>
+
+                  <select
+                    aria-label="Department"
+                    value={ticketDepartment}
+                    onChange={(e) => {
+                      setTicketDepartment(e.target.value);
+                      setTicketPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-[#176354]"
+                  >
+                    <option value="">
+                      {access?.role === "support"
+                        ? "My Departments"
+                        : "All Departments"}
+                    </option>
+                    {(access?.departments || []).map((dept) => (
+                      <option key={dept.id} value={dept.id}>
+                        {dept.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={ticketSLAFilter}
+                    onChange={(e) => {
+                      setTicketSLAFilter(e.target.value);
+                      setTicketPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-700 outline-none focus:border-[#176354]"
+                  >
+                    <option value="">All SLA States</option>
+                    <option value="within_sla">Within SLA</option>
+                    <option value="at_risk">At Risk</option>
+                    <option value="breached">Breached</option>
+                    <option value="paused">Paused</option>
+                    <option value="completed">Completed</option>
+                    <option value="not_configured">Not Configured</option>
+                  </select>
+
+                  <label className="flex items-center gap-1.5 text-xs text-zinc-600 font-medium px-2 py-1 bg-zinc-50 border border-zinc-200 rounded-xl cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ticketUnassignedFilter}
+                      onChange={(e) => {
+                        setTicketUnassignedFilter(e.target.checked);
+                        setTicketPage(1);
+                      }}
+                      className="rounded border-zinc-300 text-[#176354] focus:ring-[#176354]"
+                    />
+                    Unassigned Only
+                  </label>
+
+                  {(ticketSearchQuery || ticketStatus || ticketPriority || ticketCategoryFilter || ticketDepartment || ticketSLAFilter || ticketUnassignedFilter) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTicketSearchQuery("");
+                        setTicketStatus("");
+                        setTicketPriority("");
+                        setTicketCategoryFilter("");
+                        setTicketDepartment("");
+                        setTicketSLAFilter("");
+                        setTicketUnassignedFilter(false);
+                        setTicketPage(1);
+                      }}
+                      className="text-xs font-semibold text-red-600 hover:text-red-700 px-2 py-1 rounded-lg hover:bg-red-50 transition cursor-pointer"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateTicketModal(true)}
-                  className="px-4 py-2 bg-[#1A7D67] text-white rounded-xl text-xs font-semibold cursor-pointer"
-                >
-                  + New Support Ticket
-                </button>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -3154,16 +4376,24 @@ function SupportDashboardContent({ user, onLogout }) {
                             {t.sla && (
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                                  t.sla.status === "breached"
-                                    ? "bg-red-100 text-red-700 border border-red-200"
-                                    : t.sla.status === "near_breach"
-                                      ? "bg-amber-100 text-amber-800 border border-amber-200"
-                                      : t.sla.status === "met"
-                                        ? "bg-green-100 text-green-800"
-                                        : "bg-blue-50 text-blue-700"
+                                  !t.sla.is_configured || t.sla.status === "not_configured"
+                                    ? "bg-zinc-100 text-zinc-600 border border-zinc-200"
+                                    : t.sla.is_paused
+                                      ? "bg-purple-100 text-purple-800 border border-purple-200"
+                                      : t.sla.status === "breached" || t.sla.status === "completed_breached"
+                                        ? "bg-red-100 text-red-700 border border-red-200"
+                                        : t.sla.status === "at_risk" || t.sla.status === "near_breach"
+                                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                          : t.sla.status === "completed" || t.sla.status === "met"
+                                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                            : "bg-teal-50 text-teal-800 border border-teal-200"
                                 }`}
                               >
-                                SLA: {t.sla.status.replace("_", " ")}
+                                {!t.sla.is_configured || t.sla.status === "not_configured"
+                                  ? "SLA: Not Configured"
+                                  : t.sla.is_paused
+                                    ? "SLA Paused"
+                                    : `SLA: ${t.sla.status.replace("_", " ")}`}
                               </span>
                             )}
                             <span
@@ -3183,11 +4413,46 @@ function SupportDashboardContent({ user, onLogout }) {
                         <div className="flex items-center justify-between text-xs text-zinc-500 mt-2">
                           <span className="capitalize font-semibold text-zinc-700">
                             {t.status?.replace("_", " ")}
+                            {t.department_name && (
+                              <span className="ml-2 normal-case text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF6F3] text-[#155f50]">
+                                {t.department_name}
+                              </span>
+                            )}
                           </span>
                           <span>{safeFormatDate(t.created_at, "date")}</span>
                         </div>
                       </div>
                     ))
+                  )}
+
+                  {/* Server-Side Pagination Controls */}
+                  {ticketTotalCount > 0 && (
+                    <div className="pt-3 mt-3 border-t border-zinc-100 flex items-center justify-between text-xs text-zinc-500">
+                      <span>
+                        Showing {((ticketPage - 1) * ticketPageSize) + 1}-{Math.min(ticketPage * ticketPageSize, ticketTotalCount)} of {ticketTotalCount}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={ticketPage <= 1}
+                          onClick={() => setTicketPage((prev) => Math.max(1, prev - 1))}
+                          className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 font-semibold disabled:opacity-40 transition cursor-pointer"
+                        >
+                          Prev
+                        </button>
+                        <span className="font-bold text-zinc-700">
+                          {ticketPage} / {ticketTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={ticketPage >= ticketTotalPages}
+                          onClick={() => setTicketPage((prev) => Math.min(ticketTotalPages, prev + 1))}
+                          className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 font-semibold disabled:opacity-40 transition cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
 
@@ -3204,8 +4469,8 @@ function SupportDashboardContent({ user, onLogout }) {
                     </div>
                   ) : (
                     <div className="space-y-6">
-                      <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-4 border-b border-zinc-100">
-                        <div>
+                      <div className="flex flex-col 2xl:flex-row justify-between items-start gap-4 pb-4 border-b border-zinc-100">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2 mb-1">
                             <span className="font-mono text-xs font-bold text-[#1A7D67]">
                               {selectedTicket.id}
@@ -3213,24 +4478,35 @@ function SupportDashboardContent({ user, onLogout }) {
                             <span className="text-xs bg-zinc-100 text-zinc-700 px-2.5 py-0.5 rounded-full font-semibold uppercase">
                               {selectedTicket.category?.replace("_", " ")}
                             </span>
+                            {selectedTicket.department_name && (
+                              <span className="text-xs bg-[#EEF6F3] text-[#155f50] px-2.5 py-0.5 rounded-full font-semibold">
+                                {selectedTicket.department_name} Department
+                              </span>
+                            )}
                             <span className="text-xs bg-purple-100 text-purple-800 px-2.5 py-0.5 rounded-full font-semibold uppercase">
                               {selectedTicket.user_type || "patient"}
                             </span>
                             {selectedTicket.sla && (
                               <span
                                 className={`text-xs font-bold px-2.5 py-0.5 rounded-full uppercase ${
-                                  selectedTicket.sla.status === "breached"
-                                    ? "bg-red-100 text-red-700 border border-red-200"
-                                    : selectedTicket.sla.status ===
-                                        "near_breach"
-                                      ? "bg-amber-100 text-amber-800 border border-amber-200"
-                                      : selectedTicket.sla.status === "met"
-                                        ? "bg-green-100 text-green-800"
-                                        : "bg-blue-100 text-blue-800"
+                                  !selectedTicket.sla.is_configured || selectedTicket.sla.status === "not_configured"
+                                    ? "bg-zinc-100 text-zinc-600 border border-zinc-200"
+                                    : selectedTicket.sla.is_paused
+                                      ? "bg-purple-100 text-purple-800 border border-purple-200"
+                                      : selectedTicket.sla.status === "breached" || selectedTicket.sla.status === "completed_breached"
+                                        ? "bg-red-100 text-red-700 border border-red-200"
+                                        : selectedTicket.sla.status === "at_risk" || selectedTicket.sla.status === "near_breach"
+                                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                          : selectedTicket.sla.status === "completed" || selectedTicket.sla.status === "met"
+                                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                            : "bg-teal-100 text-teal-800 border border-teal-200"
                                 }`}
                               >
-                                SLA ({selectedTicket.sla.hours_target}h):{" "}
-                                {selectedTicket.sla.status.replace("_", " ")}
+                                {!selectedTicket.sla.is_configured || selectedTicket.sla.status === "not_configured"
+                                  ? "SLA: Not Configured"
+                                  : selectedTicket.sla.is_paused
+                                    ? `SLA Paused${selectedTicket.sla.pause_reason ? `: ${selectedTicket.sla.pause_reason}` : ""}`
+                                    : `SLA (${selectedTicket.sla.hours_target || "N/A"}h): ${selectedTicket.sla.status.replace("_", " ")}`}
                               </span>
                             )}
                             {selectedTicket.escalated_to && (
@@ -3278,41 +4554,147 @@ function SupportDashboardContent({ user, onLogout }) {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                          {!can("can_assign") ? (
+                            <span className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#1A7D67]/30 bg-[#EEF6F3] text-xs font-bold text-[#155f50]">
+                              Assigned To
+                              <span className="font-semibold text-zinc-800">
+                                {selectedTicket.assigned_to_name ||
+                                  (selectedTicket.assigned_to ===
+                                  access?.user_id
+                                    ? "You"
+                                    : "Unassigned")}
+                              </span>
+                            </span>
+                          ) : (
                           <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#1A7D67]/30 bg-[#EEF6F3] text-xs font-bold text-[#155f50]">
                             <span>Assigned To</span>
                             <select
                               aria-label="Assigned To"
                               value={selectedTicket.assigned_to || ""}
-                              disabled={supportAgentsLoading}
+                              disabled={supportAgentsLoading || recommendedLoading}
                               onChange={(e) =>
                                 handleUpdateTicket({
                                   assigned_to: e.target.value,
                                 })
                               }
-                              className="bg-transparent outline-none font-semibold text-zinc-800 disabled:opacity-60"
+                              className="bg-transparent outline-none font-semibold text-zinc-800 disabled:opacity-60 max-w-xs"
                             >
                               <option value="">Unassigned</option>
-                              {selectedTicket.assigned_to &&
-                                !supportAgents.some(
-                                  (agent) =>
-                                    agent.id === selectedTicket.assigned_to,
-                                ) && (
-                                  <option
-                                    value={selectedTicket.assigned_to}
-                                    disabled
-                                  >
-                                    {selectedTicket.assigned_to_name ||
-                                      "Inactive support agent"}
-                                  </option>
-                                )}
-                              {supportAgents.map((agent) => (
-                                <option key={agent.id} value={agent.id}>
-                                  {agent.full_name}
-                                  {agent.email ? ` (${agent.email})` : ""}
-                                </option>
-                              ))}
+                              {(() => {
+                                const recItems =
+                                  recommendedAgents?.ticket_id === selectedTicket.id
+                                    ? recommendedAgents.items || []
+                                    : [];
+                                const candidateList =
+                                  recItems.length > 0
+                                    ? recItems
+                                    : supportAgents.filter(
+                                        (agent) =>
+                                          !selectedTicket.department_id ||
+                                          agent.department_ids?.includes(
+                                            selectedTicket.department_id,
+                                          ),
+                                      );
+                                const hasCurrent =
+                                  selectedTicket.assigned_to &&
+                                  candidateList.some(
+                                    (a) => a.id === selectedTicket.assigned_to,
+                                  );
+                                return (
+                                  <>
+                                    {selectedTicket.assigned_to && !hasCurrent && (
+                                      <option
+                                        value={selectedTicket.assigned_to}
+                                        disabled
+                                      >
+                                        {selectedTicket.assigned_to_name ||
+                                          "Inactive support agent"}
+                                      </option>
+                                    )}
+                                    {candidateList.map((agent) => {
+                                      const activeCount =
+                                        agent.active_ticket_count ??
+                                        agent.open_assigned_tickets ??
+                                        0;
+                                      const capText =
+                                        agent.configured_capacity != null
+                                          ? `${activeCount}/${agent.configured_capacity} (${agent.remaining_capacity} left)`
+                                          : `${activeCount} active`;
+                                      const eligible =
+                                        agent.eligible_for_assignment ??
+                                        (agent.active !== false &&
+                                          agent.availability_status === "available" &&
+                                          agent.is_online !== false &&
+                                          !agent.is_overloaded);
+                                      const statusTag = !eligible
+                                        ? ` [${agent.ineligible_code?.replace(/_/g, " ") || "Ineligible"}]`
+                                        : "";
+                                      return (
+                                        <option
+                                          key={agent.id}
+                                          value={agent.id}
+                                          disabled={
+                                            !eligible &&
+                                            agent.id !== selectedTicket.assigned_to
+                                          }
+                                          title={
+                                            agent.ineligible_reason ||
+                                            agent.recommendation_reason ||
+                                            agent.email ||
+                                            undefined
+                                          }
+                                        >
+                                          {agent.recommended ? "★ Recommended: " : ""}
+                                          {agent.full_name}
+                                          {agent.role === "support_supervisor"
+                                            ? " · Supervisor"
+                                            : ""}
+                                          {` — ${agent.availability_label || "Available"} · ${agent.is_online === false ? "Offline" : "Online"} · ${capText}${statusTag}`}
+                                        </option>
+                                      );
+                                    })}
+                                  </>
+                                );
+                              })()}
                             </select>
                           </label>
+                          )}
+                          {can("can_transfer_department") && (
+                            <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white text-xs font-bold text-zinc-600">
+                              <span>Department</span>
+                              <select
+                                aria-label="Transfer Department"
+                                value={selectedTicket.department_id || ""}
+                                onChange={(e) => {
+                                  const target = e.target.value;
+                                  const name = access?.transfer_departments?.find(
+                                    (d) => d.id === target,
+                                  )?.name;
+                                  if (
+                                    target &&
+                                    target !== selectedTicket.department_id &&
+                                    window.confirm(
+                                      `Transfer ticket ${selectedTicket.id} to the ${name} department?`,
+                                    )
+                                  ) {
+                                    handleUpdateTicket({ department_id: target });
+                                  }
+                                }}
+                                className="bg-transparent outline-none font-semibold text-zinc-800"
+                              >
+                                {!selectedTicket.department_id && (
+                                  <option value="">Unrouted</option>
+                                )}
+                                {(access?.transfer_departments || []).map(
+                                  (dept) => (
+                                    <option key={dept.id} value={dept.id}>
+                                      {dept.name}
+                                    </option>
+                                  ),
+                                )}
+                              </select>
+                            </label>
+                          )}
                           <select
                             value={
                               selectedTicket.status?.toLowerCase() || "open"
@@ -3379,6 +4761,48 @@ function SupportDashboardContent({ user, onLogout }) {
                         </div>
                       </div>
 
+                      {can("can_assign") &&
+                        !["resolved", "closed"].includes(
+                          (selectedTicket.status || "").toLowerCase(),
+                        ) &&
+                        recommendedAgents?.ticket_id === selectedTicket.id && (
+                          <div
+                            data-testid="ticket-recommendation-banner"
+                            className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                              recommendedAgents.recommended_agent
+                                ? "bg-[#EEF6F3] border-[#1A7D67]/25 text-[#155f50]"
+                                : "bg-amber-50 border-amber-200 text-amber-800"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="material-symbols-outlined text-base">
+                                {recommendedAgents.recommended_agent
+                                  ? "recommend"
+                                  : "hourglass_empty"}
+                              </span>
+                              <span className="font-semibold">
+                                {recommendedAgents.message}
+                              </span>
+                            </div>
+                            {recommendedAgents.recommended_agent_id &&
+                              recommendedAgents.recommended_agent_id !==
+                                selectedTicket.assigned_to && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateTicket({
+                                      assigned_to:
+                                        recommendedAgents.recommended_agent_id,
+                                    })
+                                  }
+                                  className="px-3 py-1.5 rounded-lg bg-[#1A7D67] text-white font-bold hover:bg-[#155f50] transition cursor-pointer"
+                                >
+                                  Assign Recommended
+                                </button>
+                              )}
+                          </div>
+                        )}
+
                       <div>
                         <h4 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1">
                           Issue Description
@@ -3395,13 +4819,13 @@ function SupportDashboardContent({ user, onLogout }) {
                             <span className="material-symbols-outlined text-sm">
                               attach_file
                             </span>
-                            Secure Attachments (PDF, Images, Logs ≤10MB)
+                            Secure Attachments (PDF, PNG, JPEG, WEBP, Text ≤10MB)
                           </h4>
                           <label className="px-3 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-lg transition cursor-pointer">
                             <span>+ Upload Attachment</span>
                             <input
                               type="file"
-                              accept=".pdf,.png,.jpg,.jpeg,.txt,.log,.csv,.json"
+                              accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
                               className="hidden"
                               onChange={async (e) => {
                                 const file = e.target.files?.[0];
@@ -3554,7 +4978,7 @@ function SupportDashboardContent({ user, onLogout }) {
                         <h4 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
                           Internal Support Staff Notes
                         </h4>
-                        {selectedTicket.notes?.length === 0 ? (
+                        {!selectedTicket.notes?.length ? (
                           <p className="text-xs text-zinc-400 italic">
                             No notes added yet.
                           </p>
@@ -3659,17 +5083,34 @@ function SupportDashboardContent({ user, onLogout }) {
               {actionType === "reschedule" && (
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    New Date & Time
+                    New Date & Time ({bookingDiagData?.clinic_timezone || "clinic timezone"})
                   </label>
                   <input
                     type="datetime-local"
                     required
                     value={rescheduleDate}
-                    onChange={(e) => setRescheduleDate(e.target.value)}
+                    onChange={(e) => {
+                      setRescheduleDate(e.target.value);
+                      setRescheduleSlotId("");
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 text-sm outline-none focus:border-[#1A7D67]"
                   />
                 </div>
               )}
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Linked Support Ticket ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={actionTicketId}
+                  onChange={(e) => setActionTicketId(e.target.value)}
+                  placeholder="SUP-123456"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 text-sm outline-none focus:border-[#1A7D67]"
+                />
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 mb-1">
@@ -3709,7 +5150,7 @@ function SupportDashboardContent({ user, onLogout }) {
         </div>
       )}
 
-      {/* Payment Refund Confirmation Modal */}
+      {/* Payment Refund Request Modal */}
       {refundModalPayment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-zinc-200 space-y-4">
@@ -3720,7 +5161,7 @@ function SupportDashboardContent({ user, onLogout }) {
                   currency_rupee
                 </span>
                 <h3 className="text-base font-bold text-zinc-900">
-                  Confirm Payment Refund
+                  Submit Refund Request
                 </h3>
               </div>
               <button
@@ -3742,9 +5183,8 @@ function SupportDashboardContent({ user, onLogout }) {
                   Financial Transaction Warning
                 </p>
                 <p className="mt-0.5 text-amber-800 text-[11px] leading-tight">
-                  Refund authorization initiates an immediate payment gateway
-                  reversal. Once confirmed, this financial transaction cannot be
-                  undone.
+                  This creates a request for Supervisor or Finance review. It
+                  does not execute or confirm a payment refund.
                 </p>
               </div>
             </div>
@@ -3766,13 +5206,31 @@ function SupportDashboardContent({ user, onLogout }) {
                 </p>
                 <p className="font-bold text-purple-700 text-sm">
                   ₹
-                  {(refundModalPayment.amount || 55000).toLocaleString("en-IN")}
+                  {Number.isInteger(refundModalPayment.amount_paise)
+                    ? (refundModalPayment.amount_paise / 100).toLocaleString("en-IN", {
+                        minimumFractionDigits: 2,
+                      })
+                    : "Unavailable"}
                 </p>
               </div>
             </div>
 
             {/* Refund Reason Form */}
             <form onSubmit={handleRefundSubmit} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">
+                  Requested amount (INR)
+                </label>
+                <input
+                  required
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={refundAmount}
+                  onChange={(e) => setRefundAmount(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 text-xs text-zinc-800 outline-none focus:border-purple-700 focus:ring-2 focus:ring-purple-100 transition"
+                />
+              </div>
               <div>
                 <label className="block text-xs font-bold text-zinc-700 mb-1">
                   Mandatory Refund Reason{" "}
@@ -3783,7 +5241,7 @@ function SupportDashboardContent({ user, onLogout }) {
                   rows={3}
                   value={refundReason}
                   onChange={(e) => setRefundReason(e.target.value)}
-                  placeholder="Specify mandatory refund authorization reason…"
+                  placeholder="Explain why this refund is requested…"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 text-xs text-zinc-800 outline-none focus:border-purple-700 focus:ring-2 focus:ring-purple-100 transition"
                 />
               </div>
@@ -3802,7 +5260,7 @@ function SupportDashboardContent({ user, onLogout }) {
                   disabled={!refundReason.trim()}
                   className="px-5 py-2 text-xs font-bold text-white bg-purple-700 hover:bg-purple-800 rounded-xl transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
                 >
-                  Confirm Refund
+                  Submit for Approval
                 </button>
               </div>
             </form>

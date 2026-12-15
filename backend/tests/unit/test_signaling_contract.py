@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from teleconsult.modules.consultation.signaling import _load_context, sio
 from teleconsult.modules.consultation import signaling
+from teleconsult.modules.consultation.signaling import _load_context, sio
 
 
 def test_socketio_signaling_contract_is_registered():
@@ -44,10 +44,23 @@ async def test_mobile_room_credential_is_scoped_to_an_admitted_appointment(monke
             return video
         return None
 
+    patient_user = {
+        "id": "patient-account-1",
+        "tenant_id": "tenant-1",
+        "role": "patient",
+        "active": True,
+    }
+
+    async def find_user(query):
+        if patient_user and query == {"tenant_id": patient_user["tenant_id"], "id": patient_user["id"]}:
+            return patient_user
+        return None
+
     appointments = AsyncMock()
     appointments.find_one.return_value = {"status": "checked_in"}
     db = {
         "video_sessions": SimpleNamespace(find_one=find_room),
+        "users": SimpleNamespace(find_one=find_user),
         "appointments": appointments,
     }
     monkeypatch.setattr(signaling, "mongo_database", SimpleNamespace(enabled=True, database=lambda: db))
@@ -59,6 +72,21 @@ async def test_mobile_room_credential_is_scoped_to_an_admitted_appointment(monke
 
     with pytest.raises(ValueError, match="invalid or expired"):
         await _load_context({}, {"mobileRoomToken": token, "appointmentId": "visit-2"})
+
+    # The account behind a mobile credential must exist and be in good standing.
+    patient_user["active"] = False
+    with pytest.raises(ValueError, match="deactivated or restricted"):
+        await _load_context({}, {"mobileRoomToken": token, "appointmentId": "visit-1"})
+    patient_user["active"] = True
+    patient_user["restricted_until"] = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    with pytest.raises(ValueError, match="deactivated or restricted"):
+        await _load_context({}, {"mobileRoomToken": token, "appointmentId": "visit-1"})
+    patient_user.pop("restricted_until")
+    patient_user["id"] = "someone-else"
+    with pytest.raises(ValueError, match="user was not found"):
+        await _load_context({}, {"mobileRoomToken": token, "appointmentId": "visit-1"})
+    patient_user["id"] = "patient-account-1"
+
     video["mobile_room_token_expires_at"] = datetime.now(UTC).isoformat()
     with pytest.raises(ValueError, match="invalid or expired"):
         await _load_context({}, {"mobileRoomToken": token, "appointmentId": "visit-1"})

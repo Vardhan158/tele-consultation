@@ -65,7 +65,7 @@ def _mock_db(tickets_docs: list[dict] | None = None):
         "users": users_col,
         "patients": patients_col,
         "doctors": doctors_col,
-        "escalations": escalations_col,
+        "support_escalations": escalations_col,
         "support_ticket_events": events_col,
         "audit_logs": audit_col,
         "notifications": notif_col,

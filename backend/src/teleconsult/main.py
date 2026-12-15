@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ from teleconsult.kernel.observability.logging import (
 )
 from teleconsult.kernel.tenancy.context import set_tenant
 from teleconsult.modules.admin.routes import router as admin_router
+from teleconsult.modules.admin.secops_dashboard_routes import router as secops_dashboard_router
 from teleconsult.modules.admin.support_dashboard_routes import router as support_dashboard_router
 from teleconsult.modules.audit.routes import router as audit_router
 from teleconsult.modules.consent.routes import router as consent_router
@@ -28,17 +30,20 @@ from teleconsult.modules.consultation.doctor_routes import router as doctor_port
 from teleconsult.modules.consultation.routes import router as consultation_router
 from teleconsult.modules.consultation.signaling import socket_app
 from teleconsult.modules.consultation.video_routes import router as video_router
+from teleconsult.modules.contact.routes import router as contact_router
 from teleconsult.modules.directory.routes import router as directory_router
 from teleconsult.modules.identity.auth_routes import router as auth_router
 from teleconsult.modules.identity.doctor_routes import router as doctor_router
 from teleconsult.modules.identity.routes import router as identity_router
 from teleconsult.modules.identity.settings_routes import router as settings_router
+from teleconsult.modules.insurance.routes import router as insurance_router
+from teleconsult.modules.newsletter.routes import router as newsletter_router
+from teleconsult.modules.notifications.admin_routes import (
+    router as clinic_admin_notifications_router,
+)
+from teleconsult.modules.notifications.doctor_routes import router as doctor_notifications_router
 from teleconsult.modules.notifications.patient_routes import router as notification_router
 from teleconsult.modules.notifications.routes import router as notifications_router
-from teleconsult.modules.notifications.admin_routes import router as clinic_admin_notifications_router
-from teleconsult.modules.newsletter.routes import router as newsletter_router
-from teleconsult.modules.notifications.doctor_routes import router as doctor_notifications_router
-from teleconsult.modules.contact.routes import router as contact_router
 from teleconsult.modules.patient_portal.routes import public_router as public_patient_router
 from teleconsult.modules.patient_portal.routes import router as patient_router
 from teleconsult.modules.payments.patient_routes import router as payment_router
@@ -53,9 +58,6 @@ from teleconsult.modules.support_access.patient_routes import router as support_
 from teleconsult.modules.support_access.routes import router as support_access_router
 from teleconsult.modules.tenancy.clinic_admin_routes import router as clinic_admin_router
 from teleconsult.modules.tenancy.routes import router as tenancy_router
-from teleconsult.modules.admin.support_dashboard_routes import router as support_dashboard_router
-from teleconsult.modules.admin.secops_dashboard_routes import router as secops_dashboard_router
-from teleconsult.modules.insurance.routes import router as insurance_router
 
 # Routes that are intentionally unauthenticated. Keep this list tiny and reviewed.
 PUBLIC_PATHS = frozenset({
@@ -67,7 +69,7 @@ PUBLIC_PATHS = frozenset({
     "/api/v1/auth/recovery", "/api/v1/auth/recovery/reset", "/api/v1/auth/me",
     "/api/v1/auth/logout", "/api/v1/patient/payments/webhook",
     "/api/v1/patient/doctors", "/api/v1/patient/doctors/{doctor_id}/availability",
-    "/doctor/register", "/contact/inquiries",
+    "/doctor/register", "/contact/inquiries", "/video-consultation",
 })
 
 
@@ -81,13 +83,40 @@ def create_app() -> FastAPI:
         get_settings().validate_production_configuration()
 
         await mongo_database.connect()
+        sla_worker_task = None
+        outbox_worker_task = None
+        outage_worker_task = None
         if mongo_database.enabled:
             await ensure_schema()
             import logging
             logging.getLogger("uvicorn").info("MongoDB Atlas schema & clinic credentials seeded successfully on server startup.")
+            from teleconsult.services.support_events import process_pending_outbox_events
+            from teleconsult.workers.outage_detector_worker import start_outage_detector_worker
+            from teleconsult.workers.sla_worker import start_sla_background_worker
+
+            async def _background_outbox_loop():
+                while True:
+                    try:
+                        await asyncio.sleep(5.0)
+                        if mongo_database.enabled:
+                            await process_pending_outbox_events(mongo_database.database())
+                    except asyncio.CancelledError:
+                        break
+                    except Exception:
+                        pass
+
+            sla_worker_task = asyncio.create_task(start_sla_background_worker(poll_interval_seconds=5.0))
+            outbox_worker_task = asyncio.create_task(_background_outbox_loop())
+            outage_worker_task = asyncio.create_task(start_outage_detector_worker(poll_interval_seconds=10.0))
         try:
             yield
         finally:
+            if sla_worker_task:
+                sla_worker_task.cancel()
+            if outbox_worker_task:
+                outbox_worker_task.cancel()
+            if outage_worker_task:
+                outage_worker_task.cancel()
             await mongo_database.close()
 
     app = FastAPI(title="Teleconsult API", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -213,7 +242,7 @@ def create_app() -> FastAPI:
     app.include_router(public_patient_router, prefix="/api/v1")
     for versioned_router in (
         auth_router, settings_router, patient_router, payment_router, notification_router,
-        video_router, records_router, clinical_router, support_router,
+        notifications_router, video_router, records_router, clinical_router, support_router,
     ):
         app.include_router(versioned_router, prefix="/api/v1",
             generate_unique_id_function=lambda route: f"v1_{route.name}_{route.path.replace('/', '_')}")

@@ -364,8 +364,8 @@ export default function VideoConsultationScreen({ onNavigate }) {
                         <p className="text-xs font-medium text-[#F0F5F7]">
                           {patientName} · View Ready
                         </p>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-300 font-mono">
-                          HD 1080p · Encrypted Stream
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-white/80 font-mono">
+                          Camera preview not started
                         </span>
                       </div>
                     )}

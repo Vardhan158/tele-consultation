@@ -34,6 +34,7 @@ import DoctorConsultationScreen from "./components/screens/DoctorConsultationScr
 import DoctorNotificationsScreen from "./components/screens/DoctorNotificationsScreen";
 import ClinicAdminDashboard from "./components/admin/ClinicAdminDashboard";
 import SupportDashboardScreen from "./components/support/SupportDashboardScreen";
+import RefundApprovalDashboard from "./components/support/RefundApprovalDashboard";
 import SecOpsDashboardScreen from "./components/secops/SecOpsDashboardScreen";
 
 const PATH_TO_TAB = {
@@ -255,7 +256,10 @@ function AppContent() {
               navigate("/login", { replace: true });
             } else if (res.role === "clinic_admin") {
               navigate("/clinic/overview", { replace: true });
-            } else if (res.role === "support") {
+            } else if (
+              res.role === "support" ||
+              res.role === "support_supervisor"
+            ) {
               navigate("/support", { replace: true });
             } else if (res.role === "doctor") {
               navigate("/doctor/dashboard", { replace: true });
@@ -289,8 +293,14 @@ function AppContent() {
   const isDoctor = patient?.role === "doctor";
 
   // Support Agent Dashboard View (Support Staff only; never redirect Patient, Doctor, or Clinic Admin)
-  if (patient?.role === "support") {
+  // Support agents and supervisors share the support workspace; the backend
+  // decides which departments, modules and actions each role may use.
+  if (patient?.role === "support" || patient?.role === "support_supervisor") {
     return <SupportDashboardScreen user={patient} onLogout={signOut} />;
+  }
+  // Refund approval is a separate finance role; it is never implied by support supervision.
+  if (["refund_supervisor", "supervisor", "finance"].includes(patient?.role)) {
+    return <RefundApprovalDashboard user={patient} onLogout={signOut} />;
   }
 
   // Prevent clinician dashboard access until clinic approval is completed

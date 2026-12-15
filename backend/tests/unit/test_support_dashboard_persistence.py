@@ -16,6 +16,21 @@ from teleconsult.modules.admin.support_dashboard_routes import (
 )
 
 
+SUPERVISOR = MongoPrincipal(
+    user_id="manager-1", tenant_id="tenant-1", role="support_supervisor",
+    department_ids=("dept-general",), modules=frozenset({"tickets", "escalations"}),
+)
+
+
+def _in_scope(monkeypatch) -> None:
+    """Department scoping has dedicated tests; these tests cover persistence and state rules."""
+    monkeypatch.setattr(support_dashboard_routes.rbac, "ticket_in_scope", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        support_dashboard_routes.rbac, "effective_ticket_department",
+        AsyncMock(return_value={"id": "dept-general", "name": "General"}),
+    )
+
+
 def test_sla_accepts_naive_mongodb_datetime() -> None:
     mongo_timestamp = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=5)
 
@@ -87,8 +102,16 @@ async def test_reassignment_persists_and_records_ticket_and_audit_history(monkey
         "assigned_to": "agent-2",
         "assigned_to_name": "Agent Two",
     }
+    class _AsyncCursor:
+        def __init__(self, items):
+            self._items = items
+
+        async def to_list(self, _limit=None):
+            return list(self._items)
+
     tickets = MagicMock()
-    tickets.find_one = AsyncMock(side_effect=[ticket, updated_ticket])
+    tickets.find_one = AsyncMock(side_effect=[ticket, ticket, updated_ticket])
+    tickets.find = MagicMock(return_value=_AsyncCursor([]))
     tickets.update_one = AsyncMock()
     users = MagicMock()
     users.find_one = AsyncMock(return_value={
@@ -96,8 +119,19 @@ async def test_reassignment_persists_and_records_ticket_and_audit_history(monkey
         "tenant_id": "tenant-1",
         "role": "support",
         "active": True,
+        "availability_status": "available",
         "full_name": "Agent Two",
+        "department_ids": ["dept-general"],
     })
+    users.update_one = AsyncMock(return_value=MagicMock(matched_count=1))
+    user_sessions = MagicMock()
+    user_sessions.find = MagicMock(return_value=_AsyncCursor([{
+        "id": "sess-agent-2",
+        "tenant_id": "tenant-1",
+        "user_id": "agent-2",
+        "expires_at": datetime.now(UTC) + timedelta(hours=2),
+        "last_seen_at": datetime.now(UTC),
+    }]))
     events = MagicMock()
     events.insert_one = AsyncMock()
     notifications = MagicMock()
@@ -107,16 +141,18 @@ async def test_reassignment_persists_and_records_ticket_and_audit_history(monkey
     database = {
         "support_tickets": tickets,
         "users": users,
+        "user_sessions": user_sessions,
         "support_ticket_events": events,
         "notifications": notifications,
         "audit_logs": audit_logs,
     }
     monkeypatch.setattr(support_dashboard_routes.mongo_database, "database", lambda: database)
+    _in_scope(monkeypatch)
 
     result = await update_support_ticket(
         "SUP-123456",
         TicketUpdate(assigned_to="agent-2"),
-        MongoPrincipal(user_id="manager-1", tenant_id="tenant-1", role="support"),
+        SUPERVISOR,
     )
 
     update = tickets.update_one.await_args.args[1]
@@ -156,7 +192,7 @@ async def test_ticket_escalation_is_persisted_once_and_linked_to_ticket() -> Non
     audit_logs = MagicMock()
     audit_logs.insert_one = AsyncMock()
     database = {
-        "escalations": escalations,
+        "support_escalations": escalations,
         "support_tickets": tickets,
         "audit_logs": audit_logs,
     }
@@ -187,14 +223,15 @@ async def test_resolving_escalation_requires_summary(monkeypatch) -> None:
     monkeypatch.setattr(
         support_dashboard_routes.mongo_database,
         "database",
-        lambda: {"escalations": escalations},
+        lambda: {"support_escalations": escalations},
     )
+    _in_scope(monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
         await update_escalation(
             "ESC-123456",
             EscalationUpdate(status="RESOLVED", resolution_summary="   "),
-            MongoPrincipal(user_id="agent-1", tenant_id="tenant-1", role="support"),
+            SUPERVISOR,
         )
 
     assert exc_info.value.status_code == 422
@@ -215,14 +252,15 @@ async def test_resolved_escalation_rejects_invalid_status_transition(monkeypatch
     monkeypatch.setattr(
         support_dashboard_routes.mongo_database,
         "database",
-        lambda: {"escalations": escalations},
+        lambda: {"support_escalations": escalations},
     )
+    _in_scope(monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
         await update_escalation(
             "ESC-123456",
             EscalationUpdate(status="REJECTED", rejection_reason="Invalid request"),
-            MongoPrincipal(user_id="agent-1", tenant_id="tenant-1", role="support"),
+            SUPERVISOR,
         )
 
     assert exc_info.value.status_code == 409

@@ -16,6 +16,7 @@ from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.modules.identity.auth_routes import token_hash
+from teleconsult.services import outage_detector
 
 router = APIRouter(prefix="/api/v1/secops-dashboard", tags=["security-operations"])
 
@@ -27,18 +28,39 @@ async def secops_user(request: Request) -> MongoPrincipal:
 
     raw = request.cookies.get("teleconsult_session")
     if not raw:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            raw = auth_header[7:].strip() or None
+    if not raw:
         raise HTTPException(401, "Authentication required for Security & Operations Dashboard")
 
     db = mongo_database.database()
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
     session = await db["user_sessions"].find_one({
-        "tenant_id": settings.default_tenant_id,
         "token_hash": token_hash(raw),
         "revoked_at": {"$exists": False},
-        "expires_at": {"$gt": datetime.now(UTC)},
+        "$or": [
+            {"expires_at": {"$gt": now_dt}},
+            {"expires_at": {"$gt": now_iso}},
+        ],
     })
+    if not session:
+        raise HTTPException(401, "Session expired or invalid")
 
-    user = await db["users"].find_one({"tenant_id": settings.default_tenant_id, "id": session["user_id"]}) if session else None
-    if not user or user.get("role") not in {"security_ops", "secops", "clinic_admin", "admin", "support"}:
+    user = await db["users"].find_one({"tenant_id": session.get("tenant_id", settings.default_tenant_id), "id": session["user_id"]})
+    if not user:
+        raise HTTPException(401, "Session expired or invalid")
+    if user.get("active") is False:
+        raise HTTPException(403, "Account is deactivated")
+    restricted_until = user.get("restricted_until")
+    if restricted_until:
+        restricted_dt = _as_utc_datetime(restricted_until, fallback=now_dt - timedelta(seconds=1))
+        if restricted_dt > now_dt:
+            raise HTTPException(423, "Account temporarily restricted")
+    if user.get("must_change_password"):
+        raise HTTPException(403, "Password change required before accessing workspace")
+    if user.get("role") not in {"security_ops", "secops", "clinic_admin", "admin", "support"}:
         raise HTTPException(403, "Security & Operations Dashboard access required")
 
     return MongoPrincipal(user_id=user["id"], tenant_id=user["tenant_id"], role=user["role"], clinic_id=user.get("clinic_id"))
@@ -49,12 +71,23 @@ async def secops_privileged_user(request: Request) -> MongoPrincipal:
     settings = get_settings()
     db = mongo_database.database()
     raw = request.cookies.get("teleconsult_session")
+    if not raw:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            raw = auth_header[7:].strip() or None
     if raw:
+        now_dt = datetime.now(UTC)
+        now_iso = now_dt.isoformat()
         session = await db["user_sessions"].find_one({
-            "tenant_id": settings.default_tenant_id,
+            "tenant_id": principal.tenant_id,
             "token_hash": token_hash(raw),
+            "revoked_at": {"$exists": False},
+            "$or": [
+                {"expires_at": {"$gt": now_dt}},
+                {"expires_at": {"$gt": now_iso}},
+            ],
         })
-        user = await db["users"].find_one({"tenant_id": settings.default_tenant_id, "id": principal.user_id})
+        user = await db["users"].find_one({"tenant_id": principal.tenant_id, "id": principal.user_id})
         if user and user.get("mfa_enabled") and not (session and session.get("mfa_verified")):
             raise HTTPException(403, "MFA verification is required to perform privileged operational actions.")
     return principal
@@ -99,23 +132,65 @@ def secrets_id(prefix: str = "INC") -> str:
     return f"{prefix}-{secrets.randbelow(899999) + 100000}"
 
 
+def _scoped_query(principal: MongoPrincipal, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    clauses: list[dict[str, Any]] = [{"tenant_id": principal.tenant_id}]
+    if principal.clinic_id:
+        clauses.append({
+            "$or": [
+                {"clinic_id": principal.clinic_id},
+                {"clinic_id": None},
+                {"clinic_id": {"$exists": False}},
+            ]
+        })
+    if extra:
+        clauses.append(extra)
+    return clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
+
+def _clinic_accessible(record: dict[str, Any] | None, principal: MongoPrincipal) -> bool:
+    if not record:
+        return False
+    if str(record.get("tenant_id") or "") != str(principal.tenant_id):
+        return False
+    rec_clinic = record.get("clinic_id")
+    if principal.clinic_id and rec_clinic and str(rec_clinic) != str(principal.clinic_id):
+        return False
+    return True
+
+
 def _build_tenant_query(principal: MongoPrincipal) -> dict[str, Any]:
     settings = get_settings()
-    tenants = list({
-        str(principal.tenant_id),
+    default_tenants = {
         str(settings.default_tenant_id),
         "1",
         "default",
         "00000000-0000-0000-0000-000000000001",
-    })
-    return {
-        "$or": [
-            {"tenant_id": {"$in": tenants}},
-            {"tenant_id": {"$exists": False}},
-            {"tenant_id": None},
-            {"tenant_id": ""},
-        ]
     }
+    if str(principal.tenant_id) in default_tenants:
+        tenant_clause: dict[str, Any] = {
+            "$or": [
+                {"tenant_id": {"$in": list(default_tenants)}},
+                {"tenant_id": {"$exists": False}},
+                {"tenant_id": None},
+                {"tenant_id": ""},
+            ]
+        }
+    else:
+        tenant_clause = {"tenant_id": principal.tenant_id}
+    if principal.clinic_id:
+        return {
+            "$and": [
+                tenant_clause,
+                {
+                    "$or": [
+                        {"clinic_id": principal.clinic_id},
+                        {"clinic_id": None},
+                        {"clinic_id": {"$exists": False}},
+                    ]
+                },
+            ]
+        }
+    return tenant_clause
 
 
 async def dispatch_secops_notification(
@@ -165,7 +240,7 @@ async def get_system_health(principal: MongoPrincipal = Depends(secops_user)) ->
     # 2. Query Counts
     active_incidents = await db["secops_incidents"].count_documents({"tenant_id": principal.tenant_id, "status": {"$nin": ["RESOLVED", "CLOSED"]}})
     active_alerts = await db["secops_alerts"].count_documents({"tenant_id": principal.tenant_id, "status": {"$nin": ["RESOLVED", "ACKNOWLEDGED"]}})
-    active_consultations = await db["consultation_sessions"].count_documents({"tenant_id": principal.tenant_id, "status": "active"})
+    active_consultations = await db["video_sessions"].count_documents({"tenant_id": principal.tenant_id, "status": {"$in": ["in_progress", "connecting", "waiting"]}})
 
     # 3. Component Health Status Evaluation
     overall_status = "Healthy"
@@ -430,6 +505,16 @@ async def execute_security_action(
             {"tenant_id": principal.tenant_id, "id": payload.user_id},
             {"$set": {"restricted_until": now + timedelta(days=7), "active": False, "updated_at": now}},
         )
+        await db["user_sessions"].update_many(
+            {"tenant_id": principal.tenant_id, "user_id": payload.user_id, "revoked_at": {"$exists": False}},
+            {"$set": {"revoked_at": now}},
+        )
+        await db["refresh_tokens"].update_many(
+            {"tenant_id": principal.tenant_id, "user_id": payload.user_id, "revoked_at": {"$exists": False}},
+            {"$set": {"revoked_at": now}},
+        )
+        from teleconsult.modules.consultation.signaling import disconnect_user_sessions
+        await disconnect_user_sessions(payload.user_id)
     elif payload.action == "unlock_account" and payload.user_id:
         await db["users"].update_one(
             {"tenant_id": principal.tenant_id, "id": payload.user_id},
@@ -437,9 +522,15 @@ async def execute_security_action(
         )
     elif payload.action == "revoke_sessions" and payload.user_id:
         await db["user_sessions"].update_many(
-            {"tenant_id": principal.tenant_id, "user_id": payload.user_id},
+            {"tenant_id": principal.tenant_id, "user_id": payload.user_id, "revoked_at": {"$exists": False}},
             {"$set": {"revoked_at": now}},
         )
+        await db["refresh_tokens"].update_many(
+            {"tenant_id": principal.tenant_id, "user_id": payload.user_id, "revoked_at": {"$exists": False}},
+            {"$set": {"revoked_at": now}},
+        )
+        from teleconsult.modules.consultation.signaling import disconnect_user_sessions
+        await disconnect_user_sessions(payload.user_id)
 
     await db["audit_logs"].insert_one({
         "id": str(uuid4()),
@@ -661,9 +752,23 @@ async def create_incident(
         "created_at": now.isoformat(),
     }
 
-    linked_tickets = list(payload.linked_support_tickets)
-    if payload.linked_support_ticket_id and payload.linked_support_ticket_id not in linked_tickets:
-        linked_tickets.append(payload.linked_support_ticket_id)
+    linked_tickets: list[str] = []
+    raw_linked = list(payload.linked_support_tickets)
+    if payload.linked_support_ticket_id and payload.linked_support_ticket_id not in raw_linked:
+        raw_linked.append(payload.linked_support_ticket_id)
+    for raw_tid in raw_linked:
+        tid_clean = str(raw_tid or "").strip()
+        if not tid_clean:
+            continue
+        ticket = await db["support_tickets"].find_one(_scoped_query(
+            principal,
+            {"$or": [{"id": tid_clean}, {"ticket_id": tid_clean}]},
+        ))
+        if not _clinic_accessible(ticket, principal):
+            raise HTTPException(404, f"Support ticket #{tid_clean} not found")
+        canonical_tid = str(ticket.get("id") or ticket.get("ticket_id") or tid_clean)
+        if canonical_tid not in linked_tickets:
+            linked_tickets.append(canonical_tid)
 
     doc = {
         "id": incident_id,
@@ -710,6 +815,12 @@ async def create_incident(
         "created_at": now.isoformat(),
     })
 
+    if linked_tickets:
+        await db["support_escalations"].update_many(
+            _scoped_query(principal, {"original_ticket_id": {"$in": linked_tickets}}),
+            {"$set": {"incident_id": incident_id, "updated_at": now}},
+        )
+
     # PRD Trigger 3: New Incident Assigned -> Alert to assigned responder
     if payload.assigned_owner or principal.user_id:
         await dispatch_secops_notification(
@@ -732,6 +843,40 @@ async def create_incident(
     return _clean(doc)
 
 
+class PublicIncidentApprovePayload(BaseModel):
+    public_message: str = Field(min_length=5, max_length=500)
+
+
+@router.post("/incidents/{incident_id}/approve-public")
+async def approve_public_incident_announcement(
+    incident_id: str,
+    payload: PublicIncidentApprovePayload,
+    principal: MongoPrincipal = Depends(secops_user),
+) -> dict[str, Any]:
+    """Approve a public incident disruption announcement for Report Issue and Help Centre."""
+    db = mongo_database.database()
+    inc = await db["secops_incidents"].find_one({"tenant_id": principal.tenant_id, "id": incident_id})
+    if not inc or not _clinic_accessible(inc, principal):
+        raise HTTPException(404, "Incident record not found")
+
+    now = datetime.now(UTC)
+    clean_msg = outage_detector.sanitize_public_message(payload.public_message)
+
+    await db["secops_incidents"].update_one(
+        {"tenant_id": principal.tenant_id, "id": incident_id},
+        {"$set": {
+            "is_public_approved": True,
+            "public_message": clean_msg,
+            "public_approved_by": principal.user_id,
+            "public_approved_at": now.isoformat(),
+            "updated_at": now,
+        }},
+    )
+
+    updated = await db["secops_incidents"].find_one({"tenant_id": principal.tenant_id, "id": incident_id})
+    return _clean(updated)
+
+
 @router.patch("/incidents/{incident_id}")
 async def update_incident(
     incident_id: str,
@@ -740,7 +885,7 @@ async def update_incident(
 ) -> dict[str, Any]:
     db = mongo_database.database()
     inc = await db["secops_incidents"].find_one({"tenant_id": principal.tenant_id, "id": incident_id})
-    if not inc:
+    if not _clinic_accessible(inc, principal):
         raise HTTPException(404, "Incident record not found")
 
     now = datetime.now(UTC)
@@ -810,24 +955,50 @@ async def update_incident(
             {"$addToSet": {"linked_alert_ids": payload.link_alert_id}},
         )
 
+    linked_tickets = list(inc.get("linked_support_tickets") or [])
     if payload.link_support_ticket_id:
         tick_id_clean = payload.link_support_ticket_id.strip()
-        ticket = await db["support_tickets"].find_one({
-            "$or": [
-                {"id": tick_id_clean},
-                {"ticket_id": tick_id_clean},
-            ]
-        })
-        if not ticket:
+        ticket = await db["support_tickets"].find_one(_scoped_query(
+            principal,
+            {"$or": [{"id": tick_id_clean}, {"ticket_id": tick_id_clean}]},
+        ))
+        if not _clinic_accessible(ticket, principal):
             raise HTTPException(404, f"Support ticket #{tick_id_clean} not found")
 
-        if tick_id_clean in (inc.get("linked_support_tickets") or []):
+        canonical_tid = str(ticket.get("id") or ticket.get("ticket_id") or tick_id_clean)
+        if canonical_tid in linked_tickets or tick_id_clean in linked_tickets:
             raise HTTPException(409, f"Support ticket #{tick_id_clean} is already linked to this incident")
 
         await db["secops_incidents"].update_one(
             {"tenant_id": principal.tenant_id, "id": incident_id},
-            {"$addToSet": {"linked_support_tickets": tick_id_clean}},
+            {"$addToSet": {"linked_support_tickets": canonical_tid, "linked_ticket_ids": canonical_tid}},
         )
+        linked_tickets.append(canonical_tid)
+
+        await db["support_escalations"].update_many(
+            _scoped_query(principal, {"original_ticket_id": canonical_tid}),
+            {"$set": {"incident_id": incident_id, "updated_at": now}},
+        )
+        link_event = {
+            "id": str(uuid4()),
+            "action": "incident_linked",
+            "actor_id": principal.user_id,
+            "details": f"Linked to Security & Operations Incident {incident_id}",
+            "created_at": now.isoformat(),
+        }
+        await db["support_tickets"].update_one(
+            {"tenant_id": principal.tenant_id, "id": canonical_tid},
+            {"$push": {"history": link_event}, "$set": {"updated_at": now}},
+        )
+        await db["support_ticket_events"].insert_one({
+            "id": link_event["id"],
+            "tenant_id": principal.tenant_id,
+            "ticket_id": canonical_tid,
+            "action": link_event["action"],
+            "actor_id": principal.user_id,
+            "details": link_event["details"],
+            "created_at": link_event["created_at"],
+        })
 
     if payload.investigation_note:
         note_entry = {
@@ -851,24 +1022,139 @@ async def update_incident(
             {"$set": updates},
         )
 
-    if payload.status and payload.status.upper() in {"RESOLVED", "CLOSED"}:
-        st_upper = payload.status.upper()
-        # PRD Section 12: Sync incident resolution status to linked support escalations
-        linked_tickets = inc.get("linked_support_tickets", [])
-        esc_cursor = db["support_escalations"].find({"tenant_id": principal.tenant_id, "$or": [{"incident_id": incident_id}, {"original_ticket_id": {"$in": linked_tickets}}]})
+    # Bidirectional sync for assignment / active investigation
+    esc_match = _scoped_query(
+        principal,
+        {"$or": [{"incident_id": incident_id}, {"original_ticket_id": {"$in": linked_tickets}}]},
+    )
+    st_upper_now = payload.status.upper() if payload.status else ""
+    if payload.assigned_owner or st_upper_now in {"TRIAGED", "ASSIGNED", "INVESTIGATING", "MITIGATING", "MONITORING"}:
+        esc_cursor_active = db["support_escalations"].find(esc_match)
+        async for esc_doc in esc_cursor_active:
+            cur_esc_status = str(esc_doc.get("status") or "PENDING").upper()
+            if cur_esc_status in {"RESOLVED", "CLOSED", "REJECTED"}:
+                continue
+            esc_set: dict[str, Any] = {"incident_id": incident_id, "updated_at": now}
+            if payload.assigned_owner:
+                esc_set["assigned_owner"] = payload.assigned_owner
+            if cur_esc_status == "PENDING" and (payload.assigned_owner or st_upper_now in {"TRIAGED", "ASSIGNED", "INVESTIGATING", "MITIGATING", "MONITORING"}):
+                esc_set["status"] = "ACCEPTED" if st_upper_now in {"", "TRIAGED", "ASSIGNED"} else "IN_PROGRESS"
+            elif cur_esc_status == "ACCEPTED" and st_upper_now in {"INVESTIGATING", "MITIGATING", "MONITORING"}:
+                esc_set["status"] = "IN_PROGRESS"
+
+            sync_hist = {
+                "id": str(uuid4()),
+                "action": "incident_status_synced",
+                "actor_id": principal.user_id,
+                "details": f"Linked Incident {incident_id} updated ({st_upper_now or 'ASSIGNED'})",
+                "created_at": now.isoformat(),
+            }
+            await db["support_escalations"].update_one(
+                {"tenant_id": principal.tenant_id, "id": esc_doc["id"]},
+                {"$set": esc_set, "$push": {"history": sync_hist}},
+            )
+            if esc_set.get("status") == "ACCEPTED" and esc_doc.get("original_ticket_id"):
+                t_acc = {
+                    "id": str(uuid4()),
+                    "action": "escalation_accepted",
+                    "actor_id": principal.user_id,
+                    "details": f"{esc_doc.get('destination_team') or 'Security & Operations'} Escalation Accepted (Incident {incident_id})",
+                    "created_at": now.isoformat(),
+                }
+                await db["support_tickets"].update_one(
+                    {"tenant_id": principal.tenant_id, "id": esc_doc["original_ticket_id"]},
+                    {"$push": {"history": t_acc}, "$set": {"updated_at": now}},
+                )
+                await db["support_ticket_events"].insert_one({
+                    "id": t_acc["id"],
+                    "tenant_id": principal.tenant_id,
+                    "ticket_id": esc_doc["original_ticket_id"],
+                    "action": "escalation_accepted",
+                    "actor_id": principal.user_id,
+                    "details": t_acc["details"],
+                    "created_at": t_acc["created_at"],
+                })
+
+    if st_upper_now in {"RESOLVED", "CLOSED"}:
+        # PRD Section 12: Sync incident resolution status to linked support escalations and support tickets
+        res_summary = (payload.resolution_summary or inc.get("resolution_summary") or "Service restored").strip()
+        esc_cursor = db["support_escalations"].find(esc_match)
         async for esc_doc in esc_cursor:
             esc_id = esc_doc["id"]
+            team_name = esc_doc.get("destination_team") or "Security & Operations"
             history_entry = {
                 "id": str(uuid4()),
                 "action": "incident_resolution_synced",
                 "actor_id": principal.user_id,
-                "details": f"Linked Operations Incident {incident_id} updated to {st_upper}. Resolution: {payload.resolution_summary or 'Service restored'}",
+                "details": f"Linked Operations Incident {incident_id} updated to {st_upper_now}. Resolution: {res_summary}",
                 "created_at": now.isoformat(),
             }
             await db["support_escalations"].update_one(
                 {"tenant_id": principal.tenant_id, "id": esc_id},
-                {"$set": {"status": "RESOLVED", "updated_at": now}, "$push": {"history": history_entry}},
+                {
+                    "$set": {
+                        "status": "RESOLVED",
+                        "incident_id": incident_id,
+                        "resolution_summary": res_summary,
+                        "resolved_at": now,
+                        "resolved_by": principal.user_id,
+                        "updated_at": now,
+                    },
+                    "$push": {"history": history_entry},
+                },
             )
+
+            orig_ticket_id = esc_doc.get("original_ticket_id")
+            if orig_ticket_id:
+                orig_ticket = await db["support_tickets"].find_one({
+                    "tenant_id": principal.tenant_id,
+                    "id": orig_ticket_id,
+                })
+                if orig_ticket:
+                    orig_status = str(orig_ticket.get("status") or "open").lower()
+                    ticket_resolved_entry = {
+                        "id": str(uuid4()),
+                        "action": "escalation_resolved",
+                        "actor_id": principal.user_id,
+                        "details": f"{team_name} Escalation Resolved via Incident {incident_id}: {res_summary}",
+                        "created_at": now.isoformat(),
+                    }
+                    ticket_set: dict[str, Any] = {
+                        "updated_at": now,
+                        "escalation_resolved": True,
+                        "escalation_resolution_summary": res_summary,
+                    }
+                    ticket_hist = [ticket_resolved_entry]
+                    if orig_status in {"escalated", "open", "new", "waiting_for_internal_team"}:
+                        ticket_set["status"] = "in_progress"
+                        ticket_status_entry = {
+                            "id": str(uuid4()),
+                            "action": "status_changed",
+                            "previous_status": orig_status,
+                            "new_status": "in_progress",
+                            "actor_id": principal.user_id,
+                            "actor_role": principal.role,
+                            "reason": f"Incident {incident_id} resolved",
+                            "details": "Support ticket returned to IN_PROGRESS for agent verification",
+                            "created_at": (now + timedelta(milliseconds=10)).isoformat(),
+                            "internal_only": False,
+                        }
+                        ticket_hist.append(ticket_status_entry)
+                    await db["support_tickets"].update_one(
+                        {"tenant_id": principal.tenant_id, "id": orig_ticket_id},
+                        {"$set": ticket_set, "$inc": {"version": 1}, "$push": {"history": {"$each": ticket_hist}}},
+                    )
+                    for ev in ticket_hist:
+                        await db["support_ticket_events"].insert_one({
+                            "id": ev["id"],
+                            "tenant_id": principal.tenant_id,
+                            "ticket_id": orig_ticket_id,
+                            "action": ev["action"],
+                            "actor_id": principal.user_id,
+                            "details": ev["details"],
+                            "created_at": ev["created_at"],
+                        })
+
             # Notify Support Owner of incident resolution (PRD 12)
             support_owner = esc_doc.get("created_by") or esc_doc.get("assigned_owner")
             if support_owner:
@@ -895,6 +1181,273 @@ async def update_incident(
 
     updated_inc = await db["secops_incidents"].find_one({"tenant_id": principal.tenant_id, "id": incident_id})
     return _clean(updated_inc or {})
+
+
+class SecOpsEscalationUpdate(BaseModel):
+    status: str | None = Field(default=None, pattern="^(PENDING|ACCEPTED|IN_PROGRESS|REASSIGNED|REJECTED|RESOLVED|CLOSED)$")
+    assigned_owner: str | None = None
+    destination_team: str | None = None
+    rejection_reason: str | None = Field(default=None, max_length=1000)
+    incident_id: str | None = None
+    resolution_summary: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+SECOPS_ESCALATION_TRANSITIONS: dict[str, set[str]] = {
+    "PENDING": {"ACCEPTED", "IN_PROGRESS", "REASSIGNED", "RESOLVED", "REJECTED"},
+    "ACCEPTED": {"IN_PROGRESS", "REASSIGNED", "RESOLVED", "REJECTED"},
+    "IN_PROGRESS": {"REASSIGNED", "RESOLVED", "REJECTED"},
+    "REASSIGNED": {"ACCEPTED", "IN_PROGRESS", "RESOLVED", "REJECTED"},
+    "RESOLVED": {"CLOSED"},
+    "REJECTED": set(),
+    "CLOSED": set(),
+}
+
+
+@router.get("/escalations")
+async def list_secops_escalations(
+    status: str = "",
+    destination_team: str = "",
+    ticket_id: str = "",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=100),
+    principal: MongoPrincipal = Depends(secops_user),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    extra: dict[str, Any] = {}
+    if status:
+        extra["status"] = status.upper()
+    if destination_team:
+        extra["destination_team"] = destination_team
+    if ticket_id:
+        extra["original_ticket_id"] = ticket_id
+    query = _scoped_query(principal, extra or None)
+    items = [_clean(x) async for x in db["support_escalations"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
+    total = await db["support_escalations"].count_documents(query)
+    return {"items": items, "total": total, "offset": offset, "limit": limit}
+
+
+@router.patch("/escalations/{escalation_id}")
+async def update_secops_escalation(
+    escalation_id: str,
+    payload: SecOpsEscalationUpdate,
+    principal: MongoPrincipal = Depends(secops_user),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    esc = await db["support_escalations"].find_one({"tenant_id": principal.tenant_id, "id": escalation_id})
+    if not _clinic_accessible(esc, principal):
+        raise HTTPException(404, "Escalation record not found")
+
+    if payload.incident_id:
+        inc = await db["secops_incidents"].find_one({"tenant_id": principal.tenant_id, "id": payload.incident_id})
+        if not _clinic_accessible(inc, principal):
+            raise HTTPException(404, "Linked incident record not found")
+
+    now = datetime.now(UTC)
+    updates: dict[str, Any] = {"updated_at": now}
+    history_logs: list[dict[str, Any]] = []
+    current_status = str(esc.get("status") or "PENDING").upper()
+    requested_status = payload.status
+    if payload.destination_team:
+        requested_status = "REASSIGNED"
+    elif payload.assigned_owner and (not requested_status or requested_status == "PENDING"):
+        requested_status = "ACCEPTED"
+
+    if requested_status == current_status:
+        raise HTTPException(409, f"Escalation is already {current_status}")
+    if requested_status:
+        allowed_statuses = SECOPS_ESCALATION_TRANSITIONS.get(current_status, set())
+        if requested_status not in allowed_statuses:
+            raise HTTPException(409, f"Escalation cannot transition from {current_status} to {requested_status}")
+
+    if payload.status:
+        if payload.status == "REJECTED" and not payload.rejection_reason:
+            raise HTTPException(422, "A rejection_reason is required when status is REJECTED")
+        if payload.status == "RESOLVED" and not (payload.resolution_summary or "").strip():
+            raise HTTPException(422, "A resolution_summary is required when status is RESOLVED")
+        updates["status"] = payload.status
+        details = f"Escalation status changed to {payload.status}"
+        if payload.status == "RESOLVED":
+            details = f"Escalation resolved by SecOps: {payload.resolution_summary.strip()}"
+            updates["resolved_at"] = now
+            updates["resolved_by"] = principal.user_id
+        history_logs.append({
+            "id": str(uuid4()),
+            "action": f"status_{payload.status.lower()}",
+            "actor_id": principal.user_id,
+            "details": details,
+            "created_at": now.isoformat(),
+        })
+
+    if payload.assigned_owner:
+        updates["assigned_owner"] = payload.assigned_owner
+        if not payload.status or payload.status == "PENDING":
+            updates["status"] = "ACCEPTED"
+            history_logs.append({
+                "id": str(uuid4()),
+                "action": "escalation_assigned",
+                "actor_id": principal.user_id,
+                "details": f"Assigned to SecOps owner {payload.assigned_owner}",
+                "created_at": now.isoformat(),
+            })
+
+    if payload.destination_team:
+        updates["destination_team"] = payload.destination_team
+        updates["status"] = "REASSIGNED"
+        history_logs.append({
+            "id": str(uuid4()),
+            "action": "escalation_reassigned",
+            "actor_id": principal.user_id,
+            "details": f"Reassigned to {payload.destination_team}",
+            "created_at": now.isoformat(),
+        })
+
+    if payload.rejection_reason:
+        updates["rejection_reason"] = payload.rejection_reason
+    if payload.incident_id:
+        updates["incident_id"] = payload.incident_id
+    if payload.resolution_summary:
+        updates["resolution_summary"] = payload.resolution_summary.strip()
+
+    update_op: dict[str, Any] = {"$set": updates}
+    push_op: dict[str, Any] = {}
+    if payload.note:
+        push_op["notes"] = {
+            "id": str(uuid4()),
+            "author_id": principal.user_id,
+            "text": payload.note,
+            "created_at": now.isoformat(),
+        }
+    if history_logs:
+        push_op["history"] = {"$each": history_logs}
+    if push_op:
+        update_op["$push"] = push_op
+
+    await db["support_escalations"].update_one(
+        {"tenant_id": principal.tenant_id, "id": escalation_id},
+        update_op,
+    )
+
+    orig_ticket_id = esc.get("original_ticket_id")
+    if orig_ticket_id:
+        team_name = updates.get("destination_team") or esc.get("destination_team") or "Security & Operations"
+        if updates.get("status") == "ACCEPTED":
+            t_acc = {
+                "id": str(uuid4()),
+                "action": "escalation_accepted",
+                "actor_id": principal.user_id,
+                "details": f"{team_name} Escalation Accepted",
+                "created_at": now.isoformat(),
+            }
+            await db["support_tickets"].update_one(
+                {"tenant_id": principal.tenant_id, "id": orig_ticket_id},
+                {"$push": {"history": t_acc}, "$set": {"updated_at": now}},
+            )
+            await db["support_ticket_events"].insert_one({
+                "id": t_acc["id"],
+                "tenant_id": principal.tenant_id,
+                "ticket_id": orig_ticket_id,
+                "action": "escalation_accepted",
+                "actor_id": principal.user_id,
+                "details": t_acc["details"],
+                "created_at": t_acc["created_at"],
+            })
+        elif updates.get("status") == "RESOLVED":
+            res_summary = updates.get("resolution_summary") or ""
+            orig_ticket = await db["support_tickets"].find_one({"tenant_id": principal.tenant_id, "id": orig_ticket_id})
+            orig_status = str((orig_ticket or {}).get("status") or "open").lower()
+            t_res = {
+                "id": str(uuid4()),
+                "action": "escalation_resolved",
+                "actor_id": principal.user_id,
+                "details": f"{team_name} Escalation Resolved: {res_summary}" if res_summary else f"{team_name} Escalation Resolved",
+                "created_at": now.isoformat(),
+            }
+            t_set: dict[str, Any] = {
+                "updated_at": now,
+                "escalation_resolved": True,
+                "escalation_resolution_summary": res_summary,
+            }
+            t_hist = [t_res]
+            if orig_status in {"escalated", "open", "new", "waiting_for_internal_team"}:
+                t_set["status"] = "in_progress"
+                t_hist.append({
+                    "id": str(uuid4()),
+                    "action": "status_changed",
+                    "previous_status": orig_status,
+                    "new_status": "in_progress",
+                    "actor_id": principal.user_id,
+                    "actor_role": principal.role,
+                    "reason": f"Escalation {escalation_id} resolved",
+                    "details": "Support ticket returned to IN_PROGRESS for agent verification",
+                    "created_at": (now + timedelta(milliseconds=10)).isoformat(),
+                    "internal_only": False,
+                })
+            await db["support_tickets"].update_one(
+                {"tenant_id": principal.tenant_id, "id": orig_ticket_id},
+                {"$set": t_set, "$inc": {"version": 1}, "$push": {"history": {"$each": t_hist}}},
+            )
+            for ev in t_hist:
+                await db["support_ticket_events"].insert_one({
+                    "id": ev["id"],
+                    "tenant_id": principal.tenant_id,
+                    "ticket_id": orig_ticket_id,
+                    "action": ev["action"],
+                    "actor_id": principal.user_id,
+                    "details": ev["details"],
+                    "created_at": ev["created_at"],
+                })
+
+    effective_inc_id = payload.incident_id or esc.get("incident_id")
+    if effective_inc_id and orig_ticket_id:
+        inc_ev = {
+            "id": str(uuid4()),
+            "action": "support_escalation_synced",
+            "actor_id": principal.user_id,
+            "details": f"Escalation {escalation_id} updated to {updates.get('status') or current_status}",
+            "created_at": now.isoformat(),
+        }
+        await db["secops_incidents"].update_one(
+            {"tenant_id": principal.tenant_id, "id": effective_inc_id},
+            {
+                "$addToSet": {"linked_support_tickets": orig_ticket_id, "linked_ticket_ids": orig_ticket_id},
+                "$push": {"history": inc_ev},
+                "$set": {"updated_at": now},
+            },
+        )
+        await db["secops_incident_events"].insert_one({
+            "id": inc_ev["id"],
+            "tenant_id": principal.tenant_id,
+            "incident_id": effective_inc_id,
+            "action": inc_ev["action"],
+            "actor_id": principal.user_id,
+            "details": inc_ev["details"],
+            "created_at": inc_ev["created_at"],
+        })
+
+    support_owner = esc.get("created_by") or esc.get("assigned_owner")
+    if support_owner and (payload.status or payload.assigned_owner or payload.resolution_summary):
+        await dispatch_secops_notification(
+            db,
+            principal.tenant_id,
+            support_owner,
+            "escalation_updated",
+            f"Escalation {escalation_id} Updated",
+            f"Escalation {escalation_id} status updated to {updates.get('status') or current_status}.",
+        )
+
+    await db["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        "tenant_id": principal.tenant_id,
+        "actor_id": principal.user_id,
+        "action": "secops.escalation.updated",
+        "target_id": escalation_id,
+        "metadata": {"status": updates.get("status"), "owner": updates.get("assigned_owner")},
+        "created_at": now,
+    })
+
+    updated_esc = await db["support_escalations"].find_one({"tenant_id": principal.tenant_id, "id": escalation_id})
+    return _clean(updated_esc or {})
 
 
 class ProviderMaintenanceRequest(BaseModel):
