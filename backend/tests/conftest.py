@@ -1,8 +1,8 @@
 """Fixtures for tests that require an isolated MongoDB instance."""
 
+import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-import os
 
 import pytest
 import pytest_asyncio
@@ -11,7 +11,6 @@ from teleconsult.config.settings import get_settings
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.mongodb.schema import ensure_schema
 from teleconsult.modules.identity.auth_routes import password_hash
-
 
 TEST_TENANT = get_settings().default_tenant_id or "1"
 TEST_ADMIN_ID = "test-clinic-admin"
@@ -28,14 +27,19 @@ async def mongodb_test_database(request: pytest.FixtureRequest) -> AsyncIterator
     from dotenv import load_dotenv
     load_dotenv()
 
+    test_database = os.getenv("MONGODB_TEST_DATABASE", "teleconsult_test")
+    if test_database != "teleconsult_test":
+        pytest.skip("MongoDB integration tests are restricted to the teleconsult_test database")
     if not os.getenv("MONGODB_TEST_URI"):
         pytest.skip("MONGODB_TEST_URI must point to an isolated test replica set")
 
     os.environ["MONGODB_ENABLED"] = "true"
     os.environ["MONGODB_REPOSITORIES_ENABLED"] = "true"
     os.environ["MONGODB_URI"] = os.environ["MONGODB_TEST_URI"]
-    os.environ["MONGODB_DATABASE"] = os.getenv("MONGODB_TEST_DATABASE", "teleconsult_test")
+    os.environ["MONGODB_DATABASE"] = test_database
     get_settings.cache_clear()
+    if get_settings().mongodb_database != "teleconsult_test":
+        pytest.skip("MongoDB integration tests are restricted to the teleconsult_test database")
 
     await mongo_database.connect()
     database = mongo_database.database()
@@ -44,18 +48,22 @@ async def mongodb_test_database(request: pytest.FixtureRequest) -> AsyncIterator
         await database[collection].delete_many({})
 
     now = datetime.now(UTC)
-    await database["users"].insert_one({
-        "id": TEST_ADMIN_ID,
-        "tenant_id": TEST_TENANT,
-        "full_name": "Synthetic Clinic Administrator",
-        "email": "clinic-admin@teleconsult.local",
-        "mobile_number": "+910000000000",
-        "password_hash": password_hash("AdminPassword123!"),
-        "role": "clinic_admin",
-        "verified_at": now,
-        "mfa_enabled": False,
-        "created_at": now,
-    })
+    await database["users"].update_one(
+        {"tenant_id": TEST_TENANT, "email": "clinic-admin@teleconsult.local"},
+        {"$set": {
+            "id": TEST_ADMIN_ID,
+            "tenant_id": TEST_TENANT,
+            "full_name": "Synthetic Clinic Administrator",
+            "email": "clinic-admin@teleconsult.local",
+            "mobile_number": "+910000000000",
+            "password_hash": password_hash("AdminPassword123!"),
+            "role": "clinic_admin",
+            "verified_at": now,
+            "mfa_enabled": False,
+            "created_at": now,
+        }},
+        upsert=True,
+    )
     await database["doctors"].insert_one({
         "id": TEST_DOCTOR_ID,
         "user_id": "test-doctor",
@@ -94,3 +102,26 @@ async def mongodb_test_database(request: pytest.FixtureRequest) -> AsyncIterator
         await mongo_database.close()
         get_settings.cache_clear()
 
+
+
+async def grant_support_access(
+    database: object,
+    tenant_id: str,
+    user_id: str,
+    *,
+    role: str = "support_supervisor",
+    department_keys: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Give a synthetic support user a Checkpoint 7 role and department membership."""
+    from teleconsult.services.support_rbac import ensure_default_departments
+
+    await ensure_default_departments(database, tenant_id)
+    query: dict = {"tenant_id": tenant_id}
+    if department_keys is not None:
+        query["key"] = {"$in": list(department_keys)}
+    department_ids = await database["support_departments"].distinct("id", query)
+    await database["users"].update_one(
+        {"tenant_id": tenant_id, "id": user_id},
+        {"$set": {"role": role, "department_ids": sorted(department_ids)}},
+    )
+    return sorted(department_ids)

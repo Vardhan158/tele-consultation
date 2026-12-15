@@ -27,6 +27,9 @@ class PaymentResponse(BaseModel):
     appointment_type: str | None = None
     formatted_amount: str | None = None
     formatted_status: str | None = None
+    refund_status: str | None = None
+    refunded_amount_paise: int = 0
+    refund_reserved_paise: int = 0
 
 
 class PaymentVerifyRequest(BaseModel):

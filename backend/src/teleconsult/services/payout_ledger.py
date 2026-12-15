@@ -689,6 +689,7 @@ async def sync_payout_ledger_reversal(
     appointment_id: str | None = None,
     reason: str = "Payment refunded or appointment cancelled",
     reversal_status: str = "reversed",
+    session: Any = None,
 ) -> None:
     """Mark stored payout ledger records as reversed when refunded or cancelled."""
     or_clauses: list[dict[str, Any]] = []
@@ -714,10 +715,11 @@ async def sync_payout_ledger_reversal(
             "reversed_at": now_iso,
         }
     }
+    kwargs: dict[str, Any] = {"session": session} if session is not None else {}
     if hasattr(ledger_col, "update_many"):
-        await ledger_col.update_many(query, update_doc)
+        await ledger_col.update_many(query, update_doc, **kwargs)
     elif hasattr(ledger_col, "update_one"):
-        await ledger_col.update_one(query, update_doc)
+        await ledger_col.update_one(query, update_doc, **kwargs)
 
 
 async def compute_verified_payout_ledger(

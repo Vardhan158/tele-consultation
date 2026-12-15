@@ -21,15 +21,18 @@ class Principal:
 async def get_principal(request: Request) -> Principal:
     """Resolve the authenticated principal.
 
-    TODO: validate the OIDC token (issuer, audience, signature, expiry, revocation),
-    load roles/permissions, and bind the tenant. Fails closed until implemented.
+    Validates session tokens against user_sessions and users, enforcing
+    account active status, restriction state, password change requirements,
+    and tenant scope. Never falls back to synthetic identities when a session
+    cookie or Bearer token is supplied.
     """
     raw_token = request.cookies.get("teleconsult_session")
     if not raw_token:
         auth_header = request.headers.get("Authorization")
         if auth_header and auth_header.startswith("Bearer "):
-            raw_token = auth_header[7:].strip()
-    if not raw_token or not mongo_database.enabled:
+            raw_token = auth_header[7:].strip() or None
+
+    if not raw_token:
         if get_settings().environment in {"dev", "local"}:
             if request.headers.get("X-Dev-Admin-Id"):
                 user_id = request.headers["X-Dev-Admin-Id"]
@@ -68,69 +71,86 @@ async def get_principal(request: Request) -> Principal:
                     permissions=frozenset({"patient:profile:read", "patient:profile:write", "patient:intake:write", "directory:read", "appointment:create", "appointment:read", "appointment:write", "payment:create", "payment:read", "payment:verify", "payment:refund", "notification:read", "notification:retry", "consultation:join", "records:read", "records:upload", "prescription:read", "followup:read", "support:create", "support:read", "insurance:read", "insurance:write"}),
                 )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    else:
-        import hashlib
-        database = mongo_database.database()
-        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-        now_dt = datetime.now(UTC)
-        now_iso = now_dt.isoformat()
-        auth_session = await database["user_sessions"].find_one({
-            "tenant_id": get_settings().default_tenant_id,
-            "token_hash": token_hash,
-            "revoked_at": {"$exists": False},
-            "$or": [
-                {"expires_at": {"$gt": now_iso}},
-                {"expires_at": {"$gt": now_dt}},
-            ],
-        })
-        user = await database["users"].find_one({"id": auth_session["user_id"]}) if auth_session else None
-        if user:
-            if user.get("active") is False:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
-            if user.get("must_change_password"):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Password change required before accessing workspace")
-            role = user.get("role", "patient")
-            if role in {"clinic_admin", "admin"}:
-                permissions = {
-                    "clinic:admin", "clinic:doctor:read", "clinic:doctor:approve",
-                    "support:read", "support:create",
-                }
-            elif role == "doctor":
-                permissions = {
-                    "doctor:profile:read", "doctor:profile:write", "doctor:availability:read",
-                    "doctor:availability:write", "doctor:appointment:read", "doctor:appointment:write",
-                    "consultation:join", "consultation:admit", "consultation:complete", "clinical:read",
-                    "clinical:write", "clinical:publish", "records:read", "prescription:read", "notification:read",
-                    "support:read", "support:create",
-                }
-            elif role == "support":
-                permissions = {"support:agent"}
-            elif role in {"secops", "security_ops"}:
-                permissions = {"secops:read"}
-            else:
-                permissions = {
-                    "notification:read", "notification:retry", "patient:profile:read", "patient:profile:write",
-                    "patient:intake:write", "appointment:read", "appointment:create", "appointment:write",
-                    "records:read", "records:upload", "prescription:read", "followup:read", "support:read",
-                    "support:create", "payment:read", "payment:create", "payment:verify", "payment:refund",
-                    "directory:read", "consultation:join", "insurance:read", "insurance:write",
-                }
-            return Principal(
-                user_id=user["id"], tenant_id=user["tenant_id"], roles=frozenset({role}),
-                permissions=frozenset(permissions), mfa_verified=bool(auth_session.get("mfa_verified")),
-            )
 
-    # Local-only fixture authentication. Production must use the OIDC adapter.
-    if get_settings().environment in {"dev", "local"}:
-        user_id = request.headers.get("X-Dev-Patient-Id") or "00000000-0000-0000-0000-000000000101"
-        tenant_id = request.headers.get("X-Dev-Tenant-Id") or get_settings().default_tenant_id
-        return Principal(
-            user_id=user_id,
-            tenant_id=tenant_id,
-            roles=frozenset({"patient"}),
-            permissions=frozenset({"patient:profile:read", "patient:profile:write", "patient:intake:write", "directory:read", "appointment:create", "appointment:read", "appointment:write", "payment:create", "payment:read", "payment:verify", "payment:refund", "notification:read", "notification:retry", "consultation:join", "records:read", "records:upload", "prescription:read", "followup:read", "support:create", "support:read", "insurance:read", "insurance:write"}),
-        )
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+    import hashlib
+    database = mongo_database.database()
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
+    auth_session = await database["user_sessions"].find_one({
+        "token_hash": token_hash,
+        "revoked_at": {"$exists": False},
+        "$or": [
+            {"expires_at": {"$gt": now_iso}},
+            {"expires_at": {"$gt": now_dt}},
+        ],
+    })
+    if not auth_session:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid")
+
+    session_tenant = auth_session.get("tenant_id") or get_settings().default_tenant_id
+    user = await database["users"].find_one({
+        "tenant_id": session_tenant,
+        "id": auth_session["user_id"],
+    })
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid")
+    if user.get("active") is False:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+    restricted_until = user.get("restricted_until")
+    if restricted_until:
+        if isinstance(restricted_until, str):
+            try:
+                restricted_until = datetime.fromisoformat(restricted_until.replace("Z", "+00:00"))
+            except ValueError:
+                restricted_until = None
+        if restricted_until is not None:
+            if getattr(restricted_until, "tzinfo", None) is None:
+                restricted_until = restricted_until.replace(tzinfo=UTC)
+            if restricted_until > now_dt:
+                raise HTTPException(status_code=status.HTTP_423_LOCKED, detail="Account temporarily restricted")
+    if user.get("must_change_password"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Password change required before accessing workspace")
+
+    role = user.get("role", "patient")
+    if role in {"clinic_admin", "admin"}:
+        permissions = {
+            "clinic:admin", "clinic:doctor:read", "clinic:doctor:approve",
+            "support:read", "support:create",
+        }
+    elif role == "doctor":
+        permissions = {
+            "doctor:profile:read", "doctor:profile:write", "doctor:availability:read",
+            "doctor:availability:write", "doctor:appointment:read", "doctor:appointment:write",
+            "consultation:join", "consultation:admit", "consultation:complete", "clinical:read",
+            "clinical:write", "clinical:publish", "records:read", "prescription:read", "notification:read",
+            "support:read", "support:create",
+        }
+    elif role == "support":
+        permissions = {"support:agent", "support:read", "support:create"}
+    elif role == "support_supervisor":
+        # Supervisors manage tickets and teams only; refund approval and clinical
+        # record access are never implied by this role (Checkpoint 7).
+        permissions = {"support:agent", "support:supervise", "refund:read", "support:read", "support:create"}
+    elif role in {"refund_supervisor", "supervisor", "finance"}:
+        permissions = {"refund:read", "refund:approve"}
+    elif role in {"secops", "security_ops"}:
+        permissions = {"secops:read"}
+    else:
+        permissions = {
+            "notification:read", "notification:retry", "patient:profile:read", "patient:profile:write",
+            "patient:intake:write", "appointment:read", "appointment:create", "appointment:write",
+            "records:read", "records:upload", "prescription:read", "followup:read", "support:read",
+            "support:create", "payment:read", "payment:create", "payment:verify", "payment:refund",
+            "directory:read", "consultation:join", "insurance:read", "insurance:write",
+        }
+    return Principal(
+        user_id=user["id"], tenant_id=user["tenant_id"], roles=frozenset({role}),
+        permissions=frozenset(permissions), mfa_verified=bool(auth_session.get("mfa_verified")),
+    )
 
 
 def require(

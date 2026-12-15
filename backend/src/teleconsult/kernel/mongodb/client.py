@@ -37,7 +37,10 @@ class MongoDatabase:
             settings.environment in {"dev", "local"} and not settings.mongodb_uri
         ):
             if self._in_memory is None:
-                from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase, seed_enterprise_defaults
+                from teleconsult.kernel.mongodb.in_memory import (
+                    InMemoryDatabase,
+                    seed_enterprise_defaults,
+                )
                 self._in_memory = InMemoryDatabase()
                 await seed_enterprise_defaults(self._in_memory)
             return
@@ -84,6 +87,10 @@ class MongoDatabase:
             self._client = None
             self._loop = None
         self._in_memory = None
+
+    @property
+    def client(self) -> AsyncMongoClient[dict[str, Any]] | None:
+        return self._client
 
     def database(self) -> AsyncDatabase[dict[str, Any]]:
         if self._in_memory is not None:

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   authApi,
   notificationApi,
@@ -93,30 +93,29 @@ export default function Header({
       .join("")
       .toUpperCase() || "A";
 
-  useEffect(() => {
-    if (isDoctor) {
-      setUnreadCount(0);
-      return;
-    }
-    if (isAdmin) {
-      adminNotificationApi
-        .unreadCount()
-        .then((res) => {
-          setUnreadCount(res?.unread_count || 0);
-        })
-        .catch(() => {});
-      return;
-    }
-    notificationApi
-      .list()
-      .then((items) => {
+  const fetchUnreadCount = useCallback(async () => {
+    if (!activeUser) return;
+    try {
+      if (isAdmin) {
+        const res = await adminNotificationApi.unreadCount();
+        setUnreadCount(res?.unread_count || 0);
+      } else if (!isDoctor) {
+        const items = await notificationApi.list();
         if (Array.isArray(items)) {
-          const unread = items.filter((n) => !n.read_at && n.status !== "read");
+          const unread = items.filter((n) => !n.read_at && n.status !== "read" && !n.read);
           setUnreadCount(unread.length);
         }
-      })
-      .catch(() => {});
-  }, [activeTab, activeUser, isAdmin, isDoctor]);
+      }
+    } catch {
+      // Handled silently
+    }
+  }, [activeUser, isAdmin, isDoctor]);
+
+  useEffect(() => {
+    fetchUnreadCount();
+    const interval = setInterval(fetchUnreadCount, 20000); // 20s polling fallback
+    return () => clearInterval(interval);
+  }, [activeTab, activeUser, isAdmin, isDoctor, fetchUnreadCount]);
 
   // Close dropdown on outside click or escape
   useEffect(() => {

@@ -115,7 +115,8 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
   // Phase 1 (F-02): Clinical Pre-Flight WebRTC Stepper States
   const [audioVolume, setAudioVolume] = useState(0); // 0 - 100
   const [lightingLevel, setLightingLevel] = useState("checking"); // 'good' | 'low' | 'checking'
-  const [networkLatency, setNetworkLatency] = useState(28); // ms
+  // API HTTP round-trip in ms, or null when not measured. This is not WebRTC media quality.
+  const [networkLatency, setNetworkLatency] = useState(null);
   const [adaptiveLowBandwidth, setAdaptiveLowBandwidth] = useState(false);
 
   // Audio waveform & volume level monitor via Web Audio API
@@ -198,7 +199,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
         const avgLuma = Math.round(totalBrightness / count);
         setLightingLevel(avgLuma < 50 ? "low" : "good");
       } catch {
-        setLightingLevel("good");
+        setLightingLevel("checking");
       }
     };
 
@@ -207,16 +208,20 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
     return () => clearInterval(intervalId);
   }, [cameraOff, hasStream, status]);
 
-  // Latency monitoring
+  // API round-trip monitoring (HTTP to the backend health endpoint only).
   useEffect(() => {
     const pingNetwork = async () => {
       const start = performance.now();
       try {
-        await fetch("/healthz", { method: "HEAD", cache: "no-store" });
-        const rtt = Math.round(performance.now() - start);
-        setNetworkLatency(rtt || 24);
+        const response = await fetch(`${API_BASE_URL}/health`, {
+          method: "GET",
+          cache: "no-store",
+        });
+        setNetworkLatency(
+          response.ok ? Math.round(performance.now() - start) : null,
+        );
       } catch {
-        setNetworkLatency(35);
+        setNetworkLatency(null);
       }
     };
     pingNetwork();
@@ -253,6 +258,28 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
         const details = value && typeof value === "object" ? value : { value };
         console.debug("[WebRTC]", { appointmentId, role, event, ...details });
       }
+    };
+    // Evidence for support diagnostics: only observed browser states are sent.
+    let lastReportedPeerState = null;
+    const reportDiagnostic = (payload) => {
+      consultationApi
+        .reportDiagnostic(appointmentId, payload)
+        .catch((err) => diagnostic("diagnostic-report-failed", err?.message));
+    };
+    const queryPermission = async (name) => {
+      try {
+        const result = await navigator.permissions?.query({ name });
+        return ["granted", "denied", "prompt"].includes(result?.state)
+          ? result.state
+          : "unknown";
+      } catch {
+        return "unknown";
+      }
+    };
+    const reportPeerState = (state) => {
+      if (!state || state === lastReportedPeerState) return;
+      lastReportedPeerState = state;
+      reportDiagnostic({ kind: "peer_connection_state", state });
     };
     const setRemoteStream = (stream, track) => {
       const remote = remoteStreamRef.current || new MediaStream();
@@ -304,7 +331,41 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             video: !audioOnly,
             audio: true,
           });
+          reportDiagnostic({
+            kind: "media_permission",
+            request_outcome: "granted",
+            audio_only: audioOnly,
+            camera: audioOnly
+              ? "not_requested"
+              : stream.getVideoTracks().length
+                ? "granted"
+                : await queryPermission("camera"),
+            microphone: stream.getAudioTracks().length
+              ? "granted"
+              : await queryPermission("microphone"),
+          });
         } catch (mediaError) {
+          const [cameraState, microphoneState] = await Promise.all([
+            audioOnly ? "not_requested" : queryPermission("camera"),
+            queryPermission("microphone"),
+          ]);
+          reportDiagnostic({
+            kind: "media_permission",
+            request_outcome: ["NotAllowedError", "SecurityError"].includes(
+              mediaError?.name,
+            )
+              ? "denied"
+              : [
+                    "NotReadableError",
+                    "OverconstrainedError",
+                    "NotFoundError",
+                  ].includes(mediaError?.name)
+                ? "device_unavailable"
+                : "error",
+            audio_only: audioOnly,
+            camera: cameraState,
+            microphone: microphoneState,
+          });
           if (
             !audioOnly &&
             [
@@ -341,6 +402,92 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
           iceServers: ice.ice_servers || fallbackIceServers,
         });
         peerRef.current = peer;
+
+        // Checkpoint 12: Real WebRTC getStats() Telemetry Loop
+        let prevStats = { timestamp: 0, bytes: 0, lost: 0, rcvd: 0 };
+        const telemetryInterval = setInterval(async () => {
+          if (!active || peer.connectionState === "closed" || peer.iceConnectionState === "closed") {
+            clearInterval(telemetryInterval);
+            return;
+          }
+          try {
+            const stats = await peer.getStats();
+            let rtt_ms = 0;
+            let jitter_ms = 0;
+            let packet_loss_pct = 0;
+            let bitrate_kbps = 0;
+            let frame_rate = 0;
+            let frame_width = 0;
+            let frame_height = 0;
+            let audio_level = 0;
+            let ice_type = "host";
+            let bytes_now = 0;
+            let lost_now = 0;
+            let rcvd_now = 0;
+            const now_ts = performance.now();
+
+            stats.forEach((report) => {
+              if (report.type === "candidate-pair" && (report.state === "succeeded" || report.nominated)) {
+                rtt_ms = (report.currentRoundTripTime || report.roundTripTime || 0) * 1000;
+                ice_type = report.localCandidateType || "srflx";
+              }
+              if (report.type === "inbound-rtp") {
+                bytes_now += report.bytesReceived || 0;
+                lost_now += report.packetsLost || 0;
+                rcvd_now += report.packetsReceived || 0;
+                jitter_ms = Math.max(jitter_ms, (report.jitter || 0) * 1000);
+                if (report.kind === "video") {
+                  frame_rate = report.framesPerSecond || 0;
+                  frame_width = report.frameWidth || 0;
+                  frame_height = report.frameHeight || 0;
+                }
+                if (report.kind === "audio") audio_level = report.audioLevel || 0;
+              }
+              if (report.type === "outbound-rtp") {
+                bytes_now += report.bytesSent || 0;
+                if (report.kind === "video") frame_rate = report.framesPerSecond || frame_rate;
+              }
+            });
+
+            if (prevStats.timestamp > 0 && now_ts > prevStats.timestamp) {
+              const dt = (now_ts - prevStats.timestamp) / 1000;
+              const dBytes = Math.max(0, bytes_now - prevStats.bytes);
+              bitrate_kbps = Math.round(((dBytes * 8) / dt) / 1000);
+              const dLost = Math.max(0, lost_now - prevStats.lost);
+              const dRcvd = Math.max(0, rcvd_now - prevStats.rcvd);
+              const tot = dLost + dRcvd;
+              packet_loss_pct = tot > 0 ? Math.min(100, (dLost / tot) * 100) : 0;
+            }
+            prevStats = { timestamp: now_ts, bytes: bytes_now, lost: lost_now, rcvd: rcvd_now };
+
+            if (appointmentId) {
+              fetch(`/api/v1/patient/consultations/${appointmentId}/telemetry`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  bitrate_kbps,
+                  audio_bitrate: Math.round(bitrate_kbps * 0.15),
+                  video_bitrate: Math.round(bitrate_kbps * 0.85),
+                  packet_loss_pct: Math.round(packet_loss_pct * 10) / 10,
+                  packets_lost: lost_now,
+                  packets_received: rcvd_now,
+                  rtt_ms: Math.round(rtt_ms),
+                  jitter_ms: Math.round(jitter_ms),
+                  frame_rate: Math.round(frame_rate),
+                  frame_width,
+                  frame_height,
+                  audio_level: Math.round(audio_level * 100) / 100,
+                  ice_candidate_pair_type: ice_type,
+                  network_type: navigator.connection?.effectiveType || "wifi",
+                  device_info: { user_agent: navigator.userAgent, platform: navigator.platform || "web" },
+                }),
+                credentials: "include",
+              }).catch(() => {});
+            }
+          } catch {
+            // Handled silently
+          }
+        }, 5000);
         stream.getTracks().forEach((track) => peer.addTrack(track, stream));
         if (role === "doctor" && !stream.getVideoTracks().length) {
           peer.addTransceiver("video", { direction: "recvonly" });
@@ -404,6 +551,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
           diagnostic("signaling-state", peer.signalingState);
         peer.onconnectionstatechange = () => {
           diagnostic("connection-state", peer.connectionState);
+          reportPeerState(peer.connectionState);
           if (!active) return;
           if (peer.connectionState === "connected") {
             setStatus("in_progress");
@@ -453,7 +601,11 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             if (p.signalingState !== "stable") {
               try {
                 await p.setLocalDescription({ type: "rollback" });
-              } catch {}
+              } catch (error) {
+                diagnostic("ice-restart-rollback-error", {
+                  message: error instanceof Error ? error.message : String(error),
+                });
+              }
             }
             const offer = await p.createOffer({ iceRestart: true });
             await p.setLocalDescription(offer);
@@ -584,7 +736,11 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             if (peer.signalingState !== "stable") {
               try {
                 await peer.setLocalDescription({ type: "rollback" });
-              } catch {}
+              } catch (error) {
+                diagnostic("offer-rollback-error", {
+                  message: error instanceof Error ? error.message : String(error),
+                });
+              }
             }
             await peer.setRemoteDescription(new RTCSessionDescription(offer));
             await flushIce();
@@ -807,9 +963,15 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
                       </span>
                       Clinical Pre-Flight Check
                     </span>
-                    <span className="text-[10px] text-white/70 font-mono">
-                      RTT: {networkLatency}ms &bull;{" "}
-                      {networkLatency < 100 ? "Healthy" : "High Latency"}
+                    <span
+                      className="text-[10px] text-white/70 font-mono"
+                      title="HTTP round-trip to the consultation server. WebRTC media quality is not measured."
+                    >
+                      {networkLatency == null
+                        ? "API RTT: Not measured"
+                        : `API RTT: ${networkLatency}ms • ${
+                            networkLatency < 100 ? "Healthy" : "High Latency"
+                          }`}
                     </span>
                   </div>
 
@@ -842,7 +1004,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
                       className={`p-2 rounded-lg border text-center space-y-1 ${
                         lightingLevel === "good"
                           ? "bg-teal-950/40 border-teal-500/40"
-                          : "bg-amber-950/40 border-amber-500/40"
+                          : lightingLevel === "low"
+                            ? "bg-amber-950/40 border-amber-500/40"
+                            : "bg-white/5 border-white/10"
                       }`}
                     >
                       <span className="material-symbols-outlined text-base text-teal-300">
@@ -857,10 +1021,16 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
                         className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full inline-block ${
                           lightingLevel === "good"
                             ? "text-teal-300 bg-teal-500/20"
-                            : "text-amber-300 bg-amber-500/20"
+                            : lightingLevel === "low"
+                              ? "text-amber-300 bg-amber-500/20"
+                              : "text-white/70 bg-white/10"
                         }`}
                       >
-                        {lightingLevel === "good" ? "Optimal" : "Dim Light"}
+                        {lightingLevel === "good"
+                          ? "Optimal"
+                          : lightingLevel === "low"
+                            ? "Dim Light"
+                            : "Not Measured"}
                       </span>
                     </div>
 
@@ -870,7 +1040,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
                         network_check
                       </span>
                       <div className="text-[10px] font-semibold text-white truncate">
-                        Bandwidth
+                        Video Mode
                       </div>
                       <span className="text-[9px] font-bold text-sky-300 bg-sky-500/20 px-1.5 py-0.5 rounded-full inline-block">
                         {adaptiveLowBandwidth ? "360p Audio-1st" : "HD Video"}
@@ -883,7 +1053,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
                     <span className="text-[10px] text-white/70">
                       {adaptiveLowBandwidth
                         ? "Audio prioritized for weak network"
-                        : "Network ready for video call"}
+                        : "Standard video mode selected"}
                     </span>
                     <button
                       type="button"

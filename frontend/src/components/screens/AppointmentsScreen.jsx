@@ -115,7 +115,15 @@ function formatDbAppointment(apt) {
 
   const paymentStatusLabel = isExpiredPendingPayment
     ? "Payment Expired"
-    : isPaid
+    : apt.payment_status === "refund_pending_approval"
+      ? "Refund Pending Approval"
+      : apt.payment_status === "refund_processing"
+        ? "Refund Processing"
+        : apt.payment_status === "refund_failed"
+          ? "Refund Failed"
+          : apt.payment_status === "partially_refunded"
+            ? "Partially Refunded"
+            : isPaid
       ? "Paid"
       : isExplicitlyFree
         ? "No Payment Required"
@@ -2260,16 +2268,16 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 Cancellation &amp; Refund Policy
               </div>
               <p className="text-[11px] leading-relaxed text-amber-900">
-                Appointments cancelled at least 2 hours prior to consultation
-                time are eligible for a 100% refund. Refunds are processed
-                automatically via Razorpay to the original payment source within
-                5–7 business days.
+                Refund eligibility and amount are determined from the verified
+                payment and the clinic’s current cancellation policy.
+                Cancellation does not confirm a refund; check Payments for
+                status updates and provider settlement.
               </p>
               <div className="pt-1 flex items-center gap-2 font-bold text-[11px]">
                 <span className="text-[#577877]">Refund Status:</span>
                 {cancelApt.isPaid ? (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
-                    ✓ Eligible for 100% Refund ({cancelApt.fee})
+                    Policy review required
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-full bg-gray-100 text-[#577877] text-[10px]">

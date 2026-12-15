@@ -5,7 +5,7 @@ from httpx import ASGITransport, AsyncClient
 
 from teleconsult.main import app
 from teleconsult.modules.identity.auth_routes import password_hash
-from tests.conftest import TEST_DOCTOR_ID, TEST_TENANT
+from tests.conftest import TEST_DOCTOR_ID, TEST_TENANT, grant_support_access
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -92,6 +92,8 @@ async def test_help_support_end_to_end_across_portals_on_isolated_test_db(mongod
             "created_at": now,
         },
     ])
+    # Checkpoint 7: assigning unassigned portal tickets is supervisor work.
+    await grant_support_access(db, TEST_TENANT, support_user_id)
     await db["patients"].insert_one({
         "id": patient_id,
         "user_id": patient_id,
@@ -214,7 +216,7 @@ async def test_help_support_end_to_end_across_portals_on_isolated_test_db(mongod
             json={"escalated_to": "Billing Operations"},
         )
         assert esc_res.status_code == 200, esc_res.text
-        assert esc_res.json()["status"] == "escalated"
+        assert esc_res.json()["escalated_to"] == "Billing Operations"
 
         resolve_res = await support_client.post(
             f"/api/v1/support-dashboard/tickets/{a_ticket['id']}/resolve",

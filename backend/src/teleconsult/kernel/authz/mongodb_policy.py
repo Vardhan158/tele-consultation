@@ -6,6 +6,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "doctor": frozenset({"doctor:read:self", "doctor:write:self", "clinical:read:authorized"}),
     "clinic_admin": frozenset({"clinic:doctor:read", "clinic:doctor:approve", "clinic:settings:write", "clinic:appointments:read", "clinic:appointments:write", "clinic:patients:read", "clinic:reports:read", "clinic:audit:read", "clinic:insurance:read", "clinic:insurance:write"}),
     "platform_support": frozenset({"support:read:scoped"}),
+    "support": frozenset({"support:tickets:assigned"}),
+    "support_supervisor": frozenset({"support:tickets:department", "support:tickets:assign", "support:escalations:manage", "support:team:read"}),
     "security_operations": frozenset({"security:audit:read"}),
 }
 
@@ -16,6 +18,10 @@ class MongoPrincipal:
     tenant_id: str
     role: str
     clinic_id: str | None = None
+    # Support desk scope (Checkpoint 7): active department IDs and permitted modules,
+    # resolved from MongoDB on every request so changes apply to existing sessions.
+    department_ids: tuple[str, ...] = ()
+    modules: frozenset[str] = frozenset()
 
     @property
     def permissions(self) -> frozenset[str]:

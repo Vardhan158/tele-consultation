@@ -3,20 +3,25 @@
 These routes deliberately do not use the legacy SQL session. Every query carries
 the authenticated tenant (and, where present, clinic) scope explicitly.
 """
-from datetime import UTC, datetime, timedelta
 import re
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal, require_permission
 from teleconsult.kernel.mongodb.client import mongo_database
-from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.modules.identity.auth_routes import token_hash
+from teleconsult.services import support_rbac as rbac
+from teleconsult.services import support_workload as workload
+from teleconsult.services.appointment_lifecycle import (
+    cancel_appointment_core,
+    reschedule_appointment_core,
+)
 
 router = APIRouter(prefix="/clinic-admin", tags=["clinic-administration"])
 
@@ -27,18 +32,64 @@ async def clinic_admin(request: Request) -> MongoPrincipal:
         raise HTTPException(503, "MongoDB clinic administration is not enabled")
     raw = request.cookies.get("teleconsult_session")
     if not raw:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            raw = auth_header[7:].strip() or None
+    if not raw:
         raise HTTPException(401, "Authentication required")
     db = mongo_database.database()
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
     session = await db["user_sessions"].find_one({
-        "tenant_id": settings.default_tenant_id,
         "token_hash": token_hash(raw),
         "revoked_at": {"$exists": False},
-        "expires_at": {"$gt": datetime.now(UTC)},
+        "$or": [
+            {"expires_at": {"$gt": now_dt}},
+            {"expires_at": {"$gt": now_iso}},
+        ],
     })
-    user = await db["users"].find_one({"tenant_id": settings.default_tenant_id, "id": session["user_id"]}) if session else None
-    if not user or user.get("role") != "clinic_admin":
+    if not session:
+        raise HTTPException(401, "Session expired or invalid")
+    user = await db["users"].find_one({"tenant_id": session.get("tenant_id", settings.default_tenant_id), "id": session["user_id"]})
+    if not user:
+        raise HTTPException(401, "Session expired or invalid")
+    if user.get("active") is False:
+        raise HTTPException(403, "Account is deactivated")
+    restricted_until = user.get("restricted_until")
+    if restricted_until:
+        if isinstance(restricted_until, str):
+            try:
+                restricted_until = datetime.fromisoformat(restricted_until.replace("Z", "+00:00"))
+            except ValueError:
+                restricted_until = None
+        if restricted_until is not None:
+            if getattr(restricted_until, "tzinfo", None) is None:
+                restricted_until = restricted_until.replace(tzinfo=UTC)
+            if restricted_until > now_dt:
+                raise HTTPException(423, "Account temporarily restricted")
+    if user.get("must_change_password"):
+        raise HTTPException(403, "Password change required before accessing workspace")
+    if user.get("role") != "clinic_admin":
         raise HTTPException(403, "Clinic administrator access required")
     return MongoPrincipal(user_id=user["id"], tenant_id=user["tenant_id"], role=user["role"], clinic_id=user.get("clinic_id"))
+
+
+async def _revoke_user_sessions_and_tokens(db: Any, tenant_id: str, user_id: str, now: datetime) -> None:
+    """Revoke all active sessions, refresh tokens, recovery tokens, and WS rooms for a user."""
+    await db["user_sessions"].update_many(
+        {"tenant_id": tenant_id, "user_id": user_id, "revoked_at": {"$exists": False}},
+        {"$set": {"revoked_at": now}},
+    )
+    await db["refresh_tokens"].update_many(
+        {"tenant_id": tenant_id, "user_id": user_id, "revoked_at": {"$exists": False}},
+        {"$set": {"revoked_at": now}},
+    )
+    await db["recovery_tokens"].update_many(
+        {"user_id": user_id, "used_at": None},
+        {"$set": {"used_at": now}},
+    )
+    from teleconsult.modules.consultation.signaling import disconnect_user_sessions
+    await disconnect_user_sessions(user_id)
 
 
 def _scope(principal: MongoPrincipal) -> dict[str, Any]:
@@ -72,7 +123,10 @@ class ClinicSettings(BaseModel):
 
 class AppointmentUpdate(BaseModel):
     starts_at: str | None = None
+    slot_id: str | None = None
     reason: str | None = Field(default=None, max_length=1000)
+    idempotency_key: str | None = Field(default=None, max_length=200)
+    override_policy: bool = False
 
 
 @router.get("/dashboard")
@@ -123,72 +177,63 @@ async def appointments(status: str = "", doctor_id: str = "", date: str = "", se
     if date: query["starts_at"] = {"$regex": f"^{date}"}
     if search: query["$or"] = [{"patient_name": {"$regex": search, "$options": "i"}}, {"doctor_name": {"$regex": search, "$options": "i"}}]
     collection = mongo_database.database()["appointments"]
+    clinic_settings = await mongo_database.database()["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+    clinic_timezone = (clinic_settings or {}).get("timezone") or "Asia/Kolkata"
     items = [_clean(x) async for x in collection.find(query).sort("starts_at", 1).skip(offset).limit(limit)]
+    for item in items:
+        item.setdefault("timezone", clinic_timezone)
     return {"items": items, "total": await collection.count_documents(query), "offset": offset, "limit": limit}
 
 
 @router.post("/appointments/{appointment_id}/cancel")
-async def cancel_appointment(appointment_id: str, payload: AppointmentUpdate = AppointmentUpdate(), principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, str]:
+async def cancel_appointment(
+    appointment_id: str,
+    payload: AppointmentUpdate = AppointmentUpdate(),
+    principal: MongoPrincipal = Depends(clinic_admin),
+    idempotency_header: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, str]:
     require_permission(principal, "clinic:appointments:write")
-    db, scope = mongo_database.database(), _scope(principal)
-    now = datetime.now(UTC)
-    result = await db["appointments"].update_one({**scope, "id": appointment_id, "status": {"$nin": ["cancelled", "completed"]}}, {"$set": {"status": "cancelled", "cancelled_by": principal.user_id, "cancelled_at": now, "cancellation_reason": payload.reason}})
-    if result.modified_count != 1: raise HTTPException(409, "Appointment cannot be cancelled")
-    await _appointment_audit(db, scope, principal, appointment_id, "appointment.cancelled", payload.reason)
+    await cancel_appointment_core(
+        mongo_database.database(),
+        client=mongo_database.client,
+        tenant_id=str(principal.tenant_id),
+        clinic_id=principal.clinic_id,
+        appointment_id=appointment_id,
+        actor_id=str(principal.user_id),
+        actor_role=principal.role,
+        reason=payload.reason,
+        idempotency_key=payload.idempotency_key or idempotency_header,
+        override_policy=payload.override_policy,
+        audit_action="clinic_admin.appointment.cancelled",
+    )
     return {"status": "cancelled"}
 
 
 @router.post("/appointments/{appointment_id}/reschedule")
-async def reschedule_appointment(appointment_id: str, payload: AppointmentUpdate, principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, str]:
+async def reschedule_appointment(
+    appointment_id: str,
+    payload: AppointmentUpdate,
+    principal: MongoPrincipal = Depends(clinic_admin),
+    idempotency_header: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, str]:
     require_permission(principal, "clinic:appointments:write")
-    if not payload.starts_at: raise HTTPException(422, "starts_at is required")
-    db, scope = mongo_database.database(), _scope(principal)
-    appointment = await db["appointments"].find_one({**scope, "id": appointment_id})
-    if not appointment or appointment.get("status") in {"cancelled", "completed"}: raise HTTPException(409, "Appointment cannot be rescheduled")
-    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
-    clinic_zone = get_safe_timezone((clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE)
-    new_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
-    duration_min = int(appointment.get("duration_minutes") or 0)
-    if duration_min <= 0 and appointment.get("starts_at") and appointment.get("ends_at"):
-        try:
-            diff_mins = int(round((to_utc_datetime(appointment["ends_at"], default_tz=UTC) - to_utc_datetime(appointment["starts_at"], default_tz=UTC)).total_seconds() / 60))
-            if diff_mins > 0:
-                duration_min = diff_mins
-        except (ValueError, TypeError):
-            pass
-    if duration_min <= 0:
-        duration_min = 30
-    new_ends_utc = new_starts_utc + timedelta(minutes=duration_min)
-    active_apts = await db["appointments"].find({**scope, "doctor_id": appointment["doctor_id"], "status": {"$nin": ["cancelled", "completed"]}, "id": {"$ne": appointment_id}}).to_list(500)
-    for existing in active_apts:
-        if not existing.get("starts_at"):
-            continue
-        try:
-            ex_start = to_utc_datetime(existing["starts_at"], default_tz=UTC)
-            ex_end = to_utc_datetime(existing["ends_at"], default_tz=UTC) if existing.get("ends_at") else ex_start + timedelta(minutes=int(existing.get("duration_minutes") or 30))
-        except (ValueError, TypeError):
-            continue
-        if ex_start < new_ends_utc and ex_end > new_starts_utc:
-            raise HTTPException(409, "Doctor is already booked for that time")
-    result = await db["appointments"].update_one(
-        {**scope, "id": appointment_id, "status": appointment["status"]},
-        {"$set": {
-            "starts_at": new_starts_utc.isoformat(),
-            "ends_at": new_ends_utc.isoformat(),
-            "duration_minutes": duration_min,
-            "status": "rescheduled",
-            "rescheduled_by": principal.user_id,
-            "rescheduled_at": datetime.now(UTC),
-            "reschedule_reason": payload.reason,
-        }},
+    await reschedule_appointment_core(
+        mongo_database.database(),
+        client=mongo_database.client,
+        tenant_id=str(principal.tenant_id),
+        clinic_id=principal.clinic_id,
+        appointment_id=appointment_id,
+        actor_id=str(principal.user_id),
+        actor_role=principal.role,
+        starts_at=payload.starts_at,
+        slot_id=payload.slot_id,
+        reason=payload.reason,
+        idempotency_key=payload.idempotency_key or idempotency_header,
+        override_policy=payload.override_policy,
+        audit_action="clinic_admin.appointment.rescheduled",
+        require_available_slot_when_configured=True,
     )
-    if result.modified_count != 1: raise HTTPException(409, "Appointment changed before rescheduling")
-    await _appointment_audit(db, scope, principal, appointment_id, "appointment.rescheduled", payload.reason)
     return {"status": "rescheduled"}
-
-
-async def _appointment_audit(db, scope, principal, appointment_id: str, action: str, reason: str | None) -> None:
-    await db["audit_logs"].insert_one({"id": str(uuid4()), **scope, "actor_id": principal.user_id, "action": action, "target_id": appointment_id, "metadata": {"reason": reason}, "created_at": datetime.now(UTC)})
 
 
 @router.get("/patients")
@@ -264,28 +309,309 @@ async def update_clinic_settings(payload: ClinicSettings, principal: MongoPrinci
     return {"status": "updated"}
 
 
+SupportDeskRole = Literal["support", "support_supervisor"]
+
+
 class SupportStaffCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=100)
     email: str = Field(min_length=5, max_length=254)
     mobile_number: str = Field(default="", max_length=32)
     password: str = Field(min_length=8, max_length=128)
+    role: SupportDeskRole = "support"
+    department_ids: list[str] = Field(min_length=1, max_length=20)
+    max_active_tickets: int | None = Field(default=None, ge=0, le=500)
+
+
+class SupportStaffAccessUpdate(BaseModel):
+    role: SupportDeskRole | None = None
+    department_ids: list[str] | None = Field(default=None, min_length=1, max_length=20)
+    max_active_tickets: int | None = Field(default=None, ge=0, le=500)
+
+
+class SupportWorkloadSettingsUpdate(BaseModel):
+    default_agent_max_active_tickets: int | None = Field(default=None, ge=0, le=500)
+    agent_presence_stale_seconds: int | None = Field(default=None, ge=30, le=3600)
+
+
+class SupportDepartmentCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    key: str | None = Field(default=None, max_length=40)
+    description: str = Field(default="", max_length=300)
+    ticket_categories: list[str] = Field(default_factory=list, max_length=30)
+    modules: list[str] = Field(min_length=1, max_length=len(rbac.SUPPORT_MODULES))
+
+
+class SupportDepartmentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    ticket_categories: list[str] | None = Field(default=None, max_length=30)
+    modules: list[str] | None = Field(default=None, min_length=1, max_length=len(rbac.SUPPORT_MODULES))
+    active: bool | None = None
+
+
+def _normalize_slugs(values: list[str], label: str) -> list[str]:
+    cleaned = sorted({v.strip().lower().replace(" ", "_") for v in values if v and v.strip()})
+    for value in cleaned:
+        if not rbac.KEY_PATTERN.match(value):
+            raise HTTPException(422, f"Invalid {label}: {value}")
+    return cleaned
+
+
+def _validate_modules(modules: list[str]) -> list[str]:
+    cleaned = _normalize_slugs(modules, "module")
+    unknown = [m for m in cleaned if m not in rbac.SUPPORT_MODULES]
+    if unknown:
+        raise HTTPException(422, f"Unknown support modules: {', '.join(unknown)}")
+    return cleaned
+
+
+async def _visible_department(db: Any, principal: MongoPrincipal, department_id: str) -> dict[str, Any] | None:
+    query: dict[str, Any] = {"tenant_id": principal.tenant_id, "id": department_id}
+    department = await db["support_departments"].find_one(query)
+    if department and principal.clinic_id and department.get("clinic_id") not in (None, principal.clinic_id):
+        return None
+    return department
+
+
+async def _validated_department_ids(db: Any, principal: MongoPrincipal, department_ids: list[str]) -> list[str]:
+    unique_ids = sorted(set(department_ids))
+    for department_id in unique_ids:
+        department = await _visible_department(db, principal, department_id)
+        if not department or department.get("active") is False:
+            raise HTTPException(422, "Every department must be an active department in your organisation")
+    return unique_ids
+
+
+async def _check_category_conflicts(
+    db: Any, principal: MongoPrincipal, categories: list[str], exclude_id: str | None = None,
+) -> None:
+    if not categories:
+        return
+    query: dict[str, Any] = {"tenant_id": principal.tenant_id, "ticket_categories": {"$in": categories}}
+    if exclude_id:
+        query["id"] = {"$ne": exclude_id}
+    clash = await db["support_departments"].find_one(query)
+    if clash:
+        overlap = sorted(set(categories) & set(clash.get("ticket_categories") or []))
+        raise HTTPException(409, f"Ticket categories already routed to {clash.get('name')}: {', '.join(overlap)}")
+
+
+async def _staff_audit(db: Any, principal: MongoPrincipal, action: str, target_id: str, metadata: dict[str, Any], now: datetime) -> None:
+    await db["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        **_scope(principal),
+        "actor_id": principal.user_id,
+        "actor_role": principal.role,
+        "action": action,
+        "target_id": target_id,
+        "metadata": metadata,
+        "created_at": now,
+    })
+
+
+@router.get("/support-departments")
+async def list_support_departments(principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, Any]:
+    db = mongo_database.database()
+    await rbac.ensure_default_departments(db, principal.tenant_id, principal.user_id)
+    items = []
+    for department in await rbac.list_departments(db, principal.tenant_id, principal.clinic_id):
+        member_query = {**_scope(principal), "role": {"$in": sorted(rbac.SUPPORT_DESK_ROLES)},
+                        "department_ids": department["id"]}
+        items.append({
+            **_clean(dict(department)),
+            "member_count": await db["users"].count_documents(member_query),
+            "supervisor_count": await db["users"].count_documents({**member_query, "role": rbac.SUPPORT_SUPERVISOR_ROLE}),
+            "open_ticket_count": await db["support_tickets"].count_documents({
+                "tenant_id": principal.tenant_id, "department_id": department["id"],
+                "status": {"$nin": ["resolved", "closed", "RESOLVED", "CLOSED"]},
+            }),
+        })
+    return {"items": items, "available_modules": list(rbac.SUPPORT_MODULES)}
+
+
+@router.post("/support-departments", status_code=201)
+async def create_support_department(
+    payload: SupportDepartmentCreate,
+    principal: MongoPrincipal = Depends(clinic_admin),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    await rbac.ensure_default_departments(db, principal.tenant_id, principal.user_id)
+    name = payload.name.strip()
+    key = (payload.key or name).strip().lower().replace(" ", "_").replace("-", "_")
+    if not rbac.KEY_PATTERN.match(key):
+        raise HTTPException(422, "Department key must start with a letter and use lowercase letters, digits or underscores")
+    if await db["support_departments"].find_one({"tenant_id": principal.tenant_id, "key": key}):
+        raise HTTPException(409, "A department with this key already exists")
+    categories = _normalize_slugs(payload.ticket_categories, "ticket category")
+    await _check_category_conflicts(db, principal, categories)
+    now = datetime.now(UTC)
+    doc = {
+        "id": f"dept-{uuid4().hex[:12]}",
+        "tenant_id": principal.tenant_id,
+        "clinic_id": principal.clinic_id,
+        "key": key,
+        "name": name,
+        "description": payload.description.strip(),
+        "ticket_categories": categories,
+        "modules": _validate_modules(payload.modules),
+        "active": True,
+        "is_default": False,
+        "created_by": principal.user_id,
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        await db["support_departments"].insert_one(dict(doc))
+    except DuplicateKeyError as exc:
+        raise HTTPException(409, "A department with this key already exists") from exc
+    await _staff_audit(db, principal, "support_department.created", doc["id"],
+                       {"key": key, "name": name, "ticket_categories": categories, "modules": doc["modules"]}, now)
+    return _clean(doc)
+
+
+@router.patch("/support-departments/{department_id}")
+async def update_support_department(
+    department_id: str,
+    payload: SupportDepartmentUpdate,
+    principal: MongoPrincipal = Depends(clinic_admin),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    department = await _visible_department(db, principal, department_id)
+    if not department:
+        raise HTTPException(404, "Department not found")
+    updates: dict[str, Any] = {}
+    if payload.name is not None:
+        updates["name"] = payload.name.strip()
+    if payload.description is not None:
+        updates["description"] = payload.description.strip()
+    if payload.ticket_categories is not None:
+        categories = _normalize_slugs(payload.ticket_categories, "ticket category")
+        await _check_category_conflicts(db, principal, categories, exclude_id=department_id)
+        updates["ticket_categories"] = categories
+    if payload.modules is not None:
+        updates["modules"] = _validate_modules(payload.modules)
+    if payload.active is not None:
+        if payload.active is False and department.get("key") == "general":
+            raise HTTPException(409, "The General department is the routing fallback and cannot be deactivated")
+        updates["active"] = payload.active
+    if not updates:
+        raise HTTPException(422, "No changes supplied")
+    now = datetime.now(UTC)
+    updates["updated_at"] = now
+    await db["support_departments"].update_one({"tenant_id": principal.tenant_id, "id": department_id}, {"$set": updates})
+    changes = {k: {"from": department.get(k), "to": v} for k, v in updates.items() if k != "updated_at"}
+    await _staff_audit(db, principal, "support_department.updated", department_id, {"changes": changes}, now)
+    if {"modules", "active", "ticket_categories"} & set(updates):
+        members = await db["users"].distinct("id", {"tenant_id": principal.tenant_id, "department_ids": department_id})
+        if members:
+            await db["users"].update_many(
+                {"tenant_id": principal.tenant_id, "id": {"$in": members}},
+                {"$inc": {"permissions_version": 1}, "$set": {"permissions_updated_at": now}},
+            )
+        await _staff_audit(db, principal, "support_permissions.changed", department_id, {
+            "reason": "department_permissions_updated", "affected_user_ids": members,
+            "fields": sorted({"modules", "active", "ticket_categories"} & set(updates)),
+        }, now)
+    updated = await db["support_departments"].find_one({"tenant_id": principal.tenant_id, "id": department_id})
+    return _clean(dict(updated or {}))
 
 
 class SupportStaffStatusUpdate(BaseModel):
     active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+    max_active_tickets: int | None = Field(default=None, ge=0, le=500)
 
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+@router.get("/support-workload-settings")
+async def get_support_workload_settings(principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, Any]:
+    db = mongo_database.database()
+    policy = await workload.get_workload_policy(db, principal.tenant_id)
+    return {
+        "tenant_id": principal.tenant_id,
+        **policy,
+    }
+
+
+@router.patch("/support-workload-settings")
+async def update_support_workload_settings(
+    payload: SupportWorkloadSettingsUpdate,
+    principal: MongoPrincipal = Depends(clinic_admin),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    now = datetime.now(UTC)
+    before = await workload.get_workload_policy(db, principal.tenant_id)
+    updates: dict[str, Any] = {"updated_at": now, "updated_by": principal.user_id}
+    if "default_agent_max_active_tickets" in payload.model_fields_set:
+        updates["default_agent_max_active_tickets"] = payload.default_agent_max_active_tickets
+    if "agent_presence_stale_seconds" in payload.model_fields_set:
+        updates["agent_presence_stale_seconds"] = (
+            payload.agent_presence_stale_seconds
+            if payload.agent_presence_stale_seconds is not None
+            else get_settings().support_presence_stale_seconds
+        )
+    await db["clinic_settings"].update_one(
+        {"tenant_id": principal.tenant_id},
+        {"$set": updates, "$setOnInsert": {"tenant_id": principal.tenant_id}},
+        upsert=True,
+    )
+    after = await workload.get_workload_policy(db, principal.tenant_id)
+    await _staff_audit(
+        db,
+        principal,
+        "support_workload_settings.updated",
+        principal.tenant_id,
+        {"before": before, "after": after},
+        now,
+    )
+    return {"tenant_id": principal.tenant_id, **after}
+
+
 @router.get("/support-staff")
 async def list_support_staff(principal: MongoPrincipal = Depends(clinic_admin)) -> list[dict[str, Any]]:
     db, scope = mongo_database.database(), _scope(principal)
-    query = {**scope, "role": "support"}
-    items = [_clean(x) async for x in db["users"].find(query).sort("created_at", -1)]
-    for item in items:
-        item.pop("password_hash", None)
+    query = {**scope, "role": {"$in": sorted(rbac.SUPPORT_DESK_ROLES)}}
+    departments = {d["id"]: d for d in await rbac.list_departments(db, principal.tenant_id, principal.clinic_id)}
+    raw_users = [dict(x) async for x in db["users"].find(query).sort("created_at", -1)]
+    policy = await workload.get_workload_policy(db, principal.tenant_id)
+    snapshots = {
+        s["id"]: s
+        for s in await workload.build_agent_snapshots(
+            db,
+            principal.tenant_id,
+            raw_users,
+            departments_by_id=departments,
+            policy=policy,
+        )
+    }
+    items = []
+    for raw in raw_users:
+        item = _clean(dict(raw))
+        for secret in ("password_hash", "mfa_secret", "mfa_recovery_codes", "mfa_recovery_code_hashes"):
+            item.pop(secret, None)
+        item["departments"] = [
+            {"id": d_id, "name": departments[d_id]["name"], "active": departments[d_id].get("active", True)}
+            for d_id in item.get("department_ids") or [] if d_id in departments
+        ]
+        snap = snapshots.get(item["id"], {})
+        item.update({
+            "availability_status": snap.get("availability_status", "available"),
+            "availability_label": snap.get("availability_label", "Available"),
+            "availability_updated_at": snap.get("availability_updated_at"),
+            "is_online": snap.get("is_online", False),
+            "presence_status": snap.get("presence_status", "offline"),
+            "presence_reason": snap.get("presence_reason", "no_active_session"),
+            "active_session_count": snap.get("active_session_count", 0),
+            "active_ticket_count": snap.get("active_ticket_count", 0),
+            "configured_capacity": snap.get("configured_capacity"),
+            "max_active_tickets": snap.get("max_active_tickets"),
+            "remaining_capacity": snap.get("remaining_capacity"),
+            "is_overloaded": snap.get("is_overloaded", False),
+            "last_activity_at": snap.get("last_activity_at"),
+        })
+        items.append(item)
     return items
 
 
@@ -323,6 +649,7 @@ async def create_support_staff(payload: SupportStaffCreate, principal: MongoPrin
     strength_error = validate_password_strength(payload.password, email=email, full_name=full_name)
     if strength_error:
         raise HTTPException(422, strength_error)
+    department_ids = await _validated_department_ids(db, principal, payload.department_ids)
 
     user_id = str(uuid4())
     now = datetime.now(UTC)
@@ -336,7 +663,12 @@ async def create_support_staff(payload: SupportStaffCreate, principal: MongoPrin
         "terms_version": "v1.0",
         "terms_accepted_at": now,
         "verified_at": now,
-        "role": "support",
+        "role": payload.role,
+        "department_ids": department_ids,
+        "availability_status": "available",
+        "max_active_tickets": payload.max_active_tickets,
+        "permissions_version": 1,
+        "permissions_updated_at": now,
         "active": True,
         "mfa_enabled": False,
         "must_change_password": True,
@@ -354,9 +686,20 @@ async def create_support_staff(payload: SupportStaffCreate, principal: MongoPrin
         "actor_id": principal.user_id,
         "action": "support_staff.created",
         "target_id": user_id,
-        "metadata": {"email": email, "full_name": full_name, "must_change_password": True},
+        "metadata": {"email": email, "full_name": full_name, "must_change_password": True,
+                     "role": payload.role, "department_ids": department_ids,
+                     "max_active_tickets": payload.max_active_tickets},
         "created_at": now,
     })
+    if payload.max_active_tickets is not None:
+        await _staff_audit(
+            db,
+            principal,
+            "support_staff.capacity_changed",
+            user_id,
+            {"from": None, "to": payload.max_active_tickets},
+            now,
+        )
     cleaned = _clean(dict(user_doc))
     cleaned.pop("password_hash", None)
     return cleaned
@@ -371,13 +714,25 @@ async def update_support_staff(user_id: str, payload: SupportStaffStatusUpdate, 
     )
 
     db, scope = mongo_database.database(), _scope(principal)
-    user = await db["users"].find_one({**scope, "id": user_id, "role": "support"})
+    user = await db["users"].find_one({**scope, "id": user_id, "role": {"$in": sorted(rbac.SUPPORT_DESK_ROLES)}})
     if not user:
         raise HTTPException(404, "Support staff member not found")
     now = datetime.now(UTC)
     updates: dict[str, Any] = {"updated_at": now}
     if payload.active is not None:
         updates["active"] = payload.active
+        if payload.active is False:
+            # Revoke all active sessions, refresh tokens, and WebSocket rooms for this user
+            user_tenant = user.get("tenant_id") or principal.tenant_id
+            await _revoke_user_sessions_and_tokens(db, user_tenant, user_id, now)
+            await db["audit_logs"].insert_one({
+                "id": str(uuid4()),
+                **scope,
+                "actor_id": principal.user_id,
+                "action": "session.revoked_on_deactivation",
+                "target_id": user_id,
+                "created_at": now,
+            })
     if payload.password:
         admin_user = await db["users"].find_one({"tenant_id": principal.tenant_id, "id": principal.user_id})
         if admin_user and password_matches(payload.password, admin_user.get("password_hash", "")):
@@ -391,7 +746,23 @@ async def update_support_staff(user_id: str, payload: SupportStaffStatusUpdate, 
             raise HTTPException(422, strength_error)
         updates["password_hash"] = password_hash(payload.password)
         updates["must_change_password"] = True
+        user_tenant = user.get("tenant_id") or principal.tenant_id
+        await _revoke_user_sessions_and_tokens(db, user_tenant, user_id, now)
+    capacity_changed = False
+    previous_capacity = user.get("max_active_tickets")
+    if "max_active_tickets" in payload.model_fields_set and payload.max_active_tickets != previous_capacity:
+        updates["max_active_tickets"] = payload.max_active_tickets
+        capacity_changed = True
     await db["users"].update_one({**scope, "id": user_id}, {"$set": updates})
+    if capacity_changed:
+        await _staff_audit(
+            db,
+            principal,
+            "support_staff.capacity_changed",
+            user_id,
+            {"from": previous_capacity, "to": payload.max_active_tickets},
+            now,
+        )
     await db["audit_logs"].insert_one({
         "id": str(uuid4()),
         **scope,
@@ -403,19 +774,132 @@ async def update_support_staff(user_id: str, payload: SupportStaffStatusUpdate, 
     return {"status": "updated"}
 
 
+@router.patch("/support-staff/{user_id}/access")
+async def update_support_staff_access(
+    user_id: str,
+    payload: SupportStaffAccessUpdate,
+    principal: MongoPrincipal = Depends(clinic_admin),
+) -> dict[str, Any]:
+    """Change a support staff member's role, departments and/or capacity (administrators only)."""
+    db, scope = mongo_database.database(), _scope(principal)
+    user = await db["users"].find_one({**scope, "id": user_id, "role": {"$in": sorted(rbac.SUPPORT_DESK_ROLES)}})
+    if not user:
+        raise HTTPException(404, "Support staff member not found")
+    now = datetime.now(UTC)
+    updates: dict[str, Any] = {}
+    previous_role = user.get("role")
+    previous_departments = sorted(user.get("department_ids") or [])
+    previous_capacity = user.get("max_active_tickets")
+    new_departments = previous_departments
+    if payload.role is not None and payload.role != previous_role:
+        updates["role"] = payload.role
+    if payload.department_ids is not None:
+        new_departments = await _validated_department_ids(db, principal, payload.department_ids)
+        if new_departments != previous_departments:
+            updates["department_ids"] = new_departments
+    if "max_active_tickets" in payload.model_fields_set and payload.max_active_tickets != previous_capacity:
+        updates["max_active_tickets"] = payload.max_active_tickets
+    if not updates:
+        return {
+            "status": "unchanged",
+            "role": previous_role,
+            "department_ids": previous_departments,
+            "max_active_tickets": previous_capacity,
+        }
+
+    rbac_changed = "role" in updates or "department_ids" in updates
+    updates["updated_at"] = now
+    update_ops: dict[str, Any] = {"$set": updates}
+    if rbac_changed:
+        updates["permissions_updated_at"] = now
+        update_ops["$inc"] = {"permissions_version": 1}
+    await db["users"].update_one({**scope, "id": user_id}, update_ops)
+
+    if "role" in updates:
+        await _staff_audit(db, principal, "support_staff.role_changed", user_id,
+                           {"from": previous_role, "to": updates["role"]}, now)
+        # A different role means a different workspace: end existing sessions and sockets.
+        await _revoke_user_sessions_and_tokens(db, user.get("tenant_id") or principal.tenant_id, user_id, now)
+        await _staff_audit(db, principal, "session.revoked_on_role_change", user_id,
+                           {"from": previous_role, "to": updates["role"]}, now)
+    removed = sorted(set(previous_departments) - set(new_departments))
+    if "department_ids" in updates:
+        await _staff_audit(db, principal, "support_staff.departments_changed", user_id, {
+            "from": previous_departments, "to": new_departments,
+            "added": sorted(set(new_departments) - set(previous_departments)), "removed": removed,
+        }, now)
+    if "max_active_tickets" in updates:
+        await _staff_audit(db, principal, "support_staff.capacity_changed", user_id, {
+            "from": previous_capacity, "to": updates["max_active_tickets"],
+        }, now)
+    if rbac_changed:
+        await _staff_audit(db, principal, "support_permissions.changed", user_id, {
+            "reason": "staff_access_updated", "fields": sorted(k for k in ("role", "department_ids") if k in updates),
+        }, now)
+
+    unassigned: list[str] = []
+    if removed:
+        # Open tickets in departments the member no longer belongs to return to the queue.
+        open_query = {
+            "tenant_id": principal.tenant_id, "assigned_to": user_id, "department_id": {"$in": removed},
+            "status": {"$nin": ["resolved", "closed", "RESOLVED", "CLOSED"]},
+        }
+        unassigned = await db["support_tickets"].distinct("id", open_query)
+        for ticket_id in unassigned:
+            await db["support_tickets"].update_one(
+                {"tenant_id": principal.tenant_id, "id": ticket_id, "assigned_to": user_id},
+                {"$set": {"assigned_to": None, "assigned_to_name": None, "updated_at": now},
+                 "$push": {"history": {
+                     "id": str(uuid4()), "action": "unassigned", "actor_id": principal.user_id,
+                     "details": "Unassigned: assignee no longer belongs to this department",
+                     "created_at": now.isoformat(),
+                 }}},
+            )
+            await _staff_audit(db, principal, "support_ticket.unassigned_on_access_change", ticket_id,
+                               {"previous_assigned_to": user_id, "removed_department_ids": removed}, now)
+    if rbac_changed and "role" not in updates:
+        # Sessions stay valid; permissions are re-evaluated from MongoDB on each request.
+        from teleconsult.modules.consultation.signaling import disconnect_user_sessions
+        await disconnect_user_sessions(user_id)
+    refreshed = await db["users"].find_one({**scope, "id": user_id}) or {}
+    return {
+        "status": "updated",
+        "role": refreshed.get("role"),
+        "department_ids": refreshed.get("department_ids") or [],
+        "max_active_tickets": refreshed.get("max_active_tickets"),
+        "permissions_version": refreshed.get("permissions_version"),
+        "sessions_revoked": "role" in updates,
+        "unassigned_ticket_ids": unassigned,
+    }
+
+
 @router.delete("/support-staff/{user_id}")
 async def delete_support_staff(user_id: str, principal: MongoPrincipal = Depends(clinic_admin)) -> dict[str, str]:
     db, scope = mongo_database.database(), _scope(principal)
-    result = await db["users"].delete_one({**scope, "id": user_id, "role": "support"})
+    existing = await db["users"].find_one({**scope, "id": user_id, "role": {"$in": sorted(rbac.SUPPORT_DESK_ROLES)}})
+    if not existing:
+        raise HTTPException(404, "Support staff member not found")
+    now = datetime.now(UTC)
+    user_tenant = existing.get("tenant_id") or principal.tenant_id
+    await _revoke_user_sessions_and_tokens(db, user_tenant, user_id, now)
+    result = await db["users"].delete_one({**scope, "id": user_id, "role": {"$in": sorted(rbac.SUPPORT_DESK_ROLES)}})
     if result.deleted_count != 1:
         raise HTTPException(404, "Support staff member not found")
     await db["audit_logs"].insert_one({
         "id": str(uuid4()),
         **scope,
         "actor_id": principal.user_id,
+        "action": "session.revoked_on_deletion",
+        "target_id": user_id,
+        "created_at": now,
+    })
+    await db["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        **scope,
+        "actor_id": principal.user_id,
         "action": "support_staff.deleted",
         "target_id": user_id,
-        "created_at": datetime.now(UTC),
+        "created_at": now,
     })
     return {"status": "deleted"}
 

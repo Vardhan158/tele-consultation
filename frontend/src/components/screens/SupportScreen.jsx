@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { portalSupportApi } from "../../lib/api";
 
 const PORTAL_CONFIG = {
@@ -246,10 +246,58 @@ export default function SupportScreen({
         : "patient";
   const cfg = PORTAL_CONFIG[effectiveRole] || PORTAL_CONFIG.patient;
 
-  // FAQ & Quick Help State
+  // Knowledge Base State (Checkpoint 15 Dynamic Multilingual API)
   const [faqSearch, setFaqSearch] = useState("");
-  const [openFaqIds, setOpenFaqIds] = useState([cfg.faqs[0]?.id].filter(Boolean));
   const [selectedFaqCategory, setSelectedFaqCategory] = useState(null);
+  const [selectedLanguage, setSelectedLanguage] = useState("en");
+  const [kbArticles, setKbArticles] = useState([]);
+  const [loadingKb, setLoadingKb] = useState(false);
+  const [kbFallbackNotice, setKbFallbackNotice] = useState(null);
+  const [selectedArticleModal, setSelectedArticleModal] = useState(null);
+  const [openFaqIds, setOpenFaqIds] = useState([]);
+
+  const loadKnowledgeBase = useCallback(async () => {
+    setLoadingKb(true);
+    try {
+      const res = await portalSupportApi.searchKnowledgeBase({
+        q: faqSearch,
+        category: selectedFaqCategory || "",
+        language: selectedLanguage,
+      });
+      setKbArticles(res.items || []);
+      setKbFallbackNotice(res.fallback_notice || null);
+    } catch {
+      setKbArticles([]);
+    } finally {
+      setLoadingKb(false);
+    }
+  }, [faqSearch, selectedFaqCategory, selectedLanguage]);
+
+  useEffect(() => {
+    loadKnowledgeBase();
+  }, [selectedFaqCategory, selectedLanguage, loadKnowledgeBase]);
+
+  const handleArticleFeedback = async (artId, vote) => {
+    try {
+      const res = await portalSupportApi.submitArticleFeedback(artId, { vote });
+      setKbArticles((prev) =>
+        prev.map((art) => {
+          if (art.id === artId) {
+            const tot = res.helpful_count + res.not_helpful_count;
+            return {
+              ...art,
+              helpful_count: res.helpful_count,
+              not_helpful_count: res.not_helpful_count,
+              helpfulness_pct: tot > 0 ? Math.round((res.helpful_count / tot) * 100) : null,
+            };
+          }
+          return art;
+        }),
+      );
+    } catch {
+      // Handled silently
+    }
+  };
 
   // My Support Tickets State (real MongoDB data)
   const [tickets, setTickets] = useState([]);
@@ -277,6 +325,11 @@ export default function SupportScreen({
   const [createError, setCreateError] = useState("");
   const [createNotice, setCreateNotice] = useState("");
 
+  // Related Ticket Suggestion Modal State
+  const [relatedTickets, setRelatedTickets] = useState([]);
+  const [showRelatedModal, setShowRelatedModal] = useState(false);
+  const idempotencyKeyRef = useRef(null);
+
   // Conversation Reply & Reopen State
   const [replyText, setReplyText] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
@@ -284,6 +337,7 @@ export default function SupportScreen({
   const [showReopenBox, setShowReopenBox] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [reopening, setReopening] = useState(false);
+  const [acceptingResolution, setAcceptingResolution] = useState(false);
 
   useEffect(() => {
     setTicketCategory(cfg.categories[0]?.value || "general");
@@ -348,8 +402,8 @@ export default function SupportScreen({
     }
   };
 
-  const handleCreateTicket = async (e) => {
-    e.preventDefault();
+  const handleCreateTicket = async (e, forceCreate = false) => {
+    if (e) e.preventDefault();
     setCreateError("");
     setCreateNotice("");
     if (ticketSubject.trim().length < 3) {
@@ -361,6 +415,26 @@ export default function SupportScreen({
       return;
     }
 
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = `idem-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+    }
+
+    if (!forceCreate) {
+      try {
+        const relatedRes = await portalSupportApi.checkRelatedTickets({
+          category: ticketCategory,
+          appointment_id: ticketAppointmentId.trim() || undefined,
+        });
+        if (relatedRes.has_related && relatedRes.related_tickets?.length > 0) {
+          setRelatedTickets(relatedRes.related_tickets);
+          setShowRelatedModal(true);
+          return;
+        }
+      } catch {
+        // Continue to create ticket if check fails
+      }
+    }
+
     setCreatingTicket(true);
     try {
       const created = await portalSupportApi.createTicket({
@@ -369,12 +443,15 @@ export default function SupportScreen({
         subject: ticketSubject.trim(),
         description: ticketDescription.trim(),
         appointment_id: ticketAppointmentId.trim() || null,
+        idempotency_key: idempotencyKeyRef.current,
       });
+      idempotencyKeyRef.current = null;
       setTicketSubject("");
       setTicketDescription("");
       setTicketAppointmentId("");
       setTicketPriority("medium");
       setShowTicketModal(false);
+      setShowRelatedModal(false);
       setCreateNotice(
         `Ticket #${created.id} submitted and routed to Support Staff.`,
       );
@@ -433,6 +510,26 @@ export default function SupportScreen({
       setReplyError(err.message || "Unable to reopen ticket.");
     } finally {
       setReopening(false);
+    }
+  };
+
+  const handleAcceptResolution = async () => {
+    if (!selectedTicket?.id) return;
+    setReplyError("");
+    setAcceptingResolution(true);
+    try {
+      const updated = await portalSupportApi.acceptResolution(
+        selectedTicket.id,
+        "Resolution accepted by ticket requester",
+      );
+      setSelectedTicket(updated);
+      setTickets((prev) =>
+        prev.map((t) => (t.id === updated.id ? updated : t)),
+      );
+    } catch (err) {
+      setReplyError(err.message || "Unable to accept resolution.");
+    } finally {
+      setAcceptingResolution(false);
     }
   };
 
@@ -770,6 +867,28 @@ export default function SupportScreen({
                         {selectedPriority}
                       </span>
                     </div>
+                    <div className="text-right">
+                      <span className="block text-[10px] uppercase tracking-wider text-[#577877] font-semibold">
+                        SLA Target
+                      </span>
+                      <span
+                        className={`inline-block mt-0.5 text-xs font-bold px-3 py-1 rounded-full border uppercase ${
+                          !selectedTicket.sla || !selectedTicket.sla.is_configured || selectedTicket.sla.status === "not_configured"
+                            ? "bg-slate-100 text-slate-600 border-slate-200"
+                            : selectedTicket.sla.is_paused
+                              ? "bg-purple-100 text-purple-800 border-purple-200"
+                              : selectedTicket.sla.status === "breached" || selectedTicket.sla.status === "completed_breached"
+                                ? "bg-red-100 text-red-700 border-red-200"
+                                : "bg-emerald-100 text-emerald-800 border-emerald-200"
+                        }`}
+                      >
+                        {!selectedTicket.sla || !selectedTicket.sla.is_configured || selectedTicket.sla.status === "not_configured"
+                          ? "Not Configured"
+                          : selectedTicket.sla.is_paused
+                            ? "Paused"
+                            : selectedTicket.sla.status.replaceAll("_", " ")}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -899,12 +1018,28 @@ export default function SupportScreen({
                   )}
 
                   {["resolved", "closed"].includes(selectedStatus) && (
-                    <div className="pt-1">
+                    <div className="pt-1 flex flex-col gap-2">
+                      {selectedStatus === "resolved" && !selectedTicket.resolution_accepted && (
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex items-center justify-between gap-3">
+                          <div className="text-xs text-emerald-900">
+                            <span className="font-bold block">Support Marked This Issue Resolved</span>
+                            If you are satisfied with the resolution, please confirm acceptance.
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAcceptResolution}
+                            disabled={acceptingResolution}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            {acceptingResolution ? "Accepting…" : "Accept Resolution & Close"}
+                          </button>
+                        </div>
+                      )}
                       {!showReopenBox ? (
                         <button
                           type="button"
                           onClick={() => setShowReopenBox(true)}
-                          className="text-xs font-semibold text-[#185A4D] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-amber-800 hover:underline cursor-pointer text-left"
                         >
                           Issue not resolved? Reopen this ticket
                         </button>
@@ -1093,57 +1228,121 @@ export default function SupportScreen({
           ))}
         </div>
 
-        {/* FAQs + Support Contact Column */}
+        {/* Dynamic Multilingual Knowledge Base + Support Contact Column */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-8 bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-4">
-            <div className="flex items-center justify-between pb-1">
-              <h2 className="text-base sm:text-lg font-bold text-[#162623]">
-                Frequently asked questions
-              </h2>
-              {selectedFaqCategory && (
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-2 border-b border-[#577877]/10">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-[#162623] flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[#25836F]">auto_stories</span>
+                  Help Centre & Knowledge Base
+                </h2>
+                <p className="text-xs text-[#577877] mt-0.5">
+                  Browse published guides and verified answers.
+                </p>
+              </div>
+
+              {/* Language Selector (Checkpoint 15) */}
+              <div className="flex items-center gap-1.5 p-1 bg-zinc-100 rounded-xl text-xs font-semibold">
                 <button
                   type="button"
-                  onClick={() => setSelectedFaqCategory(null)}
-                  className="text-xs text-[#25836F] font-semibold hover:underline cursor-pointer"
+                  onClick={() => setSelectedLanguage("en")}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    selectedLanguage === "en" ? "bg-[#295255] text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+                  }`}
                 >
-                  Clear filter
+                  English
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedLanguage("hi")}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    selectedLanguage === "hi" ? "bg-[#295255] text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  हिंदी
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLanguage("kn")}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    selectedLanguage === "kn" ? "bg-[#295255] text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  ಕನ್ನಡ
+                </button>
+              </div>
             </div>
 
+            {/* Language Fallback Notice */}
+            {kbFallbackNotice && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2 font-medium">
+                <span className="material-symbols-outlined text-amber-600 text-base">translate</span>
+                {kbFallbackNotice}
+              </div>
+            )}
+
+            {/* Articles List */}
             <div className="divide-y divide-[#577877]/10">
-              {filteredFaqs.length === 0 ? (
+              {loadingKb ? (
+                <div className="py-8 text-center text-xs text-[#577877]">
+                  Loading help articles…
+                </div>
+              ) : kbArticles.length === 0 ? (
                 <div className="py-8 text-center text-[#577877]">
                   <p className="text-xs">
-                    No questions matched &quot;{faqSearch}&quot;.
+                    No articles matched &quot;{faqSearch}&quot;.
                   </p>
                 </div>
               ) : (
-                filteredFaqs.map((faq) => {
-                  const isOpen = openFaqIds.includes(faq.id);
-                  return (
-                    <div key={faq.id} className="py-4 first:pt-2 last:pb-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleFaq(faq.id)}
-                        className="w-full flex items-center justify-between gap-4 text-left cursor-pointer group"
-                      >
-                        <span className="text-xs sm:text-sm font-bold text-[#162623] group-hover:text-[#25836F] transition">
-                          {faq.question}
-                        </span>
-                        <span className="material-symbols-outlined text-[#577877] text-lg shrink-0">
-                          {isOpen ? "remove" : "add"}
-                        </span>
-                      </button>
-
-                      {isOpen && (
-                        <p className="text-xs text-[#577877] leading-relaxed pt-2.5 animate-in fade-in">
-                          {faq.answer}
+                kbArticles.map((art) => (
+                  <div key={art.id} className="py-4 first:pt-2 last:pb-2 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedArticleModal(art)}
+                          className="text-xs sm:text-sm font-bold text-[#162623] hover:text-[#25836F] text-left transition cursor-pointer"
+                        >
+                          {art.title}
+                        </button>
+                        <p className="text-xs text-[#577877] mt-1 leading-relaxed">
+                          {art.short_description || art.content?.substring(0, 140)}...
                         </p>
-                      )}
+                      </div>
+
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 uppercase shrink-0">
+                        {art.category}
+                      </span>
                     </div>
-                  );
-                })
+
+                    <div className="flex items-center justify-between text-[11px] text-[#577877] pt-1">
+                      <span className="font-medium">
+                        {art.helpfulness_pct != null
+                          ? `${art.helpfulness_pct}% found helpful`
+                          : "No feedback yet"}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleArticleFeedback(art.id, "helpful")}
+                          className="hover:text-emerald-700 flex items-center gap-1 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-sm">thumb_up</span>
+                          <span>{art.helpful_count || 0}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleArticleFeedback(art.id, "not_helpful")}
+                          className="hover:text-red-700 flex items-center gap-1 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-sm">thumb_down</span>
+                          <span>{art.not_helpful_count || 0}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           </div>
@@ -1338,6 +1537,129 @@ export default function SupportScreen({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Related Ticket Suggestion Modal (Checkpoint 11) */}
+      {showRelatedModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs">
+          <div className="w-full max-w-lg bg-white rounded-3xl border border-amber-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="size-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
+                <span className="material-symbols-outlined text-2xl">warning</span>
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">Existing Active Ticket Found</h3>
+                <p className="text-xs text-amber-800">You have an unresolved support ticket for this issue topic.</p>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 rounded-2xl border border-amber-100 space-y-2 max-h-48 overflow-y-auto">
+              {relatedTickets.map((rt) => (
+                <div key={rt.id} className="p-2.5 bg-white rounded-xl border border-amber-200 text-xs flex justify-between items-center">
+                  <div>
+                    <span className="font-mono font-bold text-[#1A7D67]">{rt.id}</span>
+                    <p className="font-bold text-zinc-800 text-xs mt-0.5">{rt.subject}</p>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 uppercase">
+                    {rt.status?.replace("_", " ")}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-xs text-zinc-600">
+              Would you like to view your existing ticket to continue the conversation, or submit a genuinely separate request?
+            </p>
+
+            <div className="flex justify-end gap-3 pt-2 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRelatedModal(false);
+                  openTicketDetail(relatedTickets[0]);
+                }}
+                className="px-4 py-2.5 bg-[#1A7D67] hover:bg-[#123D35] text-white text-xs font-bold rounded-xl transition cursor-pointer"
+              >
+                Continue Existing Ticket
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateTicket(null, true)}
+                className="px-4 py-2.5 border border-zinc-300 hover:bg-zinc-50 text-zinc-700 text-xs font-bold rounded-xl transition cursor-pointer"
+              >
+                Create Separate Request
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Article Detail Reader Modal (Checkpoint 15) */}
+      {selectedArticleModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-white rounded-3xl border border-zinc-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#EEF6F3] text-[#155f50] uppercase">
+                  {selectedArticleModal.category}
+                </span>
+                <span className="text-xs font-semibold text-zinc-500 uppercase">
+                  Lang: {selectedArticleModal.language}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedArticleModal(null)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-xl">close</span>
+              </button>
+            </div>
+
+            <h3 className="text-xl font-bold text-zinc-900 leading-snug">
+              {selectedArticleModal.title}
+            </h3>
+
+            {selectedArticleModal.short_description && (
+              <p className="text-xs text-zinc-600 font-medium italic border-l-2 border-[#1A7D67] pl-3 py-1 bg-zinc-50 rounded-r-xl">
+                {selectedArticleModal.short_description}
+              </p>
+            )}
+
+            <div className="text-xs sm:text-sm text-zinc-800 leading-relaxed space-y-3 whitespace-pre-line py-2">
+              {selectedArticleModal.content}
+            </div>
+
+            {/* Helpful / Not Helpful Feedback */}
+            <div className="p-4 bg-zinc-50 rounded-2xl border border-zinc-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+              <span className="font-semibold text-zinc-700">Was this article helpful?</span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleArticleFeedback(selectedArticleModal.id, "helpful");
+                    setSelectedArticleModal(null);
+                  }}
+                  className="px-4 py-2 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <span className="material-symbols-outlined text-base">thumb_up</span>
+                  <span>Yes ({selectedArticleModal.helpful_count || 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleArticleFeedback(selectedArticleModal.id, "not_helpful");
+                    setSelectedArticleModal(null);
+                  }}
+                  className="px-4 py-2 bg-red-50 text-red-800 hover:bg-red-100 border border-red-200 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <span className="material-symbols-outlined text-base">thumb_down</span>
+                  <span>No ({selectedArticleModal.not_helpful_count || 0})</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

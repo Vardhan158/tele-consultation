@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     cancellation_deadline_hours: int = 24
     payment_deadline_minutes: int = 15
     max_reschedules: int = 1
+    support_presence_stale_seconds: int = Field(default=300, ge=30, le=3600, validation_alias="SUPPORT_PRESENCE_STALE_SECONDS")
     mobile_launch_mode: str = "responsive_web"
     clinical_record_retention_days: int = 2555
     clinic_model: str = "clinic_network"

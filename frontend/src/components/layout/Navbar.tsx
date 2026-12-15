@@ -24,10 +24,10 @@ export default function Navbar() {
   const [showDoctorModal, setShowDoctorModal] = useState(false);
   const [activeHash, setActiveHash] = useState("");
   const [isScrolled, setIsScrolled] = useState(false);
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [currentUser, setCurrentUser] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef(null);
 
   // Sync authentication state across page navigations
   useEffect(() => {
@@ -75,7 +75,7 @@ export default function Navbar() {
     if (currentUser.role === "clinic_admin") {
       adminNotificationApi
         .unreadCount()
-        .then((res: any) => {
+        .then((res) => {
           setUnreadCount(res?.unread_count || 0);
         })
         .catch(() => {});
@@ -86,7 +86,7 @@ export default function Navbar() {
       .then((items) => {
         if (Array.isArray(items)) {
           const unread = items.filter(
-            (n: any) => !n.read_at && n.status !== "read",
+            (n) => !n.read_at && n.status !== "read",
           );
           setUnreadCount(unread.length);
         }
@@ -106,7 +106,7 @@ export default function Navbar() {
   }, []);
 
   useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
+    const closeOnEscape = (event) => {
       if (event.key === "Escape") {
         setOpen(false);
         setProfileOpen(false);
@@ -117,10 +117,10 @@ export default function Navbar() {
   }, []);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e) => {
       if (
         dropdownRef.current &&
-        !dropdownRef.current.contains(e.target as Node)
+        !dropdownRef.current.contains(e.target)
       ) {
         setProfileOpen(false);
       }
@@ -146,10 +146,7 @@ export default function Navbar() {
     }
   }, [location.pathname, location.hash]);
 
-  const handleLinkClick = (
-    item: { label: string; path: string; sectionId?: string },
-    e: React.MouseEvent,
-  ) => {
+  const handleLinkClick = (item, e) => {
     setOpen(false);
     if (item.sectionId && location.pathname === "/") {
       e.preventDefault();
@@ -174,10 +171,7 @@ export default function Navbar() {
 
   const useSolidWhiteHeader = isScrolled || isLightPage;
 
-  const renderNavLink = (
-    item: { label: string; path: string; sectionId?: string },
-    isMobile = false,
-  ) => {
+  const renderNavLink = (item, isMobile = false) => {
     let isActive = false;
     if (
       item.path !== "/" &&
@@ -238,7 +232,7 @@ export default function Navbar() {
     );
   };
 
-  const go = (path: string) => {
+  const go = (path) => {
     setOpen(false);
     navigate(path);
   };
@@ -272,7 +266,7 @@ export default function Navbar() {
       .split(/\s+/)
       .filter(Boolean)
       .slice(0, 2)
-      .map((p: string) => p[0])
+      .map((p) => p[0])
       .join("")
       .toUpperCase() || "A";
 
@@ -633,7 +627,7 @@ export default function Navbar() {
           <DoctorRegistrationScreen
             isModal={true}
             onClose={() => setShowDoctorModal(false)}
-            onSuccess={(email: string) => {
+            onSuccess={(email) => {
               setShowDoctorModal(false);
               navigate("/doctor/verify-email", { state: { email } });
             }}

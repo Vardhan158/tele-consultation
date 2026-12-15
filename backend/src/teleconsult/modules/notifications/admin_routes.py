@@ -33,26 +33,43 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
     if not settings.mongodb_enabled or not mongo_database.enabled:
         raise HTTPException(503, "MongoDB clinic administration is not enabled")
     raw = request.cookies.get("teleconsult_session")
+    if not raw:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            raw = auth_header[7:].strip() or None
     db = mongo_database.database()
 
     if raw:
+        now_dt = datetime.now(UTC)
+        now_iso = now_dt.isoformat()
         session = await db["user_sessions"].find_one({
-            "tenant_id": settings.default_tenant_id,
             "token_hash": token_hash(raw),
             "revoked_at": {"$exists": False},
-            "expires_at": {"$gt": datetime.now(UTC)},
+            "$or": [
+                {"expires_at": {"$gt": now_dt}},
+                {"expires_at": {"$gt": now_iso}},
+            ],
         })
-        user = await db["users"].find_one({"tenant_id": settings.default_tenant_id, "id": session["user_id"]}) if session else None
-        if user and user.get("role") == "clinic_admin":
-            return MongoPrincipal(
-                user_id=user["id"],
-                tenant_id=user["tenant_id"],
-                role=user["role"],
-                clinic_id=user.get("clinic_id"),
-            )
+        if not session:
+            raise HTTPException(401, "Session expired or invalid")
+        user = await db["users"].find_one({"tenant_id": session.get("tenant_id", settings.default_tenant_id), "id": session["user_id"]})
+        if not user:
+            raise HTTPException(401, "Session expired or invalid")
+        if user.get("active") is False:
+            raise HTTPException(403, "Account is deactivated")
+        if user.get("must_change_password"):
+            raise HTTPException(403, "Password change required before accessing workspace")
+        if user.get("role") != "clinic_admin":
+            raise HTTPException(403, "Clinic administrator access required")
+        return MongoPrincipal(
+            user_id=user["id"],
+            tenant_id=user["tenant_id"],
+            role=user["role"],
+            clinic_id=user.get("clinic_id"),
+        )
 
-    # Local / dev test fallback fixture support
-    if settings.environment in {"dev", "local"}:
+    # Local / dev explicit header fixture support (only when no session token is supplied)
+    if settings.environment in {"dev", "local"} and (request.headers.get("X-Dev-Role") or request.headers.get("X-Dev-User-Id")):
         dev_role = request.headers.get("X-Dev-Role") or "clinic_admin"
         if dev_role == "clinic_admin":
             dev_user_id = request.headers.get("X-Dev-User-Id") or "admin-user"

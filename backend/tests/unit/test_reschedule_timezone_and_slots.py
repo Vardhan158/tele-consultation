@@ -162,6 +162,7 @@ def isolated_db(monkeypatch):
         "users": FakeCollection([
             {"id": PATIENT_ID, "tenant_id": TENANT_ID},
             {"id": OTHER_PATIENT_ID, "tenant_id": TENANT_ID},
+            {"id": ADMIN_ID, "tenant_id": TENANT_ID, "role": "clinic_admin"},
         ]),
         "appointments": FakeCollection(),
         "doctor_availability": FakeCollection(),
@@ -451,6 +452,15 @@ async def test_clinic_admin_reschedule_normalizes_utc_and_preserves_duration(iso
         "starts_at": orig_utc.isoformat(),
         "ends_at": (orig_utc + timedelta(minutes=45)).isoformat(),
         "duration_minutes": 45, "status": "confirmed", "payment_status": "captured",
+    })
+    await isolated_db["doctor_availability"].insert_one({
+        "id": "slot-admin-1",
+        "tenant_id": TENANT_ID,
+        "doctor_id": DOCTOR_ID,
+        "starts_at": target_ist.isoformat(),
+        "ends_at": (target_ist + timedelta(minutes=30)).isoformat(),
+        "status": "available",
+        "booked": False,
     })
 
     admin_principal = MongoPrincipal(user_id=ADMIN_ID, tenant_id=TENANT_ID, role="clinic_admin")

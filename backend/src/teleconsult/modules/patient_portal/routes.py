@@ -2,58 +2,58 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import AsyncIterator
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
+
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.timezone import (
     DEFAULT_CLINIC_TIMEZONE,
-    format_clinic_datetime,
     get_safe_timezone,
     to_utc_datetime,
 )
-from teleconsult.modules.notifications.service import queue_patient_notification
 from teleconsult.modules.patient_portal.appointment_access import (
     appointment_times,
     expire_pending_payment,
     latest_payment,
     patient_identity_ids,
 )
-import secrets
 from teleconsult.modules.patient_portal.schemas import (
     AppointmentCancelRequest,
     AppointmentCreate,
     AppointmentReschedule,
     AppointmentResponse,
     AvailabilityResponse,
+    ChronoTimelineEvent,
     ConsentCreate,
     ConsentDocumentDefinition,
-    ConsentDocumentSection,
     ConsentHistoryItem,
     ConsentResponse,
     DoctorResponse,
     EmergencyContactInfo,
     EmergencyParamedicCardResponse,
-    ChronoTimelineEvent,
-    PatientHealthTimelineResponse,
-    GranularConsentCreateRequest,
-    GranularConsentRevokeRequest,
-    GranularConsentRecord,
     FamilyMemberCreate,
     FamilyMemberResponse,
     FollowUpMessageCreate,
+    GranularConsentCreateRequest,
+    GranularConsentRecord,
+    GranularConsentRevokeRequest,
     MedicalIntakeCreate,
     MedicalIntakeResponse,
     PatientCreate,
+    PatientHealthTimelineResponse,
     PatientProfileUpdate,
     PatientResponse,
+)
+from teleconsult.services.appointment_lifecycle import (
+    cancel_appointment_core,
+    reschedule_appointment_core,
 )
 
 router = APIRouter(prefix="/patient", tags=["patient-journey"])
@@ -1961,8 +1961,8 @@ async def list_appointments(
                         "appointment_id": apt_id_str,
                     })
                 c_session = None
-                if not isinstance(database, dict) or "consultation_sessions" in database:
-                    c_session = await database["consultation_sessions"].find_one({
+                if not isinstance(database, dict) or "video_sessions" in database:
+                    c_session = await database["video_sessions"].find_one({
                         "tenant_id": str(principal.tenant_id),
                         "appointment_id": apt_id_str,
                     })
@@ -2007,6 +2007,7 @@ async def cancel_appointment(
     appointment_id: str,
     payload: AppointmentCancelRequest | None = None,
     principal: Principal = Depends(require("appointment:write")),
+    idempotency_header: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AppointmentResponse:
     if get_settings().mongodb_enabled:
         database = mongo_database.database()
@@ -2027,160 +2028,111 @@ async def cancel_appointment(
             raise HTTPException(status_code=404, detail="Appointment not found")
 
         current_status = str(appointment.get("status", "")).lower()
-        if current_status in {"completed", "cancelled"}:
+        if current_status in {"completed", "cancelled", "expired", "in_progress"}:
             raise HTTPException(status_code=409, detail=f"Appointment cannot be cancelled (current status: {current_status})")
 
         starts_at_dt, ends_at_dt = appointment_times(appointment)
-        if starts_at_dt <= datetime.now(UTC) and current_status == "completed":
-            raise HTTPException(status_code=409, detail="Completed consultations cannot be cancelled")
+        if starts_at_dt <= datetime.now(UTC):
+            raise HTTPException(status_code=409, detail="Past or ongoing appointments cannot be cancelled")
 
         doctor_id = str(appointment.get("doctor_id") or "")
-        # Release doctor's availability slot across any stored ISO format or linked slot_id
-        old_slot_id = appointment.get("slot_id")
-        doc_slots = await database["doctor_availability"].find({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-        }).to_list(1000)
-        for s in doc_slots:
-            matches_id = bool(old_slot_id and s.get("id") == old_slot_id)
-            matches_time = False
-            if s.get("starts_at"):
-                try:
-                    matches_time = abs((to_utc_datetime(s["starts_at"], default_tz=UTC) - starts_at_dt).total_seconds()) < 1
-                except (ValueError, TypeError):
-                    matches_time = False
-            if matches_id or matches_time:
-                s_filter = {"_id": s["_id"]} if "_id" in s else {"id": s.get("id")}
-                await database["doctor_availability"].update_one(
-                    s_filter,
-                    {"$set": {"status": "available", "booked": False, "is_booked": False}},
-                )
-
         reason_text = payload.reason if payload and payload.reason else "Patient requested cancellation"
         new_payment_status = str(appointment.get("payment_status", "pending")).lower()
         payment = await latest_payment(database, principal.tenant_id, str(appointment_id))
 
         if payment:
             pay_status = str(payment.get("status", "")).lower()
-            if pay_status in {"captured", "success", "paid"}:
-                # Prevent duplicate refunds
+            if pay_status == "captured":
+                # Preserve existing Razorpay cancellation refund policy
                 existing_refund = await database["refunds"].find_one({
                     "tenant_id": str(principal.tenant_id),
                     "appointment_id": str(appointment_id),
-                    "status": "refunded",
+                    "status": {"$in": ["Pending Approval", "Approved", "Processing", "Processed"]},
                 })
-                if existing_refund or pay_status == "refunded":
-                    new_payment_status = "refunded"
-                else:
-                    amount_paise = int(payment.get("amount_paise") or payment.get("amount") or 0)
-                    refund_id = f"rfnd_{secrets.token_hex(8)}"
-                    now_iso = datetime.now(UTC).isoformat()
-
-                    refund_type = "provider_confirmed"
-                    refund_status = "confirmed"
-                    from teleconsult.modules.payments.patient_routes import get_razorpay_client
-                    rzp_client = get_razorpay_client()
-                    tx_id = payment.get("provider_transaction_id") or payment.get("razorpay_payment_id")
-
-                    if rzp_client and tx_id and not tx_id.startswith("tx_pending") and not tx_id.startswith("pay_synth_"):
-                        try:
-                            rzp_res = rzp_client.payment.refund(
-                                tx_id,
-                                {"amount": amount_paise},
-                            )
-                            if isinstance(rzp_res, dict) and rzp_res.get("id"):
-                                refund_id = rzp_res["id"]
-                            else:
-                                raise HTTPException(status_code=502, detail="Provider refund failed to return confirmation from Razorpay")
-                        except HTTPException:
-                            raise
-                        except Exception as rzp_err:
-                            import logging
-                            logging.getLogger("teleconsult.payments").error("Razorpay refund error: %s", rzp_err)
-                            raise HTTPException(status_code=502, detail=f"Provider refund failed: {str(rzp_err)}") from rzp_err
+                if existing_refund:
+                    if existing_refund["status"] == "Processed":
+                        new_payment_status = (
+                            "partially_refunded"
+                            if payment.get("status") == "captured"
+                            else "refunded"
+                        )
+                    elif existing_refund["status"] == "Pending Approval":
+                        new_payment_status = "refund_pending_approval"
                     else:
-                        raise HTTPException(status_code=502, detail="Valid Razorpay transaction ID and gateway client required for refund processing")
+                        new_payment_status = "refund_processing"
+                else:
+                    payment_patient_id = str(payment.get("patient_id") or principal.user_id)
+                    if payment_patient_id not in patient_ids:
+                        raise HTTPException(status_code=403, detail="Payment does not belong to this patient")
+                    from teleconsult.services.refund_workflow import start_policy_refund
+                    refund_idempotency_key = f"patient-cancel:{appointment_id}:{payment.get('id') or payment['_id']}"
+                    try:
+                        refund_request = await start_policy_refund(
+                            database,
+                            mongo_database.client,
+                            tenant_id=str(principal.tenant_id),
+                            payment_id=str(payment.get("id") or payment["_id"]),
+                            patient_id=payment_patient_id,
+                            reason=reason_text,
+                            idempotency_key=refund_idempotency_key,
+                        )
+                        if refund_request["status"] == "Failed":
+                            new_payment_status = "refund_failed"
+                        elif refund_request["status"] == "Processed":
+                            new_payment_status = (
+                                "partially_refunded"
+                                if payment.get("status") == "captured"
+                                else "refunded"
+                            )
+                        else:
+                            new_payment_status = "refund_processing"
+                    except HTTPException as exc:
+                        if exc.status_code == 409 and exc.detail in {
+                            "The existing cancellation refund deadline has passed",
+                            "No refundable balance remains for this payment",
+                            "Payment capture has not been verified",
+                            "Payment has no verified Razorpay transaction reference",
+                            "Refund requests are only supported for verified INR payments",
+                        }:
+                            new_payment_status = str(payment.get("status") or "captured")
+                        elif exc.status_code in {502, 503}:
+                            refund_request = await database["refunds"].find_one({
+                                "tenant_id": str(principal.tenant_id),
+                                "idempotency_key": refund_idempotency_key,
+                            })
+                            if not refund_request or refund_request.get("status") not in {"Failed", "Processing"}:
+                                raise
+                            new_payment_status = (
+                                "refund_failed"
+                                if refund_request["status"] == "Failed"
+                                else "refund_processing"
+                            )
+                        else:
+                            raise
 
-                    await database["payments"].update_one(
-                        {"_id": payment["_id"]},
-                        {"$set": {
-                            "status": "refunded",
-                            "refund_id": refund_id,
-                            "refund_type": refund_type,
-                            "refund_status": refund_status,
-                            "refund_reason": reason_text,
-                            "refunded_at": now_iso,
-                        }},
-                    )
-                    await database["refunds"].update_one(
-                        {"tenant_id": str(principal.tenant_id), "payment_id": str(payment.get("id") or payment["_id"])},
-                        {"$set": {
-                            "id": f"refund-{payment.get('id') or payment['_id']}",
-                            "tenant_id": str(principal.tenant_id),
-                            "payment_id": str(payment.get("id") or payment["_id"]),
-                            "appointment_id": str(appointment_id),
-                            "amount_paise": amount_paise,
-                            "status": "refunded",
-                            "refund_type": refund_type,
-                            "reason": reason_text,
-                            "razorpay_refund_id": refund_id,
-                            "created_at": now_iso,
-                        }},
-                        upsert=True,
-                    )
-                    new_payment_status = "refunded"
-
-        now_iso = datetime.now(UTC).isoformat()
-        await database["appointments"].update_one(
-            {"_id": appointment["_id"]},
-            {"$set": {
-                "status": "cancelled",
-                "payment_status": new_payment_status,
-                "cancellation_reason": reason_text,
-                "cancelled_at": now_iso,
-            }},
-        )
-
-        from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
-        await sync_payout_ledger_reversal(
+        result = await cancel_appointment_core(
             database,
-            str(principal.tenant_id),
+            client=mongo_database.client,
+            tenant_id=str(principal.tenant_id),
             appointment_id=str(appointment_id),
-            reason=f"Patient cancelled appointment: {reason_text}",
-            reversal_status="refunded" if new_payment_status == "refunded" else "cancelled",
+            actor_id=str(principal.user_id),
+            actor_role="patient",
+            reason=reason_text,
+            patient_identity_ids=patient_ids,
+            idempotency_key=(payload.idempotency_key if payload else None) or idempotency_header,
+            override_policy=False,
+            enforce_cancellation_deadline=False,
+            new_payment_status=new_payment_status,
+            audit_action="patient.appointment.cancelled",
         )
-
-        await database["appointment_events"].insert_one({
-            "id": f"evt-{secrets.token_hex(8)}",
-            "tenant_id": str(principal.tenant_id),
-            "appointment_id": str(appointment_id),
-            "actor_id": str(principal.user_id),
-            "from_status": current_status,
-            "to_status": "cancelled",
-            "created_at": now_iso,
-        })
-
-        await database["notifications"].insert_one({
-            "id": str(uuid4()),
-            "tenant_id": str(principal.tenant_id),
-            "patient_id": str(appointment.get("patient_id")),
-            "recipient_id": str(appointment.get("patient_id")),
-            "event_type": "appointment_cancelled",
-            "subject": "Appointment Cancelled",
-            "body": f"Your appointment on {starts_at_dt.strftime('%b %d, %Y')} has been cancelled. Cancellation recorded.",
-            "channel": "in_app",
-            "status": "queued",
-            "created_at": now_iso,
-        })
 
         doctor = None
-        if doctor_id:
+        if doctor_id and (not isinstance(database, dict) or "doctors" in database):
             doctor = await database["doctors"].find_one({
                 "tenant_id": str(principal.tenant_id),
                 "$or": [{"id": str(doctor_id)}, {"user_id": str(doctor_id)}, {"user_account_id": str(doctor_id)}],
             })
-        clinic_settings = await database["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
+        clinic_timezone = result["clinic_timezone"]
 
         doctor_response = None
         if doctor:
@@ -2200,13 +2152,13 @@ async def cancel_appointment(
         platform_fee_paise = _to_int(appointment.get("platform_fee_paise"))
 
         return AppointmentResponse(
-            id=str(appointment_id),
+            id=result["appointment_id"],
             doctor_id=str(doctor_id or principal.user_id),
             patient_id=str(appointment.get("patient_id") or principal.user_id),
-            starts_at=starts_at_dt,
-            ends_at=ends_at_dt,
+            starts_at=result["starts_at"],
+            ends_at=result["ends_at"],
             status="cancelled",
-            payment_status=new_payment_status,
+            payment_status=result["payment_status"],
             join_window_minutes=get_settings().video_join_window_minutes,
             base_fee_paise=base_fee_paise,
             platform_fee_paise=platform_fee_paise,
@@ -2222,231 +2174,35 @@ async def reschedule_appointment(
     appointment_id: str,
     payload: AppointmentReschedule,
     principal: Principal = Depends(require("appointment:write")),
+    idempotency_header: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AppointmentResponse:
     if get_settings().mongodb_enabled:
         database = mongo_database.database()
         patient_ids = await patient_identity_ids(database, principal)
+        result = await reschedule_appointment_core(
+            database,
+            client=mongo_database.client,
+            tenant_id=str(principal.tenant_id),
+            appointment_id=str(appointment_id),
+            actor_id=str(principal.user_id),
+            actor_role="patient",
+            starts_at=payload.starts_at,
+            slot_id=payload.slot_id,
+            reason=payload.reason,
+            patient_identity_ids=patient_ids,
+            idempotency_key=payload.idempotency_key or idempotency_header,
+            override_policy=False,
+            audit_action="patient.appointment.rescheduled",
+            require_available_slot_when_configured=True,
+        )
 
-        appointment = await database["appointments"].find_one({
-            "tenant_id": str(principal.tenant_id),
-            "$or": [{"id": str(appointment_id)}, {"_id": str(appointment_id)}],
-            "patient_id": {"$in": patient_ids},
-        })
-        if not appointment:
-            other_apt = await database["appointments"].find_one({
-                "tenant_id": str(principal.tenant_id),
-                "$or": [{"id": str(appointment_id)}, {"_id": str(appointment_id)}],
-            })
-            if other_apt:
-                raise HTTPException(status_code=403, detail="Forbidden: You cannot reschedule another patient's appointment")
-            raise HTTPException(status_code=404, detail="Appointment not found")
-
-        current_status = str(appointment.get("status", "")).lower()
-        if current_status in {"completed", "cancelled"}:
-            raise HTTPException(status_code=409, detail="Appointment cannot be rescheduled")
-
-        clinic_settings = None
-        if not isinstance(database, dict) or "clinic_settings" in database:
-            clinic_settings = await database["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
-        clinic_zone = get_safe_timezone(clinic_timezone)
-
-        doctor_id = str(appointment.get("doctor_id") or "")
-        canonical_apt_id = str(appointment.get("id") or appointment.get("_id") or appointment_id)
-        matching_slot = None
-        new_starts_utc: datetime | None = None
-
-        if payload.slot_id:
-            matching_slot = await database["doctor_availability"].find_one({
-                "tenant_id": str(principal.tenant_id),
-                "$or": [{"id": str(payload.slot_id)}, {"_id": str(payload.slot_id)}],
-            })
-            if not matching_slot:
-                raise HTTPException(status_code=404, detail="Selected slot not found")
-            if str(matching_slot.get("doctor_id") or "") != doctor_id:
-                raise HTTPException(status_code=409, detail="Selected slot does not belong to this doctor")
-            new_starts_utc = to_utc_datetime(matching_slot["starts_at"], default_tz=clinic_zone)
-            if payload.starts_at is not None:
-                payload_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
-                if abs((payload_starts_utc - new_starts_utc).total_seconds()) > 60:
-                    raise HTTPException(status_code=422, detail="Selected slot time does not match slot_id")
-        elif payload.starts_at:
-            new_starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
-            doctor_slots = await database["doctor_availability"].find({
-                "tenant_id": str(principal.tenant_id),
-                "doctor_id": doctor_id,
-            }).to_list(1000)
-            for candidate in doctor_slots:
-                if not candidate.get("starts_at"):
-                    continue
-                try:
-                    cand_start_utc = to_utc_datetime(candidate["starts_at"], default_tz=clinic_zone)
-                except (ValueError, TypeError):
-                    continue
-                if abs((cand_start_utc - new_starts_utc).total_seconds()) < 1:
-                    matching_slot = candidate
-                    break
-        else:
-            raise HTTPException(status_code=400, detail="Missing starts_at or slot_id in reschedule request")
-
-        if new_starts_utc <= datetime.now(UTC):
-            raise HTTPException(status_code=400, detail="Cannot reschedule to a past date or time")
-
-        if matching_slot:
-            slot_status_norm = str(matching_slot.get("status", "")).lower()
-            if slot_status_norm == "blocked" or matching_slot.get("blocked") is True:
-                raise HTTPException(status_code=409, detail="Selected slot is blocked")
-            is_occupied = (
-                matching_slot.get("booked") is True
-                or matching_slot.get("is_booked") is True
-                or slot_status_norm in {"booked", "occupied", "reserved"}
-            )
-            if is_occupied:
-                raise HTTPException(status_code=409, detail="Selected slot is no longer available")
-
-        if not isinstance(database, dict) or "blocked_dates" in database:
-            local_date_str = new_starts_utc.astimezone(clinic_zone).date().isoformat()
-            blocked = await database["blocked_dates"].find_one({
-                "tenant_id": str(principal.tenant_id),
-                "date": local_date_str,
-            })
-            if blocked:
-                raise HTTPException(status_code=409, detail="Appointments are unavailable on this blocked clinic date")
-
-        # Preserve original booked appointment duration when available
-        duration_min = 30
-        existing_duration = _to_int(appointment.get("duration_minutes"))
-        if existing_duration is not None and existing_duration > 0:
-            duration_min = existing_duration
-        elif appointment.get("starts_at") and appointment.get("ends_at"):
-            try:
-                orig_start_utc = to_utc_datetime(appointment["starts_at"], default_tz=UTC)
-                orig_end_utc = to_utc_datetime(appointment["ends_at"], default_tz=UTC)
-                diff_mins = int(round((orig_end_utc - orig_start_utc).total_seconds() / 60))
-                if diff_mins > 0:
-                    duration_min = diff_mins
-            except (ValueError, TypeError):
-                pass
-        elif matching_slot and _to_int(matching_slot.get("duration_minutes")):
-            duration_min = int(_to_int(matching_slot.get("duration_minutes")) or 30)
-        elif matching_slot and matching_slot.get("starts_at") and matching_slot.get("ends_at"):
-            try:
-                slot_start_utc = to_utc_datetime(matching_slot["starts_at"], default_tz=clinic_zone)
-                slot_end_utc = to_utc_datetime(matching_slot["ends_at"], default_tz=clinic_zone)
-                slot_mins = int(round((slot_end_utc - slot_start_utc).total_seconds() / 60))
-                if slot_mins > 0:
-                    duration_min = slot_mins
-            except (ValueError, TypeError):
-                pass
-
-        new_ends_utc = new_starts_utc + timedelta(minutes=duration_min)
-
-        # Double-booking prevention using exact UTC datetime overlap across all active statuses
-        active_appointments = await database["appointments"].find({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-            "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
-        }).to_list(500)
-        for existing_apt in active_appointments:
-            existing_id = str(existing_apt.get("id") or existing_apt.get("_id") or "")
-            if existing_id == canonical_apt_id or (
-                appointment.get("_id") is not None and existing_apt.get("_id") == appointment.get("_id")
-            ):
-                continue
-            try:
-                existing_start, existing_end = appointment_times(existing_apt)
-            except (ValueError, TypeError, KeyError):
-                continue
-            if existing_start < new_ends_utc and existing_end > new_starts_utc:
-                raise HTTPException(status_code=409, detail="Doctor is not available for this time")
-
-        # Reserve new slot first (atomically when supported) before releasing original slot
-        new_slot_id = str(matching_slot.get("id")) if matching_slot and matching_slot.get("id") else None
-        if matching_slot:
-            slot_filter = {"_id": matching_slot["_id"]} if "_id" in matching_slot else {"id": new_slot_id}
-            await database["doctor_availability"].update_one(
-                slot_filter,
-                {"$set": {"status": "booked", "booked": True, "is_booked": True}},
-            )
-
-        # Release original availability slot(s) cleanly regardless of stored ISO offset format
-        old_starts_utc = None
-        if appointment.get("starts_at"):
-            try:
-                old_starts_utc = to_utc_datetime(appointment["starts_at"], default_tz=UTC)
-            except (ValueError, TypeError):
-                old_starts_utc = None
-        old_slot_id = appointment.get("slot_id")
-        doctor_slots_for_release = await database["doctor_availability"].find({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-        }).to_list(1000)
-        for slot_doc in doctor_slots_for_release:
-            slot_doc_id = str(slot_doc.get("id") or "")
-            if new_slot_id and slot_doc_id == new_slot_id:
-                continue
-            if matching_slot and "_id" in matching_slot and "_id" in slot_doc and slot_doc["_id"] == matching_slot["_id"]:
-                continue
-            matches_old_id = bool(old_slot_id and slot_doc_id == str(old_slot_id))
-            matches_old_time = False
-            if old_starts_utc and slot_doc.get("starts_at"):
-                try:
-                    slot_doc_start = to_utc_datetime(slot_doc["starts_at"], default_tz=clinic_zone)
-                    matches_old_time = abs((slot_doc_start - old_starts_utc).total_seconds()) < 1
-                except (ValueError, TypeError):
-                    matches_old_time = False
-            if matches_old_id or matches_old_time:
-                rel_filter = {"_id": slot_doc["_id"]} if "_id" in slot_doc else {"id": slot_doc_id}
-                await database["doctor_availability"].update_one(
-                    rel_filter,
-                    {"$set": {"status": "available", "booked": False, "is_booked": False}, "$unset": {"reservation_id": ""}},
-                )
-
-        now_iso = datetime.now(UTC).isoformat()
-        new_starts_str = new_starts_utc.isoformat()
-        new_ends_str = new_ends_utc.isoformat()
-
-        apt_filter = {"_id": appointment["_id"]} if "_id" in appointment else {"id": canonical_apt_id}
-        apt_update: dict[str, Any] = {
-            "starts_at": new_starts_str,
-            "ends_at": new_ends_str,
-            "duration_minutes": duration_min,
-            "status": "rescheduled",
-            "rescheduled_at": now_iso,
-        }
-        if new_slot_id:
-            apt_update["slot_id"] = new_slot_id
-
-        await database["appointments"].update_one(apt_filter, {"$set": apt_update})
-
-        if not isinstance(database, dict) or "appointment_events" in database:
-            await database["appointment_events"].insert_one({
-                "id": f"evt-{secrets.token_hex(8)}",
-                "tenant_id": str(principal.tenant_id),
-                "appointment_id": canonical_apt_id,
-                "actor_id": str(principal.user_id),
-                "from_status": current_status,
-                "to_status": "rescheduled",
-                "created_at": now_iso,
-            })
-
-        if not isinstance(database, dict) or "notifications" in database:
-            local_display = format_clinic_datetime(new_starts_utc, tz_name=clinic_timezone)
-            await database["notifications"].insert_one({
-                "id": str(uuid4()),
-                "tenant_id": str(principal.tenant_id),
-                "patient_id": str(appointment.get("patient_id")),
-                "recipient_id": str(appointment.get("patient_id")),
-                "event_type": "appointment_rescheduled",
-                "subject": "Appointment Rescheduled",
-                "body": f"Your appointment has been updated to {local_display}.",
-                "channel": "in_app",
-                "status": "queued",
-                "created_at": now_iso,
-            })
+        appointment = result["appointment"]
+        doctor_id = result["doctor_id"]
+        canonical_apt_id = result["appointment_id"]
+        clinic_timezone = result["clinic_timezone"]
 
         doctor = None
-        if doctor_id:
+        if doctor_id and (not isinstance(database, dict) or "doctors" in database):
             doctor = await database["doctors"].find_one({
                 "tenant_id": str(principal.tenant_id),
                 "$or": [{"id": str(doctor_id)}, {"user_id": str(doctor_id)}, {"user_account_id": str(doctor_id)}],
@@ -2487,8 +2243,8 @@ async def reschedule_appointment(
             id=canonical_apt_id,
             doctor_id=str(doctor_id or principal.user_id),
             patient_id=str(appointment.get("patient_id") or principal.user_id),
-            starts_at=new_starts_utc,
-            ends_at=new_ends_utc,
+            starts_at=result["starts_at"],
+            ends_at=result["ends_at"],
             status="rescheduled",
             payment_status=preserved_payment_status,
             join_window_minutes=get_settings().video_join_window_minutes,
@@ -3299,7 +3055,14 @@ async def sign_teleconsent_by_patient(
     else:
         query["status"] = "pending"
 
-    consent = await db["teleconsult_consents"].find_one(query, sort=[("requested_at", -1)])
+    cursor = db["teleconsult_consents"].find(query)
+    if hasattr(cursor, "sort"):
+        cursor = cursor.sort("requested_at", -1)
+    if hasattr(cursor, "to_list"):
+        consents_list = await cursor.to_list(1)
+    else:
+        consents_list = [x async for x in cursor]
+    consent = consents_list[0] if consents_list else None
 
     if not consent:
         # Create default teleconsent record on the fly so patient signing never fails

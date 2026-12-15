@@ -20,6 +20,7 @@ def reset_limiter():
     mock_db = {
         "users": AsyncMock(find_one=AsyncMock(return_value=None)),
         "recovery_tokens": AsyncMock(insert_one=AsyncMock(return_value=None)),
+        "audit_logs": AsyncMock(insert_one=AsyncMock(return_value=None)),
     }
     orig_client = mongo_database._client
     mongo_database._client = MagicMock()

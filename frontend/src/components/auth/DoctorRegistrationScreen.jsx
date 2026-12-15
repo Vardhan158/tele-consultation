@@ -224,7 +224,6 @@ export default function DoctorRegistrationScreen({
         full_name: form.full_name?.trim() || "Doctor",
         state_of_practice: form.state,
         specialty: form.specialty,
-        hpr_id: form.hpr_id?.trim() || null,
       });
       setLicenseCheck({
         checking: false,
