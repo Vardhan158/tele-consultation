@@ -18,6 +18,7 @@ export default function Header({
   const [currentUser, setCurrentUser] = useState(patient || null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const [emergencyModalOpen, setEmergencyModalOpen] = useState(false);
   const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -367,10 +368,11 @@ export default function Header({
             aria-haspopup="true"
             className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white transition cursor-pointer group"
           >
-            {activeUser?.avatar_url ? (
+            {activeUser?.avatar_url && !imgError ? (
               <img
                 src={activeUser.avatar_url}
                 alt={name}
+                onError={() => setImgError(true)}
                 className="w-8 h-8 rounded-full object-cover shadow-sm ring-1 ring-[#577877]/20"
               />
             ) : (

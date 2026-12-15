@@ -6,7 +6,7 @@ export default function BrandLogo({
   className = "h-8 w-auto",
   iconClassName = "h-8 w-auto shrink-0",
   showText = true,
-  textColor = "text-white",
+  textColor = "text-[#162623] dark:text-white font-extrabold",
   textSize = "text-xl",
   subtitle = null,
   subtitleColor = "text-[#F0F5F7]/80",

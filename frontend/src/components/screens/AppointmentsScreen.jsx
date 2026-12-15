@@ -71,6 +71,12 @@ function formatDbAppointment(apt) {
     docName = "";
   }
 
+  if (docName) {
+    let cleanName = docName.trim();
+    cleanName = cleanName.replace(/^(Dr\.?\s*)+/i, "Dr. ").trim();
+    docName = cleanName.startsWith("Dr. ") ? cleanName : `Dr. ${cleanName}`;
+  }
+
   const docInitials = docName
     .split(" ")
     .map((n) => n[0])
@@ -99,19 +105,26 @@ function formatDbAppointment(apt) {
   const isExpiredPendingPayment =
     isPendingPayment && endDate.getTime() < Date.now();
 
+  const formatStatus = (rawStr) => {
+    if (!rawStr) return "Confirmed";
+    const s = String(rawStr).toLowerCase().replace(/\s+/g, "_");
+    const map = {
+      checked_in: "Checked In",
+      in_progress: "In Progress",
+      pending_payment: "Pending Payment",
+      confirmed: "Confirmed",
+      completed: "Completed",
+      cancelled: "Cancelled",
+      requested: "Requested",
+      scheduled: "Scheduled",
+      no_show: "No Show",
+    };
+    return map[s] || rawStr.charAt(0).toUpperCase() + rawStr.slice(1).replace(/_/g, " ");
+  };
+
   const statusLabel = isExpiredPendingPayment
     ? "Booking Expired"
-    : apt.status === "confirmed"
-      ? "Confirmed"
-      : apt.status === "completed"
-        ? "Completed"
-        : apt.status === "cancelled"
-          ? "Cancelled"
-          : apt.status === "pending_payment"
-            ? "Pending Payment"
-            : apt.status
-              ? apt.status.charAt(0).toUpperCase() + apt.status.slice(1)
-              : "Confirmed";
+    : formatStatus(apt.status);
 
   const paymentStatusLabel = isExpiredPendingPayment
     ? "Payment Expired"

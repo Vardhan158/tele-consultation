@@ -95,22 +95,63 @@ export default function DashboardScreen({ onNavigate }) {
 
   const now = new Date();
 
-  // Filter active upcoming visits (matching AppointmentsScreen.jsx filtering rules)
-  const upcoming = appointments.filter((a) =>
-    ["confirmed", "requested", "pending_payment", "checked_in"].includes(
-      a.rawStatus || a.status,
-    ),
-  );
+  const intVal = (v) => {
+    const n = parseInt(v, 10);
+    return isNaN(n) ? 0 : n;
+  };
+
+  // Status formatting helper (PD-02)
+  const formatStatus = (rawStr) => {
+    if (!rawStr) return "";
+    const s = String(rawStr).toLowerCase().replace(/\s+/g, "_");
+    const map = {
+      checked_in: "Checked In",
+      in_progress: "In Progress",
+      pending_payment: "Pending Payment",
+      confirmed: "Confirmed",
+      completed: "Completed",
+      cancelled: "Cancelled",
+      requested: "Requested",
+      scheduled: "Scheduled",
+      no_show: "No Show",
+    };
+    return map[s] || rawStr.charAt(0).toUpperCase() + rawStr.slice(1).replace(/_/g, " ");
+  };
+
+  // Doctor name formatting helper (PD-04)
+  const formatDoctorName = (rawName) => {
+    if (!rawName) return "";
+    let clean = String(rawName).trim();
+    clean = clean.replace(/^(Dr\.?\s*)+/i, "Dr. ").trim();
+    return clean.startsWith("Dr. ") ? clean : `Dr. ${clean}`;
+  };
+
+  // Filter active upcoming visits, excluding past completed/cancelled appointments (PD-01, PD-05)
+  const upcoming = appointments
+    .filter((a) => {
+      const st = String(a.rawStatus || a.status || "").toLowerCase();
+      if (!["confirmed", "requested", "pending_payment", "checked_in", "in_progress", "scheduled"].includes(st)) {
+        return false;
+      }
+      if (st === "completed" || st === "cancelled") return false;
+      if (a.starts_at && !["in_progress", "checked_in"].includes(st)) {
+        const visitEnd = new Date(a.starts_at).getTime() + (intVal(a.duration_minutes) || 30) * 60000;
+        if (visitEnd < now.getTime()) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => new Date(a.starts_at || 0) - new Date(b.starts_at || 0));
 
   const completedAppointments = appointments.filter((a) =>
-    ["completed"].includes(a.rawStatus || a.status),
+    ["completed"].includes(String(a.rawStatus || a.status || "").toLowerCase()),
   );
+
   const nextVisit = upcoming[0];
 
   const isExpired =
     nextVisit &&
     nextVisit.starts_at &&
-    new Date(nextVisit.starts_at).getTime() + 60 * 60000 < now.getTime();
+    new Date(nextVisit.starts_at).getTime() + (intVal(nextVisit.duration_minutes) || 30) * 60000 < now.getTime();
 
   const isPendingPayment =
     nextVisit &&
@@ -122,13 +163,14 @@ export default function DashboardScreen({ onNavigate }) {
     nextVisit &&
     !isExpired &&
     !isPendingPayment &&
-    ["confirmed", "checked_in", "rescheduled"].includes(nextVisit.status);
+    ["confirmed", "checked_in", "in_progress", "rescheduled"].includes(nextVisit.status);
 
-  const doctorFullName =
+  const doctorFullName = formatDoctorName(
     nextVisit?.doctor?.full_name ||
     nextVisit?.doctor?.name ||
     nextVisit?.doctor_name ||
-    "";
+    "",
+  );
 
   const doctorSpecialty = nextVisit?.doctor?.specialty || "";
 
@@ -169,6 +211,14 @@ export default function DashboardScreen({ onNavigate }) {
       ? `${prescriptions[0].medication_name || prescriptions[0].title || ""}${prescriptions[0].refills_remaining != null ? ` · ${prescriptions[0].refills_remaining} Refills left` : ""}`
       : "No active prescriptions";
 
+  // Dynamic health plan status validation (PD-06)
+  const healthPlanStatusText =
+    upcoming.length > 0
+      ? `Your care plan is on schedule with ${upcoming.length} upcoming visit${upcoming.length === 1 ? "" : "s"}.`
+      : completedAppointments.length > 0
+        ? "All previous visits completed. Schedule a follow-up anytime."
+        : "Welcome to Kaizen Care. Book your first consultation to get started.";
+
   const today = new Date();
   const greeting =
     today.getHours() < 12
@@ -201,7 +251,7 @@ export default function DashboardScreen({ onNavigate }) {
             {firstName ? `, ${firstName}` : ""}
           </h1>
           <p className="text-xs sm:text-sm text-[#F0F5F7]/90 max-w-2xl leading-relaxed">
-            {todayLabel} · Your health plan is on schedule.
+            {todayLabel} · {healthPlanStatusText}
           </p>
         </div>
 
@@ -225,7 +275,7 @@ export default function DashboardScreen({ onNavigate }) {
             <div className="space-y-3 max-w-2xl">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F5F7] border border-[#577877]/25 text-xs font-semibold text-[#25836F]">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                {isPendingPayment ? "Payment Pending" : nextVisit.status}
+                {isPendingPayment ? "Payment Pending" : formatStatus(nextVisit.rawStatus || nextVisit.status)}
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-[#162623]">
                 {nextVisit.reason || ""}{" "}
