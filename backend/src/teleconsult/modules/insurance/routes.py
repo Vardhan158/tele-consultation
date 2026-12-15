@@ -2058,14 +2058,26 @@ async def get_appointment_claim_dossier(
             metadata={"prescription_id": rx_id, "prescriber": rx_doc.get("prescriber_name") or ctx["doctor_name"]},
         )
     else:
+        is_explicitly_not_required = (
+            apt.get("prescription_required") is False or
+            (sum_doc and sum_doc.get("prescription_required") is False)
+        )
         rx_item = ClaimDocumentItem(
             id="doc-rx-none",
             category="prescription",
             title="Doctor-Issued Digital Prescription",
-            description="No prescription was medically required for this consultation",
-            status="Not Applicable",
+            description=(
+                "Prescription explicitly recorded not required by clinician"
+                if is_explicitly_not_required
+                else "Prescription decision pending or not recorded by clinician"
+            ),
+            status="Not Applicable" if is_explicitly_not_required else "Pending",
             is_mandatory=False,
-            details="Attending physician concluded that no prescription medications were medically indicated for this encounter",
+            details=(
+                "Attending physician explicitly recorded that no prescription medications were required"
+                if is_explicitly_not_required
+                else "No prescription document exists in EHR records and clinician decision has not been explicitly recorded"
+            ),
         )
 
     # 5. Finalized Consultation Summary

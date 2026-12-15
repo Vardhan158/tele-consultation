@@ -276,6 +276,7 @@ class ClaimEligibilityResponse(BaseModel):
     prescription_id: str | None = None
     prescription_status: str | None = None
     prescription_required: bool
+    prescription_decision: str | None = None
     prescription_verified: bool
     has_active_claim: bool
     existing_claim_id: str | None = None
