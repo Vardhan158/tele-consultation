@@ -7,6 +7,7 @@ import {
   recordsApi,
   supportApi,
 } from "../../lib/api";
+import { appointmentCategory } from "../../lib/appointmentRules";
 import EmergencyModal from "../common/EmergencyModal";
 
 export default function DashboardScreen({ onNavigate }) {
@@ -126,20 +127,9 @@ export default function DashboardScreen({ onNavigate }) {
     return clean.startsWith("Dr. ") ? clean : `Dr. ${clean}`;
   };
 
-  // Filter active upcoming visits, excluding past completed/cancelled appointments (PD-01, PD-05)
+  // Filter active upcoming visits using unified appointmentCategory rule (PD-01, PD-05)
   const upcoming = appointments
-    .filter((a) => {
-      const st = String(a.rawStatus || a.status || "").toLowerCase();
-      if (!["confirmed", "requested", "pending_payment", "checked_in", "in_progress", "scheduled"].includes(st)) {
-        return false;
-      }
-      if (st === "completed" || st === "cancelled") return false;
-      if (a.starts_at && !["in_progress", "checked_in"].includes(st)) {
-        const visitEnd = new Date(a.starts_at).getTime() + (intVal(a.duration_minutes) || 30) * 60000;
-        if (visitEnd < now.getTime()) return false;
-      }
-      return true;
-    })
+    .filter((a) => appointmentCategory(a, now) === "upcoming")
     .sort((a, b) => new Date(a.starts_at || 0) - new Date(b.starts_at || 0));
 
   const completedAppointments = appointments.filter((a) =>
