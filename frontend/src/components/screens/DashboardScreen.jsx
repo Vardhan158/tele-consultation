@@ -146,6 +146,10 @@ export default function DashboardScreen({ onNavigate }) {
     ["completed"].includes(String(a.rawStatus || a.status || "").toLowerCase()),
   );
 
+  const cancelledOrMissedAppointments = appointments.filter((a) =>
+    ["cancelled", "no_show"].includes(String(a.rawStatus || a.status || "").toLowerCase()),
+  );
+
   const nextVisit = upcoming[0];
 
   const isExpired =
@@ -211,13 +215,20 @@ export default function DashboardScreen({ onNavigate }) {
       ? `${prescriptions[0].medication_name || prescriptions[0].title || ""}${prescriptions[0].refills_remaining != null ? ` · ${prescriptions[0].refills_remaining} Refills left` : ""}`
       : "No active prescriptions";
 
-  // Dynamic health plan status validation (PD-06)
+  // Dynamic health plan status validation (PD-06 & Concern 2 fix)
+  const confirmedUpcomingCount = upcoming.filter(a => !["pending_payment"].includes(String(a.rawStatus || a.status || "").toLowerCase())).length;
+  const pendingUpcomingCount = upcoming.length - confirmedUpcomingCount;
+
   const healthPlanStatusText =
     upcoming.length > 0
-      ? `Your care plan is on schedule with ${upcoming.length} upcoming visit${upcoming.length === 1 ? "" : "s"}.`
+      ? confirmedUpcomingCount > 0
+        ? `Your care plan is on schedule with ${confirmedUpcomingCount} confirmed visit${confirmedUpcomingCount === 1 ? "" : "s"}${pendingUpcomingCount > 0 ? ` (${pendingUpcomingCount} pending payment)` : ""}.`
+        : `You have ${pendingUpcomingCount} visit${pendingUpcomingCount === 1 ? "" : "s"} awaiting payment completion.`
       : completedAppointments.length > 0
         ? "All previous visits completed. Schedule a follow-up anytime."
-        : "Welcome to Kaizen Care. Book your first consultation to get started.";
+        : cancelledOrMissedAppointments.length > 0
+          ? "Your previous appointment was cancelled or missed. Schedule a new consultation anytime."
+          : "Welcome to Kaizen Care. Book your first consultation to get started.";
 
   const today = new Date();
   const greeting =
@@ -270,15 +281,22 @@ export default function DashboardScreen({ onNavigate }) {
       {/* Hero Upcoming Appointment Banner */}
       {nextVisit ? (
         <div className="rounded-2xl bg-white border border-[#577877]/20 p-6 sm:p-8 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.06)] relative overflow-hidden">
-          <div className="absolute right-0 top-0 bottom-0 w-2 bg-[#25836F]" />
+          <div className={`absolute right-0 top-0 bottom-0 w-2 ${isPendingPayment ? "bg-amber-500" : "bg-[#25836F]"}`} />
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
             <div className="space-y-3 max-w-2xl">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F5F7] border border-[#577877]/25 text-xs font-semibold text-[#25836F]">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                {isPendingPayment ? "Payment Pending" : formatStatus(nextVisit.rawStatus || nextVisit.status)}
-              </div>
+              {isPendingPayment ? (
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-800">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                  Action Required · Payment Pending
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F5F7] border border-[#577877]/25 text-xs font-semibold text-[#25836F]">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                  {formatStatus(nextVisit.rawStatus || nextVisit.status)}
+                </div>
+              )}
               <h2 className="text-xl sm:text-2xl font-bold text-[#162623]">
-                {nextVisit.reason || ""}{" "}
+                {isPendingPayment ? "Complete Payment for Consultation" : (nextVisit.reason || "Consultation")}{" "}
                 {doctorFullName && `with ${doctorFullName}`}
               </h2>
               <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm text-[#577877]">
@@ -302,7 +320,9 @@ export default function DashboardScreen({ onNavigate }) {
                 </span>
               </div>
               <p className="text-xs text-[#577877]">
-                Review your appointment details before joining.
+                {isPendingPayment
+                  ? "Payment confirmation is required before this consultation is confirmed."
+                  : "Review your appointment details before joining."}
               </p>
             </div>
 
@@ -315,9 +335,10 @@ export default function DashboardScreen({ onNavigate }) {
                 <button
                   type="button"
                   onClick={() => onNavigate("appointments")}
-                  className="rounded-xl bg-amber-700 px-5 py-3 text-xs font-bold text-white shadow hover:bg-amber-800 cursor-pointer"
+                  className="rounded-xl bg-amber-700 px-5 py-3 text-xs font-bold text-white shadow hover:bg-amber-800 cursor-pointer flex items-center justify-center gap-2"
                 >
-                  Complete Payment {nextVisit.fee ? `(${nextVisit.fee})` : ""}
+                  <span className="material-symbols-outlined text-base !text-white">credit_card</span>
+                  <span>Complete Payment {nextVisit.fee ? `(${nextVisit.fee})` : ""}</span>
                 </button>
               ) : videoEligible ? (
                 <button
