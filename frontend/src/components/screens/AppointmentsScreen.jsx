@@ -2342,9 +2342,29 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       )}
 
       {/* ========================================================================= */}
-      {/* CHECKPOINT 4: COMPLETED APPOINTMENT DETAILS & INSURANCE CLAIM MODAL        */}
+      {/* CHECKPOINT 4: APPOINTMENT DETAILS & INSURANCE REIMBURSEMENT CLAIM MODAL */}
       {/* ========================================================================= */}
-      {selectedCompletedApt && (
+      {selectedCompletedApt && (() => {
+        const formatStatus = (rawStr) => {
+          if (!rawStr) return "Confirmed";
+          const s = String(rawStr).toLowerCase().replace(/\s+/g, "_");
+          const map = {
+            checked_in: "Checked In",
+            in_progress: "In Progress",
+            pending_payment: "Pending Payment",
+            confirmed: "Confirmed",
+            completed: "Completed",
+            cancelled: "Cancelled",
+            requested: "Requested",
+            scheduled: "Scheduled",
+            no_show: "No Show",
+          };
+          return map[s] || rawStr.charAt(0).toUpperCase() + rawStr.slice(1).replace(/_/g, " ");
+        };
+        const isGenuinelyCompleted = String(selectedCompletedApt.rawStatus || selectedCompletedApt.status || "").toLowerCase() === "completed";
+        const formattedAptStatus = formatStatus(selectedCompletedApt.rawStatus || selectedCompletedApt.status);
+
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#162623]/60 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
           <div className="w-full max-w-2xl rounded-2xl bg-white border border-[#577877]/20 shadow-2xl my-8 overflow-hidden flex flex-col max-h-[90vh]">
             {/* Modal Header */}
@@ -2357,7 +2377,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-[#162623] truncate">
-                    Completed Appointment Details
+                    {isGenuinelyCompleted ? "Completed Appointment Details" : "Appointment Details"}
                   </h3>
                   <p className="text-xs text-[#577877] truncate">
                     {selectedCompletedApt.doctor?.name} &bull;{" "}
@@ -2376,15 +2396,32 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
             {/* Modal Scrollable Content */}
             <div className="p-6 space-y-6 overflow-y-auto text-xs sm:text-sm">
+              {/* Manual Reimbursement Transparency Banner (PA-08) */}
+              <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-900 text-xs space-y-1">
+                <div className="flex items-center gap-2 font-bold text-blue-950">
+                  <span className="material-symbols-outlined text-blue-600 text-base">info</span>
+                  <span>Manual Insurance Reimbursement Workflow</span>
+                </div>
+                <p className="text-[11px] text-blue-800 leading-relaxed">
+                  Kaizen Care compiles and verifies your clinical and payment dossier for self-submission to your insurer/TPA. External transmission to third-party insurers is not automatically performed without explicit patient submission.
+                </p>
+              </div>
+
               {/* Section 1: Encounter & Invoicing Summary */}
               <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-zinc-800 uppercase tracking-wider">
                     Encounter &amp; Payment Breakdown
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                    ✓ Completed Visit
-                  </span>
+                  {isGenuinelyCompleted ? (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                      ✓ Completed Visit
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      {formattedAptStatus} · Ended
+                    </span>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -2435,7 +2472,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   </div>
                 </div>
 
-                {/* Clinical Documentation Badges */}
+                {/* Clinical Documentation Badges & Contextual Support Action (PA-04, PA-07) */}
                 <div className="pt-2 border-t border-zinc-200 flex items-center justify-between flex-wrap gap-2 text-xs">
                   <div className="flex items-center gap-2">
                     <span className="text-zinc-500">Summary:</span>
@@ -2447,30 +2484,47 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         Finalized by Doctor
                       </span>
                     ) : (
-                      <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 text-[11px]">
-                        Pending Clinician Sign-off
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 text-[11px]">
+                          Pending Clinician Sign-off
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const aptToReport = selectedCompletedApt;
+                            setSelectedCompletedApt(null);
+                            onNavigate("support", {
+                              openReportModal: true,
+                              appointmentId: aptToReport.id,
+                              category: "clinical",
+                              subject: `Pending Consultation Summary for ${aptToReport.displayId}`,
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-[10px] flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-xs">support_agent</span>
+                          <span>Report Issue</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
                   <div className="flex items-center gap-2">
                     <span className="text-zinc-500">Prescription:</span>
-                    {claimEligibility?.prescription_required ? (
-                      claimEligibility.prescription_verified ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 text-[11px]">
-                          <span className="material-symbols-outlined text-xs">
-                            check_circle
-                          </span>
-                          Released
+                    {claimEligibility?.prescription_decision === "not_required" || claimEligibility?.prescription_required === false ? (
+                      <span className="text-zinc-700 bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200 text-[11px]">
+                        Prescription Not Required (Recorded by Clinician)
+                      </span>
+                    ) : claimEligibility?.prescription_verified || claimEligibility?.prescription_status === "released" ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 text-[11px]">
+                        <span className="material-symbols-outlined text-xs">
+                          check_circle
                         </span>
-                      ) : (
-                        <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 text-[11px]">
-                          Pending Release
-                        </span>
-                      )
+                        Prescription Issued
+                      </span>
                     ) : (
-                      <span className="text-zinc-600 bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200 text-[11px]">
-                        Medically Not Required
+                      <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 text-[11px]">
+                        Prescription Decision Pending
                       </span>
                     )}
                   </div>
@@ -2637,26 +2691,26 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                   </span>
                                 </span>
 
-                                <div className="min-w-0 space-y-0.5">
+                                <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <h5 className="font-bold text-xs text-zinc-900 truncate">
+                                    <h5 className="font-bold text-xs text-zinc-900 break-words text-wrap max-w-full">
                                       {docItem.title}
                                     </h5>
                                     {docItem.is_mandatory ? (
-                                      <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-100">
+                                      <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-100 shrink-0">
                                         Mandatory
                                       </span>
                                     ) : (
-                                      <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-zinc-100 text-zinc-600">
+                                      <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-zinc-100 text-zinc-600 shrink-0">
                                         Optional
                                       </span>
                                     )}
                                   </div>
-                                  <p className="text-[11px] text-zinc-600 line-clamp-1">
+                                  <p className="text-[11px] text-zinc-600 leading-snug break-words text-wrap">
                                     {docItem.description}
                                   </p>
                                   {docItem.details && (
-                                    <p className="text-[10px] text-zinc-500 font-mono">
+                                    <p className="text-[10px] text-zinc-500 font-mono break-all">
                                       {docItem.details}
                                     </p>
                                   )}
@@ -3756,7 +3810,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* QUICK ADD POLICY MODAL (WHEN PATIENT HAS NO POLICY ON FILE) */}
       {showQuickAddPolicy && (

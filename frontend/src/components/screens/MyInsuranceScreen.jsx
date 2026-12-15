@@ -2530,7 +2530,16 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                           </div>
                         </div>
 
-                        {/* Lifecycle, Internal Readiness vs Insurer Eligibility & Clinical Prescription Summary */}
+                        {/* Manual Reimbursement Transparency Disclosure Banner (PA-08) */}
+                        <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-900 text-xs space-y-1">
+                          <div className="flex items-center gap-2 font-bold text-blue-950">
+                            <span className="material-symbols-outlined text-blue-600 text-base">info</span>
+                            <span>Manual Insurance Reimbursement Workflow</span>
+                          </div>
+                          <p className="text-[11px] text-blue-800 leading-relaxed">
+                            Kaizen Care compiles and verifies your clinical and payment dossier for self-submission to your insurer/TPA. External transmission to third-party insurers is not automatically performed without explicit patient submission.
+                          </p>
+                        </div>
                         <div className="p-4 rounded-xl border border-zinc-200 bg-white space-y-3">
                           {viewingClaim.lifecycle_message && (
                             <div className="flex items-start gap-2 text-xs text-zinc-700 bg-zinc-50 p-2.5 rounded-lg border border-zinc-200/80">

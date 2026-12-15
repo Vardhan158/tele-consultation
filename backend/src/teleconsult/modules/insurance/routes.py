@@ -1270,10 +1270,18 @@ async def _fetch_claim_appointment_context(
     has_prescription = prescription is not None
     prescription_status = prescription.get("status") if prescription else None
     prescription_id = str(prescription.get("id") or prescription.get("_id")) if prescription else None
+
+    # Clinician explicit prescription requirement decision
+    prescription_decision = (
+        "not_required" if (apt.get("prescription_required") is False or (summary and summary.get("prescription_required") is False))
+        else "issued" if has_prescription
+        else "pending"
+    )
+
     if has_prescription:
         prescription_verified = str(prescription_status or "").lower() in {"released", "finalized"}
     else:
-        prescription_verified = not bool(apt.get("prescription_required"))
+        prescription_verified = prescription_decision == "not_required"
 
     # Existing active claim lookup
     existing_claim = await db["insurance_claims"].find_one({
@@ -1363,13 +1371,11 @@ async def check_appointment_claim_eligibility(
             message=(
                 "Prescription finalized & released"
                 if (ctx["has_prescription"] and ctx["prescription_verified"])
-                else "No prescription issued in clinical records for this consultation (not medically required)"
-                if (not ctx["has_prescription"] and ctx["prescription_verified"])
-                else "Prescription marked required, but no released prescription exists in clinical records"
-                if not ctx["has_prescription"]
-                else f"Prescription pending release by clinician ({ctx['prescription_status'] or 'draft'})"
+                else "Prescription explicitly recorded not required by clinician"
+                if (ctx["prescription_decision"] == "not_required")
+                else "Prescription decision pending or not recorded by clinician"
             ),
-            details=f"Prescription ID: {ctx['prescription_id']}" if ctx["prescription_id"] else "Not required / none issued",
+            details=f"Prescription ID: {ctx['prescription_id']}" if ctx["prescription_id"] else "Prescription not issued",
         ),
         ClaimPrerequisiteItem(
             key="duplicate_claim",
@@ -1418,6 +1424,7 @@ async def check_appointment_claim_eligibility(
         "prescription_id": ctx["prescription_id"],
         "prescription_status": ctx["prescription_status"],
         "prescription_required": ctx["has_prescription"],
+        "prescription_decision": ctx["prescription_decision"],
         "prescription_verified": ctx["prescription_verified"],
         "has_active_claim": ctx["has_active_claim"],
         "existing_claim_id": ctx["existing_claim_id"],
