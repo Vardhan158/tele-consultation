@@ -27,16 +27,20 @@ const contactFragment = `
 
 export default function PharmacyTravel({ controller }) {
   const { scene } = useGLTF("/assets/house/pharmacy-travel.glb", false);
-  const { scene: sedan } = useGLTF("/assets/house/journey-sedan.glb", false);
+  const { scene: suv } = useGLTF("/assets/house/journey-suv.glb", false);
   const { scene: sign } = useGLTF("/assets/house/pharmacy-sign.glb", false);
   const assets = useMemo(() => {
     const copy = scene.clone(true);
-    const car = sedan.getObjectByName("TravelCar").clone(true);
+    const car = suv.getObjectByName("TravelCar").clone(true);
     const door = car.getObjectByName("TravelDoor");
     const pull = door.getObjectByName("Handle").clone();
     pull.name = "InteriorPull";
     pull.position.set(-0.36, -0.095, 0.105);
     door.add(pull);
+    car.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      mesh.receiveShadow = true;
+    });
     const street = copy.getObjectByName("PharmacyStreet");
     // In the original export these material batches contain the solid shell,
     // fixed glass, mullions and handles. The new shell preserves their facade.
@@ -63,7 +67,7 @@ export default function PharmacyTravel({ controller }) {
         car.getObjectByName(`TravelWheel${id}`),
       ),
     };
-  }, [scene, sedan]);
+  }, [scene, suv]);
   const moving = useRef(null);
   /* eslint-disable react-hooks/immutability -- Animated Three.js transforms are mutable. */
   useFrame(() => {

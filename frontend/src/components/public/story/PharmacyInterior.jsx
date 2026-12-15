@@ -17,6 +17,7 @@ export default function PharmacyInterior({ controller }) {
   const { scene } = useGLTF("/assets/house/pharmacy-interior.glb", false);
   const { scene: person } = useGLTF("/assets/house/pharmacist.glb", false);
   const { scene: sign } = useGLTF("/assets/house/pharmacy-sign.glb", false);
+  const { scene: packages } = useGLTF("/assets/house/medicine-packages.glb", false);
   const counterSign = useMemo(() => sign.clone(true), [sign]);
   const display = useRef(null);
   const sceneProps = useMemo(() => {
@@ -146,6 +147,7 @@ export default function PharmacyInterior({ controller }) {
         />
         <primitive object={sceneProps.interior} dispose={null} />
       </group>
+      <primitive object={packages} position={[32.46, bagCounter[1], 4.69]} rotation-y={-0.16} dispose={null} />
       <group ref={display} name="SealedBagStory" visible={false}>
         <primitive
           object={sceneProps.bag}
