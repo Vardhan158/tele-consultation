@@ -136,10 +136,6 @@ export default function DashboardScreen({ onNavigate }) {
     ["completed"].includes(String(a.rawStatus || a.status || "").toLowerCase()),
   );
 
-  const cancelledOrMissedAppointments = appointments.filter((a) =>
-    ["cancelled", "no_show"].includes(String(a.rawStatus || a.status || "").toLowerCase()),
-  );
-
   const nextVisit = upcoming[0];
 
   const isExpired =
@@ -209,16 +205,20 @@ export default function DashboardScreen({ onNavigate }) {
   const confirmedUpcomingCount = upcoming.filter(a => !["pending_payment"].includes(String(a.rawStatus || a.status || "").toLowerCase())).length;
   const pendingUpcomingCount = upcoming.length - confirmedUpcomingCount;
 
+  const allPreviousVisitsCompleted =
+    appointments.length > 0 &&
+    appointments.every(
+      (a) => String(a.rawStatus || a.status || "").toLowerCase() === "completed",
+    );
+
   const healthPlanStatusText =
     upcoming.length > 0
       ? confirmedUpcomingCount > 0
         ? `Your care plan is on schedule with ${confirmedUpcomingCount} confirmed visit${confirmedUpcomingCount === 1 ? "" : "s"}${pendingUpcomingCount > 0 ? ` (${pendingUpcomingCount} pending payment)` : ""}.`
         : `You have ${pendingUpcomingCount} visit${pendingUpcomingCount === 1 ? "" : "s"} awaiting payment completion.`
-      : completedAppointments.length > 0
+      : allPreviousVisitsCompleted
         ? "All previous visits completed. Schedule a follow-up anytime."
-        : cancelledOrMissedAppointments.length > 0
-          ? "Your previous appointment was cancelled or missed. Schedule a new consultation anytime."
-          : "Welcome to Kaizen Care. Book your first consultation to get started.";
+        : "You have no upcoming appointments.";
 
   const today = new Date();
   const greeting =
@@ -521,76 +521,84 @@ export default function DashboardScreen({ onNavigate }) {
             </button>
           </div>
 
-          {/* Progress Meter */}
-          <div className="p-4 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#162623]">
-                Blood Pressure &amp; Metabolic Routine
-              </span>
-              <span className="font-bold text-[#25836F]">
-                {completedTaskCount} of {tasks.length} Completed
-              </span>
-            </div>
-            <div className="w-full h-2.5 bg-white rounded-full overflow-hidden border border-[#577877]/20">
-              <div
-                className="h-full bg-[#25836F] rounded-full transition-all duration-500"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-            <p className="text-xs text-[#577877]">
-              Consistent tracking helps your doctor optimize your medication
-              dosage during your visit.
-            </p>
-          </div>
-
-          {/* Interactive Tasks Checklist */}
-          <div className="space-y-3">
-            {tasks.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-[#577877]/25 p-4 text-sm text-[#577877]">
-                No follow-up tasks have been assigned.
-              </p>
-            ) : (
-              tasks.map((task) => (
-                <div
-                  key={task.id}
-                  onClick={() => toggleTask(task.id)}
-                  className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all cursor-pointer ${
-                    task.done
-                      ? "bg-white border-[#577877]/15 opacity-80"
-                      : "bg-[#F0F5F7]/70 border-[#577877]/30 hover:border-[#25836F]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center border transition ${
-                      task.done
-                        ? "bg-[#25836F] border-[#25836F] text-white"
-                        : "border-[#577877] bg-white"
-                    }`}
-                  >
-                    {task.done && (
-                      <span className="material-symbols-outlined !text-white text-sm">
-                        check
-                      </span>
-                    )}
-                  </button>
-                  <div className="flex-1 min-w-0">
-                    <p
-                      className={`text-sm font-medium ${task.done ? "line-through text-[#577877]" : "text-[#162623]"}`}
-                    >
-                      {task.title}
-                    </p>
-                    <p className="text-xs text-[#577877] mt-0.5">{task.meta}</p>
-                  </div>
-                  <span
-                    className={`text-[11px] px-2 py-0.5 rounded font-medium ${task.done ? "bg-[#F0F5F7] text-[#577877]" : "bg-[#25836F]/10 text-[#25836F]"}`}
-                  >
-                    {task.done ? "Done" : "Pending"}
+          {tasks.length > 0 ? (
+            <>
+              {/* Progress Meter */}
+              <div className="p-4 rounded-xl bg-[#F0F5F7] border border-[#577877]/15 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#162623]">
+                    {tasks[0]?.meta || tasks[0]?.title || "Physician Assigned Care Routine"}
+                  </span>
+                  <span className="font-bold text-[#25836F]">
+                    {completedTaskCount} of {tasks.length} Completed
                   </span>
                 </div>
-              ))
-            )}
-          </div>
+                <div className="w-full h-2.5 bg-white rounded-full overflow-hidden border border-[#577877]/20">
+                  <div
+                    className="h-full bg-[#25836F] rounded-full transition-all duration-500"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+                <p className="text-xs text-[#577877]">
+                  Consistent tracking helps your doctor optimize your medication
+                  dosage during your visit.
+                </p>
+              </div>
+
+              {/* Interactive Tasks Checklist */}
+              <div className="space-y-3">
+                {tasks.map((task) => (
+                  <div
+                    key={task.id}
+                    onClick={() => toggleTask(task.id)}
+                    className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all cursor-pointer ${
+                      task.done
+                        ? "bg-white border-[#577877]/15 opacity-80"
+                        : "bg-[#F0F5F7]/70 border-[#577877]/30 hover:border-[#25836F]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center border transition ${
+                        task.done
+                          ? "bg-[#25836F] border-[#25836F] text-white"
+                          : "bg-white border-[#577877]/40"
+                      }`}
+                    >
+                      {task.done && (
+                        <span className="material-symbols-outlined text-xs font-bold">
+                          check
+                        </span>
+                      )}
+                    </button>
+                    <div className="flex-1 space-y-0.5">
+                      <p
+                        className={`text-xs font-semibold ${
+                          task.done
+                            ? "line-through text-[#577877]"
+                            : "text-[#162623]"
+                        }`}
+                      >
+                        {task.title}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="p-6 rounded-xl bg-[#F0F5F7]/60 border border-dashed border-[#577877]/25 text-center space-y-2">
+              <span className="material-symbols-outlined text-3xl text-[#577877]">
+                assignment_turned_in
+              </span>
+              <h3 className="text-sm font-bold text-[#162623]">
+                No Active Care Plan Tasks Assigned
+              </h3>
+              <p className="text-xs text-[#577877] max-w-md mx-auto">
+                Care plan routines and follow-up tasks assigned by your consulting physician will appear here.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Quick Actions & Vitals Summary (Col 3) */}

@@ -152,7 +152,7 @@ export default function Sidebar({
               viewBox="0 0 35 42"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
-              className="h-6 w-auto text-white"
+              className="h-6 w-auto text-[#185A4D]"
               aria-hidden="true"
             >
               <path
