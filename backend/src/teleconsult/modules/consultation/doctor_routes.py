@@ -656,6 +656,26 @@ async def finalize_note(
         if apt_doc_id and apt_doc_id != doc_id and apt_doc_id != str(principal.user_id):
             raise HTTPException(status_code=403, detail="Unauthorized to finalize clinical encounter for another clinician")
 
+        # Safeguard 1 & 2: Verify encounter actually occurred and prevent completing cancelled/unattended appointments
+        apt_status = str(appointment.get("status", "")).lower()
+        if apt_status in {"cancelled", "no_show"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot finalize an appointment with status '{apt_status}'. Only active encounters can be finalized."
+            )
+
+        has_encounter_evidence = (
+            apt_status in {"checked_in", "in_progress", "completed"}
+            or bool(appointment.get("checked_in_at"))
+            or bool(appointment.get("started_at"))
+            or bool(appointment.get("has_active_session"))
+        )
+        if not has_encounter_evidence:
+            raise HTTPException(
+                status_code=400,
+                detail="Encounter check-in evidence is required before finalization. Patient must be checked in or consultation started."
+            )
+
         note = await db["clinical_notes"].find_one({
             "tenant_id": str(principal.tenant_id),
             "id": str(note_id),
@@ -697,7 +717,7 @@ async def finalize_note(
             "created_at": now_iso,
             "released_at": now_iso,
         }
-        if "consultation_summaries" in db or not isinstance(db, dict):
+        if not isinstance(db, dict) or "consultation_summaries" in db:
             await db["consultation_summaries"].update_one(
                 {"tenant_id": str(principal.tenant_id), "appointment_id": str(appointment["id"])},
                 {"$set": sum_doc},
