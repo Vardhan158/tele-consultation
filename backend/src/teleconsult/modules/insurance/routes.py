@@ -351,9 +351,9 @@ def _determine_policy_status(start_date: str, expiry_date: str, manual_status: s
 
 
 async def _resolve_patient_ids(db: Any, tenant_id: str, user_id: str) -> list[str]:
-    """Resolve patient ID variants (user ID vs patient record ID) for reliable ownership queries."""
+    """Resolve exact patient ID variants owned specifically by this user_id."""
     patient_ids = [str(user_id)]
-    patient_doc = await db["patients"].find_one({
+    cursor = db["patients"].find({
         "tenant_id": str(tenant_id),
         "$or": [
             {"id": str(user_id)},
@@ -361,12 +361,61 @@ async def _resolve_patient_ids(db: Any, tenant_id: str, user_id: str) -> list[st
             {"user_account_id": str(user_id)},
         ],
     })
-    if patient_doc:
-        for k in ("id", "user_id", "user_account_id"):
-            val = patient_doc.get(k)
-            if val and str(val) not in patient_ids:
-                patient_ids.append(str(val))
+    async for p_doc in cursor:
+        p_user = str(p_doc.get("user_id") or p_doc.get("user_account_id") or "")
+        p_id = str(p_doc.get("id") or "")
+        if p_user == str(user_id) or p_id == str(user_id):
+            for k in ("id", "user_id"):
+                val = p_doc.get(k)
+                if val and str(val) not in patient_ids:
+                    patient_ids.append(str(val))
     return patient_ids
+
+
+async def _assert_patient_document_access(db: Any, principal: Principal, document_id: str) -> dict[str, Any]:
+    """Strictly validate tenant isolation and patient ownership for an insurance document."""
+    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+
+    doc = await db["insurance_documents"].find_one({
+        "id": document_id,
+        "tenant_id": principal.tenant_id,
+    })
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found or access denied")
+
+    doc_patient_id = str(doc.get("patient_id") or "")
+    doc_user_id = str(doc.get("user_id") or "")
+
+    is_owner = (doc_patient_id in patient_ids) or (doc_user_id in patient_ids) or (doc_user_id == str(principal.user_id))
+
+    if not is_owner and doc.get("policy_id"):
+        policy = await db["insurance_policies"].find_one({
+            "id": doc["policy_id"],
+            "tenant_id": principal.tenant_id,
+            "$or": [
+                {"patient_id": {"$in": patient_ids}},
+                {"user_id": principal.user_id},
+            ],
+        })
+        if policy:
+            is_owner = True
+
+    if not is_owner and doc.get("appointment_id"):
+        apt = await db["appointments"].find_one({
+            "id": doc["appointment_id"],
+            "tenant_id": principal.tenant_id,
+            "$or": [
+                {"patient_id": {"$in": patient_ids}},
+                {"user_id": principal.user_id},
+            ],
+        })
+        if apt:
+            is_owner = True
+
+    if not is_owner:
+        raise HTTPException(status_code=404, detail="Document not found or access denied")
+
+    return doc
 
 
 async def _save_insurance_document(
@@ -1101,18 +1150,7 @@ async def download_insurance_document(
 ):
     """Download an uploaded insurance card or policy document securely."""
     db = mongo_database.database()
-    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
-
-    doc = await db["insurance_documents"].find_one({
-        "id": document_id,
-        "tenant_id": principal.tenant_id,
-        "$or": [
-            {"patient_id": {"$in": patient_ids}},
-            {"user_id": principal.user_id},
-        ],
-    })
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found or access denied")
+    doc = await _assert_patient_document_access(db, principal, document_id)
 
     file_path = _resolve_or_rehydrate_insurance_file(doc)
     content_type = _normalize_insurance_content_type(doc.get("content_type"), doc.get("file_name")) or "application/octet-stream"
@@ -1132,18 +1170,7 @@ async def preview_insurance_document(
 ):
     """Inline preview of an uploaded insurance card or policy document."""
     db = mongo_database.database()
-    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
-
-    doc = await db["insurance_documents"].find_one({
-        "id": document_id,
-        "tenant_id": principal.tenant_id,
-        "$or": [
-            {"patient_id": {"$in": patient_ids}},
-            {"user_id": principal.user_id},
-        ],
-    })
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found or access denied")
+    doc = await _assert_patient_document_access(db, principal, document_id)
 
     file_path = _resolve_or_rehydrate_insurance_file(doc)
     content_type = _normalize_insurance_content_type(doc.get("content_type"), doc.get("file_name")) or "application/octet-stream"
