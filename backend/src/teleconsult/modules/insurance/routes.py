@@ -4,12 +4,12 @@
 - Patient Portal: Policy Registration & Secure Document Upload (Checkpoint 3)
 """
 import base64
-from datetime import UTC, datetime
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -20,7 +20,6 @@ from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal, require_permission
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
-from teleconsult.services.encryption import decrypt_clinical_text
 from teleconsult.modules.identity.auth_routes import token_hash
 from teleconsult.modules.insurance.schemas import (
     ActiveInsuranceProviderResponse,
@@ -29,29 +28,22 @@ from teleconsult.modules.insurance.schemas import (
     ClaimConsentResponse,
     ClaimConsentWithdrawResponse,
     ClaimDocumentItem,
-    ClaimDocumentPackageProviderInfo,
     ClaimDocumentPackageResponse,
-    ClaimDocumentVerificationItem,
     ClaimDossierResponse,
     ClaimEligibilityResponse,
     ClaimInitiateRequest,
     ClaimInitiateResponse,
     ClaimPrerequisiteItem,
+    ClaimReimbursementSummaryResponse,
     ClaimSubmissionRequest,
     ClaimSubmissionResult,
     ClaimTimelineEntry,
-    ClinicAdminClaimListItem,
     ClinicAdminClaimListResponse,
-    ClinicAdminClaimStats,
     ClinicAdminClaimVerifyRequest,
     ClinicAdminClaimVerifyResponse,
-    ConsentDocumentSection,
     ConsentReviewDocumentResponse,
     InsuranceClaimDetailResponse,
     InsuranceClaimItemResponse,
-    InsuranceDocumentResponse,
-    InsurancePolicyCreate,
-    InsurancePolicyUpdate,
     InsuranceProviderCreate,
     InsuranceProviderListResponse,
     InsuranceProviderStatusUpdate,
@@ -66,7 +58,6 @@ from teleconsult.modules.insurance.schemas import (
     PreflightCheckItem,
     PreflightClaimValidationRequest,
     PreflightClaimValidationResponse,
-    ClaimReimbursementSummaryResponse,
     RecordReimbursementRequest,
     RecordReimbursementResponse,
     ReimbursementEvidenceReuploadResponse,
@@ -91,6 +82,7 @@ from teleconsult.modules.notifications.insurance_notifications import (
     notify_patient_reimbursement_recorded,
     send_insurance_notification,
 )
+from teleconsult.services.encryption import decrypt_clinical_text
 
 router = APIRouter(tags=["insurance"])
 
@@ -1342,6 +1334,15 @@ async def check_appointment_claim_eligibility(
         user_id=principal.user_id,
     )
 
+    raw_apt_st = str(ctx["appointment_status"]).lower()
+    formatted_apt_st = (
+        "Checked In · Ended" if raw_apt_st == "checked_in"
+        else "In Progress · Ended" if raw_apt_st == "in_progress"
+        else "Pending Payment" if raw_apt_st == "pending_payment"
+        else "Confirmed" if raw_apt_st == "confirmed"
+        else raw_apt_st.capitalize()
+    )
+
     # Compile 5 detailed prerequisites
     prerequisites = [
         ClaimPrerequisiteItem(
@@ -1355,8 +1356,8 @@ async def check_appointment_claim_eligibility(
             key="appointment_status",
             title="Consultation Completion",
             passed=ctx["is_completed"],
-            message="Consultation marked Completed" if ctx["is_completed"] else f"Appointment status is currently '{ctx['appointment_status']}', must be 'Completed'",
-            details=f"Status: {ctx['appointment_status']}",
+            message="Consultation marked Completed" if ctx["is_completed"] else f"Appointment status is currently '{formatted_apt_st}', must be 'Completed'",
+            details=f"Status: {formatted_apt_st}",
         ),
         ClaimPrerequisiteItem(
             key="summary",
@@ -1399,11 +1400,16 @@ async def check_appointment_claim_eligibility(
     if not ctx["payment_verified"]:
         unmet.append("Razorpay payment must be successfully verified.")
     if not ctx["is_completed"]:
-        unmet.append(f"Consultation must be Completed (currently '{ctx['appointment_status']}').")
+        unmet.append(f"Consultation must be Completed (currently '{formatted_apt_st}').")
     if not ctx["summary_finalized"]:
         unmet.append("Doctor consultation summary has not been finalized yet.")
     if not ctx["prescription_verified"]:
-        unmet.append("Issued clinical prescription has not been released yet.")
+        if ctx.get("prescription_decision") == "not_required":
+            unmet.append("Prescription explicitly recorded not required by clinician.")
+        elif ctx.get("has_prescription"):
+            unmet.append("Issued clinical prescription has not been released yet.")
+        else:
+            unmet.append("Prescription decision pending or not recorded by clinician.")
     if ctx["has_active_claim"]:
         unmet.append(f"An active claim ({ctx['existing_claim_id']}) has already been initiated for this appointment.")
 
@@ -1572,6 +1578,7 @@ def _generate_invoice_pdf(
     payment_time: str,
 ) -> bytes:
     import io
+
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import letter
     from reportlab.pdfgen import canvas
@@ -1762,6 +1769,7 @@ def _generate_receipt_pdf(
     payment_time: str,
 ) -> bytes:
     import io
+
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import letter
     from reportlab.pdfgen import canvas
@@ -4839,6 +4847,7 @@ def _render_clinic_admin_prescription_pdf(prescription: dict[str, Any], display_
 
     try:
         import io
+
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter
         from reportlab.pdfgen import canvas

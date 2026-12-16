@@ -1,7 +1,8 @@
 """Pydantic schemas for Insurance Provider Master (Checkpoint 1)."""
-from typing import Any, Literal
-from pydantic import BaseModel, Field, field_validator
 import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
 
 
 def _clean_str(v: str | None) -> str | None:
