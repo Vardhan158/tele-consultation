@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { doctorApi } from "../../lib/api";
-import { SkeletonTable } from "../common/LoadingSystem";
+import { ButtonLoader, ModalLoader, SkeletonTable } from "../common/LoadingSystem";
 import {
   CLINICAL_NOTE_FIELDS,
   emptyClinicalNote,
@@ -46,6 +46,9 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   const [selected, setSelected] = useState(null);
   const [noteFields, setNoteFields] = useState(emptyClinicalNote);
   const [prescriptionRequired, setPrescriptionRequired] = useState(false);
+  const [noteLoading, setNoteLoading] = useState(false);
+  const [saveLoading, setSaveLoading] = useState(false);
+  const [finalizeLoading, setFinalizeLoading] = useState(false);
   const [amendments, setAmendments] = useState([]);
   const [amendmentOpen, setAmendmentOpen] = useState(false);
   const [amendmentReason, setAmendmentReason] = useState("");
@@ -76,6 +79,7 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
     items?.filter((item) => filter === "all" || item.status === filter) || [];
 
   const saveDraft = async () => {
+    setSaveLoading(true);
     try {
       const result = selected.note_id
         ? await doctorApi.updateNote(
@@ -86,14 +90,17 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
             selected.id,
             serializeClinicalNote(noteFields),
           );
-      setSelected({ ...selected, note_id: result.id, note_status: "draft" });
+      setSelected((prev) => ({ ...prev, note_id: result.id, note_status: "draft" }));
       setMessage("Draft saved successfully.");
     } catch (err) {
       setError(err.message || "Failed to save draft.");
+    } finally {
+      setSaveLoading(false);
     }
   };
 
   const finalize = async () => {
+    setFinalizeLoading(true);
     try {
       let noteId = selected.note_id;
       if (!noteId) {
@@ -106,13 +113,15 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
       await doctorApi.finalizeNote(selected.id, noteId, {
         prescription_required: prescriptionRequired,
       });
-      setSelected({ ...selected, note_id: noteId, note_status: "finalized", status: "completed" });
+      setSelected((prev) => ({ ...prev, note_id: noteId, note_status: "finalized", status: "completed" }));
       setItems((prev) =>
         prev.map((a) => (a.id === selected.id ? { ...a, status: "completed" } : a)),
       );
       setMessage("Consultation finalized & status updated to Completed.");
     } catch (err) {
       setError(err.message || "Failed to finalize consultation.");
+    } finally {
+      setFinalizeLoading(false);
     }
   };
 
@@ -135,21 +144,35 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   };
 
   const openNote = async (item) => {
+    setSelected(item); // Open modal IMMEDIATELY
+    setNoteLoading(true);
+    setError("");
+    setMessage("");
+    setAmendmentOpen(false);
+    setAmendmentReason("");
+    setAmendmentFields(emptyClinicalNote());
+
     try {
       const notes = await doctorApi.notes(item.id);
       const note = Array.isArray(notes) ? notes[0] : null;
-      setSelected({ ...item, note_id: note?.id, note_status: note?.status });
+      setSelected((prev) => ({
+        ...prev,
+        ...item,
+        note_id: note?.id,
+        note_status: note?.status,
+      }));
       setNoteFields(parseClinicalNote(note?.content_reference || ""));
       setPrescriptionRequired(Boolean(item.prescription_required));
-      setAmendments(
-        note?.status === "finalized" ? await doctorApi.amendments(note.id) : [],
-      );
-      setMessage("");
-      setAmendmentOpen(false);
-      setAmendmentReason("");
-      setAmendmentFields(emptyClinicalNote());
+      if (note?.status === "finalized" && note.id) {
+        const history = await doctorApi.amendments(note.id).catch(() => []);
+        setAmendments(history);
+      } else {
+        setAmendments([]);
+      }
     } catch (err) {
       setError(err.message || "Unable to load clinical notes.");
+    } finally {
+      setNoteLoading(false);
     }
   };
 
@@ -312,220 +335,276 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
         </div>
       )}
 
+      {/* CLINICAL DOCUMENTATION & FINALIZATION MODAL OVERLAY */}
       {selected && (
-        <div className="care-card p-6 sm:p-7 rounded-2xl bg-white border border-[#577877]/15 space-y-4 shadow-lg">
-          <div className="flex items-center justify-between border-b border-[#577877]/15 pb-3">
-            <h2 className="text-base font-bold text-[#162623]">
-              Clinical Note — {selected.patient_name || "Patient"}
-            </h2>
-            <button
-              type="button"
-              className="text-xs font-semibold text-[#577877] hover:underline cursor-pointer"
-              onClick={() => setSelected(null)}
-            >
-              Close ✕
-            </button>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            {CLINICAL_NOTE_FIELDS.map(([key, label]) => (
-              <label key={key} className="text-xs font-semibold text-[#162623]">
-                {label}
-                <textarea
-                  value={noteFields[key]}
-                  onChange={(e) =>
-                    setNoteFields({ ...noteFields, [key]: e.target.value })
-                  }
-                  readOnly={selected.note_status === "finalized"}
-                  rows={
-                    key === "findings" ||
-                    key === "treatmentPlan" ||
-                    key === "prescription"
-                      ? 4
-                      : 3
-                  }
-                  className={`mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal text-[#162623] focus:border-[#25836F] focus:outline-none ${selected.note_status === "finalized" ? "bg-[#F0F5F7] cursor-not-allowed" : ""}`}
-                  placeholder={`Enter ${label.toLowerCase()}...`}
-                />
-              </label>
-            ))}
-          </div>
-
-          {/* Prescription Requirement Selection (Requirements 4 & 6) */}
-          <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/20 space-y-2">
-            <span className="text-xs font-bold text-[#162623] block">
-              Explicit Prescription Decision (Required for Consultation Finalization)
-            </span>
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="flex items-center gap-2 font-medium cursor-pointer">
-                <input
-                  type="radio"
-                  name={`rx-req-${selected.id}`}
-                  checked={prescriptionRequired === true}
-                  onChange={() => setPrescriptionRequired(true)}
-                  disabled={selected.note_status === "finalized"}
-                />
-                <span>Prescription Issued / Required</span>
-              </label>
-              <label className="flex items-center gap-2 font-medium cursor-pointer">
-                <input
-                  type="radio"
-                  name={`rx-req-${selected.id}`}
-                  checked={prescriptionRequired === false}
-                  onChange={() => setPrescriptionRequired(false)}
-                  disabled={selected.note_status === "finalized"}
-                />
-                <span>Prescription Medically Not Required</span>
-              </label>
-            </div>
-          </div>
-
-          {selected.note_status === "finalized" && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
-              Finalized — Read Only
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {selected.note_status !== "finalized" && (
-              <button
-                type="button"
-                disabled={
-                  !Object.values(noteFields).some((value) => value.trim())
-                }
-                onClick={saveDraft}
-                className="rounded-xl border border-[#577877]/30 bg-white px-4 py-2 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] disabled:opacity-50 cursor-pointer"
-              >
-                Save Draft
-              </button>
-            )}
-
-            {selected.note_status !== "finalized" && (
-              <button
-                type="button"
-                disabled={
-                  !Object.values(noteFields).some((value) => value.trim())
-                }
-                onClick={finalize}
-                className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
-              >
-                Finalize Consultation &amp; Sign-off
-              </button>
-            )}
-
-            {selected.note_id && selected.note_status === "finalized" && (
-              <button
-                type="button"
-                onClick={() => setAmendmentOpen(true)}
-                className="rounded-xl border border-[#577877]/30 bg-white px-4 py-2 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] cursor-pointer"
-              >
-                Record Amendment
-              </button>
-            )}
-          </div>
-
-          {amendmentOpen && selected.note_status === "finalized" && (
-            <div className="rounded-2xl border border-[#25836F]/25 bg-[#F0F5F7] p-4 space-y-4">
-              <div>
-                <h3 className="text-sm font-bold">Record Amendment</h3>
-                <p className="mt-1 text-xs text-[#577877]">
-                  The finalized note remains unchanged. Record only the reason
-                  and changed information below.
-                </p>
-              </div>
-              <label className="block text-xs font-semibold">
-                Reason
-                <textarea
-                  value={amendmentReason}
-                  onChange={(e) => setAmendmentReason(e.target.value)}
-                  rows={2}
-                  className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal"
-                />
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {CLINICAL_NOTE_FIELDS.map(([key, label]) => (
-                  <label key={key} className="text-xs font-semibold">
-                    {label}
-                    <textarea
-                      value={amendmentFields[key]}
-                      onChange={(e) =>
-                        setAmendmentFields({
-                          ...amendmentFields,
-                          [key]: e.target.value,
-                        })
-                      }
-                      rows={3}
-                      className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal"
-                    />
-                  </label>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={
-                    !amendmentReason.trim() ||
-                    !Object.values(amendmentFields).some((value) =>
-                      value.trim(),
-                    )
-                  }
-                  onClick={amend}
-                  className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-                >
-                  Save Amendment
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAmendmentOpen(false)}
-                  className="rounded-xl border border-[#577877]/30 px-4 py-2 text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-
-          {amendments.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-[#577877]/15">
-              <h3 className="font-bold text-xs text-[#162623]">
-                Amendment History
-              </h3>
-              {amendments.map((item) => (
-                <div
-                  key={item.id}
-                  className="border-t border-[#577877]/10 py-2 text-xs space-y-0.5"
-                >
-                  <div className="font-semibold text-[#25836F]">
-                    Version {item.version} ·{" "}
-                    {new Date(item.created_at).toLocaleString()}
-                  </div>
-                  {(() => {
-                    const amendment = parseAmendment(item.content_reference);
-                    return (
-                      <>
-                        {amendment.reason && (
-                          <p>
-                            <span className="font-semibold">Reason:</span>{" "}
-                            {amendment.reason}
-                          </p>
-                        )}
-                        {Object.entries(amendment.fields).map(
-                          ([label, value]) => (
-                            <p key={label} className="text-[#577877]">
-                              <span className="font-semibold text-[#162623]">
-                                {label}:
-                              </span>{" "}
-                              {value}
-                            </p>
-                          ),
-                        )}
-                      </>
-                    );
-                  })()}
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#162623]/60 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl bg-white border border-[#577877]/20 shadow-2xl my-8 overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#577877]/15 bg-[#F0F5F7]/80 shrink-0">
+              <div className="flex items-center gap-3">
+                <span className="w-10 h-10 rounded-xl bg-white text-[#185A4D] flex items-center justify-center shadow-xs shrink-0">
+                  <span className="material-symbols-outlined text-2xl">
+                    clinical_notes
+                  </span>
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-[#162623]">
+                    Clinical Documentation &amp; Finalization
+                  </h3>
+                  <p className="text-xs text-[#577877]">
+                    {selected.patient_name || "Patient"} &bull; KC-APT-{selected.id.slice(-6).toUpperCase()}
+                  </p>
                 </div>
-              ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="p-1.5 rounded-lg text-[#577877] hover:bg-white transition cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-xl">close</span>
+              </button>
             </div>
-          )}
+
+            {/* Modal Content Body */}
+            <div className="p-6 space-y-5 overflow-y-auto text-xs sm:text-sm">
+              {noteLoading ? (
+                <ModalLoader message="Loading existing clinical notes &amp; draft records..." />
+              ) : error ? (
+                <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between gap-2">
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={() => openNote(selected)}
+                    className="px-3 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold underline cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {CLINICAL_NOTE_FIELDS.map(([key, label]) => (
+                      <label key={key} className="text-xs font-semibold text-[#162623]">
+                        {label}
+                        <textarea
+                          value={noteFields[key]}
+                          onChange={(e) =>
+                            setNoteFields({ ...noteFields, [key]: e.target.value })
+                          }
+                          readOnly={selected.note_status === "finalized"}
+                          rows={
+                            key === "findings" ||
+                            key === "treatmentPlan" ||
+                            key === "prescription"
+                              ? 4
+                              : 3
+                          }
+                          className={`mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal text-[#162623] focus:border-[#25836F] focus:outline-none ${
+                            selected.note_status === "finalized"
+                              ? "bg-[#F0F5F7] cursor-not-allowed"
+                              : ""
+                          }`}
+                          placeholder={`Enter ${label.toLowerCase()}...`}
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Prescription Requirement Selection (Requirements 4 & 6) */}
+                  <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/20 space-y-2">
+                    <span className="text-xs font-bold text-[#162623] block">
+                      Explicit Prescription Decision (Required for Consultation Finalization)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <label className="flex items-center gap-2 font-medium cursor-pointer">
+                        <input
+                          type="radio"
+                          name={`rx-req-${selected.id}`}
+                          checked={prescriptionRequired === true}
+                          onChange={() => setPrescriptionRequired(true)}
+                          disabled={selected.note_status === "finalized"}
+                        />
+                        <span>Prescription Issued / Required</span>
+                      </label>
+                      <label className="flex items-center gap-2 font-medium cursor-pointer">
+                        <input
+                          type="radio"
+                          name={`rx-req-${selected.id}`}
+                          checked={prescriptionRequired === false}
+                          onChange={() => setPrescriptionRequired(false)}
+                          disabled={selected.note_status === "finalized"}
+                        />
+                        <span>Prescription Medically Not Required</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {selected.note_status === "finalized" && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+                      Finalized &amp; Signed Off — Read Only
+                    </div>
+                  )}
+
+                  {amendmentOpen && selected.note_status === "finalized" && (
+                    <div className="rounded-2xl border border-[#25836F]/25 bg-[#F0F5F7] p-4 space-y-4">
+                      <div>
+                        <h3 className="text-sm font-bold">Record Amendment</h3>
+                        <p className="mt-1 text-xs text-[#577877]">
+                          The finalized note remains unchanged. Record only the reason and changed information below.
+                        </p>
+                      </div>
+                      <label className="block text-xs font-semibold">
+                        Reason
+                        <textarea
+                          value={amendmentReason}
+                          onChange={(e) => setAmendmentReason(e.target.value)}
+                          rows={2}
+                          className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal"
+                        />
+                      </label>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {CLINICAL_NOTE_FIELDS.map(([key, label]) => (
+                          <label key={key} className="text-xs font-semibold">
+                            {label}
+                            <textarea
+                              value={amendmentFields[key]}
+                              onChange={(e) =>
+                                setAmendmentFields({
+                                  ...amendmentFields,
+                                  [key]: e.target.value,
+                                })
+                              }
+                              rows={3}
+                              className="mt-1.5 w-full rounded-xl border border-[#577877]/25 p-3 text-xs font-normal"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={
+                            !amendmentReason.trim() ||
+                            !Object.values(amendmentFields).some((value) =>
+                              value.trim(),
+                            )
+                          }
+                          onClick={amend}
+                          className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          Save Amendment
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAmendmentOpen(false)}
+                          className="rounded-xl border border-[#577877]/30 px-4 py-2 text-xs font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {amendments.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-[#577877]/15">
+                      <h3 className="font-bold text-xs text-[#162623]">
+                        Amendment History
+                      </h3>
+                      {amendments.map((item) => (
+                        <div
+                          key={item.id}
+                          className="border-t border-[#577877]/10 py-2 text-xs space-y-0.5"
+                        >
+                          <div className="font-semibold text-[#25836F]">
+                            Version {item.version} &bull;{" "}
+                            {new Date(item.created_at).toLocaleString()}
+                          </div>
+                          {(() => {
+                            const amendment = parseAmendment(item.content_reference);
+                            return (
+                              <>
+                                {amendment.reason && (
+                                  <p>
+                                    <span className="font-semibold">Reason:</span>{" "}
+                                    {amendment.reason}
+                                  </p>
+                                )}
+                                {Object.entries(amendment.fields).map(
+                                  ([label, value]) => (
+                                    <p key={label} className="text-[#577877]">
+                                      <span className="font-semibold text-[#162623]">
+                                        {label}:
+                                      </span>{" "}
+                                      {value}
+                                    </p>
+                                  ),
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Modal Footer Controls */}
+            <div className="flex flex-wrap items-center justify-between px-6 py-4 bg-[#F0F5F7]/70 border-t border-[#577877]/15 shrink-0 gap-2">
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-[#577877] hover:bg-white border border-[#577877]/25 transition cursor-pointer"
+              >
+                Close
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selected.note_status !== "finalized" && (
+                  <button
+                    type="button"
+                    disabled={
+                      saveLoading ||
+                      finalizeLoading ||
+                      !Object.values(noteFields).some((value) => value.trim())
+                    }
+                    onClick={saveDraft}
+                    className="rounded-xl border border-[#577877]/30 bg-white px-4 py-2 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] disabled:opacity-50 cursor-pointer"
+                  >
+                    <ButtonLoader loading={saveLoading} label="Saving Draft...">Save Draft</ButtonLoader>
+                  </button>
+                )}
+
+                {selected.note_status !== "finalized" && (
+                  <button
+                    type="button"
+                    disabled={
+                      saveLoading ||
+                      finalizeLoading ||
+                      !Object.values(noteFields).some((value) => value.trim())
+                    }
+                    onClick={finalize}
+                    className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
+                  >
+                    <ButtonLoader loading={finalizeLoading} label="Finalizing &amp; Signing...">
+                      Finalize Consultation &amp; Sign-off
+                    </ButtonLoader>
+                  </button>
+                )}
+
+                {selected.note_id && selected.note_status === "finalized" && !amendmentOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setAmendmentOpen(true)}
+                    className="rounded-xl border border-[#577877]/30 bg-white px-4 py-2 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] cursor-pointer"
+                  >
+                    Record Amendment
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
