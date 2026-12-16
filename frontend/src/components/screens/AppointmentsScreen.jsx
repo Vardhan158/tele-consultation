@@ -10,6 +10,7 @@ import {
   appointmentCategory,
   canJoinAppointment,
 } from "../../lib/appointmentRules";
+import { ButtonLoader, ModalLoader, SkeletonCard, SkeletonList } from "../common/LoadingSystem";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 
 const loadRazorpayScript = () => {
@@ -2090,12 +2091,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             </div>
 
             {rescheduleLoading ? (
-              <div className="p-8 text-center text-[#577877] space-y-2">
-                <div className="w-8 h-8 border-4 border-[#25836F]/20 border-t-[#25836F] rounded-full animate-spin mx-auto" />
-                <p className="text-xs font-semibold">
-                  Loading available replacement slots…
-                </p>
-              </div>
+              <ModalLoader message="Loading available replacement slots..." />
             ) : rescheduleSlots.length === 0 ? (
               <div className="p-6 text-center text-[#577877] rounded-xl border border-dashed border-[#577877]/30 space-y-1">
                 <p className="text-xs font-semibold text-[#162623]">
@@ -2565,13 +2561,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                 {/* Dossier Loading State */}
                 {dossierLoading ? (
-                  <div className="p-6 text-center text-[#577877] space-y-2 bg-[#F0F5F7]/40 rounded-xl">
-                    <div className="w-5 h-5 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-semibold">
-                      Collecting verified documents from medical & financial
-                      records...
-                    </p>
-                  </div>
+                  <ModalLoader message="Collecting verified documents from medical & financial records..." />
                 ) : dossierError ? (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex justify-between items-center">
                     <span>{dossierError}</span>
@@ -2947,12 +2937,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 </div>
 
                 {consentLoading ? (
-                  <div className="p-5 text-center text-[#577877] space-y-2 bg-[#F0F5F7]/40 rounded-xl">
-                    <div className="w-5 h-5 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-semibold">
-                      Verifying claim-specific consent authorization record...
-                    </p>
-                  </div>
+                  <ModalLoader message="Verifying claim-specific consent authorization record..." />
                 ) : consentError ? (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex justify-between items-center">
                     <span>{consentError}</span>
@@ -3198,12 +3183,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                 {/* Loading state for prerequisite checks */}
                 {eligibilityLoading ? (
-                  <div className="p-6 text-center text-[#577877] space-y-2 bg-[#F0F5F7]/50 rounded-xl">
-                    <div className="w-6 h-6 border-2 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-semibold">
-                      Evaluating claim prerequisites with backend...
-                    </p>
-                  </div>
+                  <ModalLoader message="Evaluating claim prerequisites with backend..." />
                 ) : eligibilityError ? (
                   <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
                     <span>{eligibilityError}</span>

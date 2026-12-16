@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { recordsApi } from "../../lib/api";
+import { ButtonLoader, ModalLoader } from "../common/LoadingSystem";
 
 export default function MedicalRecordsScreen({ onNavigate }) {
   const [activeCategory, setActiveCategory] = useState("All records");
@@ -569,7 +570,7 @@ export default function MedicalRecordsScreen({ onNavigate }) {
                     : "bg-[#25836F] text-white hover:bg-[#185A4D] cursor-pointer shadow-sm"
                 }`}
               >
-                {isUploading ? "Uploading..." : "Upload record"}
+                <ButtonLoader loading={isUploading} label="Uploading record...">Upload record</ButtonLoader>
               </button>
             </div>
 
@@ -703,14 +704,7 @@ export default function MedicalRecordsScreen({ onNavigate }) {
 
                 {/* Document / Image / PDF Preview Area */}
                 {previewLoading ? (
-                  <div className="flex flex-col items-center justify-center p-8 rounded-xl bg-[#F8FAFB] border border-[#577877]/20 text-[#577877] space-y-2">
-                    <span className="material-symbols-outlined animate-spin text-3xl text-[#25836F]">
-                      sync
-                    </span>
-                    <p className="text-xs font-semibold text-[#162623]">
-                      Decrypting &amp; loading document preview…
-                    </p>
-                  </div>
+                  <ModalLoader message="Decrypting & loading medical record preview..." />
                 ) : previewError ? (
                   <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
                     <span className="material-symbols-outlined text-base text-rose-600">

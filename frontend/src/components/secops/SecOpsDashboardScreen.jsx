@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { secopsDashboardApi } from "../../lib/api";
 import { ToastProvider, useToast } from "../common/Toast";
+import { SkeletonCard, SkeletonList, SkeletonTable, SkeletonWidget } from "../common/LoadingSystem";
 
 function safeFormatDate(
   value,
@@ -632,8 +633,9 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
             {/* Health Overview Cards */}
             {healthLoading ? (
-              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">
-                Loading real-time system health metrics…
+              <div className="space-y-6">
+                <SkeletonWidget count={4} />
+                <SkeletonTable rows={5} cols={4} />
               </div>
             ) : (
               healthData && (
@@ -1216,9 +1218,7 @@ function SecOpsDashboardContent({ user, onLogout }) {
               {/* Incident List */}
               <div className="lg:col-span-1 bg-white rounded-2xl border border-[#577877]/15 p-4 space-y-2 max-h-[650px] overflow-y-auto shadow-xs">
                 {incidentsLoading ? (
-                  <p className="text-xs text-[#577877] py-6 text-center">
-                    Loading incident records…
-                  </p>
+                  <SkeletonList count={4} />
                 ) : incidents.length === 0 ? (
                   <p className="text-xs text-[#577877] py-6 text-center">
                     No active incident records found.
@@ -1700,9 +1700,7 @@ function SecOpsDashboardContent({ user, onLogout }) {
 
             {/* Backup Overview Table (PRD Section 10.2) */}
             {backupsLoading ? (
-              <div className="p-12 text-center text-[#577877] bg-white rounded-2xl border border-[#577877]/15 shadow-xs">
-                Loading backup readiness logs…
-              </div>
+              <SkeletonTable rows={5} cols={5} />
             ) : (
               backupsData && (
                 <div className="space-y-6">
@@ -1982,9 +1980,7 @@ function SecOpsDashboardContent({ user, onLogout }) {
             {/* Active Alerts Table (PRD Section 11.4) */}
             <div className="bg-white rounded-2xl border border-[#577877]/15 overflow-hidden shadow-xs">
               {alertsLoading ? (
-                <div className="p-12 text-center text-[#577877]">
-                  Loading active alerts queue…
-                </div>
+                <SkeletonTable rows={5} cols={5} />
               ) : alerts.length === 0 ? (
                 <div className="p-12 text-center text-[#577877]">
                   No active operational alerts in queue.

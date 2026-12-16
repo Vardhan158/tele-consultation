@@ -9,6 +9,7 @@ import {
 } from "../../lib/api";
 import { appointmentCategory } from "../../lib/appointmentRules";
 import EmergencyModal from "../common/EmergencyModal";
+import { Shimmer, SkeletonCard, SkeletonWidget } from "../common/LoadingSystem";
 
 export default function DashboardScreen({ onNavigate }) {
   const [data, setData] = useState(null);
@@ -75,11 +76,14 @@ export default function DashboardScreen({ onNavigate }) {
 
   if (state === "loading") {
     return (
-      <div className="min-h-[80vh] flex flex-col items-center justify-center p-8 text-[#577877]">
-        <div className="w-10 h-10 border-4 border-[#25836F]/20 border-t-[#25836F] rounded-full animate-spin mb-4" />
-        <p className="text-sm font-medium text-[#162623]">
-          Loading your patient workspace…
-        </p>
+      <div className="space-y-6 font-sans">
+        <div className="rounded-2xl bg-gradient-to-r from-[#25836F] via-[#1F6E5E] to-[#185A4D] p-6 sm:p-8 space-y-3 shadow-sm">
+          <Shimmer className="h-4 w-48 bg-white/20 rounded-md" />
+          <Shimmer className="h-8 w-64 bg-white/30 rounded-lg" />
+          <Shimmer className="h-4 w-96 bg-white/20 rounded-md" />
+        </div>
+        <SkeletonWidget count={4} />
+        <SkeletonCard count={2} columns={2} />
       </div>
     );
   }

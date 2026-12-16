@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { doctorApi } from "../../lib/api";
+import { SkeletonTable, SkeletonWidget } from "../common/LoadingSystem";
 
 function formatPaymentLabel(raw) {
   const p = (raw || "").toLowerCase();
@@ -121,8 +122,9 @@ export default function DoctorDashboardScreen({ onNavigate }) {
 
   if (state === "loading")
     return (
-      <div className="min-h-[70vh] flex items-center justify-center text-[#577877] font-sans">
-        Loading clinician workspace…
+      <div className="space-y-6 font-sans">
+        <SkeletonWidget count={4} />
+        <SkeletonTable rows={5} cols={5} />
       </div>
     );
   if (state === "error")

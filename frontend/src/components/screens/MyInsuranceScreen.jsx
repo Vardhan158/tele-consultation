@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { insuranceApi } from "../../lib/api";
+import { ButtonLoader, ModalLoader, SkeletonCard } from "../common/LoadingSystem";
 
 const RELATIONSHIP_OPTIONS = ["Self", "Spouse", "Child", "Parent", "Other"];
 const INSURANCE_TYPE_OPTIONS = [
@@ -822,12 +823,7 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
       {activeTab === "policies" && (
         <div className="space-y-4">
           {loading ? (
-            <div className="p-12 text-center bg-white rounded-2xl border border-zinc-200/80 space-y-3">
-              <div className="w-10 h-10 border-3 border-[#185A4D]/20 border-t-[#185A4D] rounded-full animate-spin mx-auto" />
-              <p className="text-xs font-semibold text-zinc-600">
-                Loading your insurance policies...
-              </p>
-            </div>
+            <SkeletonCard count={3} columns={2} />
           ) : error ? (
             <div className="p-8 text-center bg-white rounded-2xl border border-red-200 space-y-3">
               <span className="material-symbols-outlined text-red-500 text-3xl">
