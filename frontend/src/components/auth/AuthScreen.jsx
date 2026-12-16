@@ -321,12 +321,16 @@ export default function AuthScreen({
                   Didn't receive the code?{" "}
                   <button
                     type="button"
-                    onClick={() =>
-                      setMessage(
-                        "Please request a new code after restarting registration.",
-                      )
-                    }
-                    className="font-semibold text-[#25836F] hover:underline"
+                    onClick={async () => {
+                      if (!form.email) return;
+                      try {
+                        await authApi.resendVerification(form.email.trim().toLowerCase());
+                        setMessage("A new 6-digit verification code has been dispatched to your email.");
+                      } catch (err) {
+                        setError(err.message || "Failed to resend code");
+                      }
+                    }}
+                    className="font-semibold text-[#25836F] hover:underline cursor-pointer"
                   >
                     Resend code
                   </button>

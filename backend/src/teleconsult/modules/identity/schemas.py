@@ -1,4 +1,5 @@
 import re
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -34,6 +35,10 @@ class LoginRequest(BaseModel):
 class VerifyEmailRequest(BaseModel):
     email: str
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendVerificationRequest(BaseModel):
+    email: str = Field(..., max_length=254)
 
 
 class RecoveryRequest(BaseModel):

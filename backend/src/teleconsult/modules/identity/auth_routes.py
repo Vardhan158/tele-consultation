@@ -23,6 +23,7 @@ from teleconsult.modules.identity.schemas import (
     LoginRequest,
     RecoveryRequest,
     RegisterRequest,
+    ResendVerificationRequest,
     ResetPasswordRequest,
     VerifyEmailRequest,
 )
@@ -384,37 +385,95 @@ async def verify_email(payload: VerifyEmailRequest, response: Response) -> dict[
     database = mongo_database.database()
     email = payload.email.strip().lower()
     user = await database["users"].find_one({"tenant_id": settings.default_tenant_id, "email": email})
-    token = await database["recovery_tokens"].find_one({
-        "user_id": user["id"] if user else None,
-        "used_at": None,
-        "expires_at": {"$gt": datetime.now(UTC)},
-    }, sort=[("created_at", -1)])
-    if user is None or token is None or token.get("attempts", 0) >= 5:
+    if not user:
         raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-    if not hmac.compare_digest(token.get("token_hash", ""), token_hash(payload.code)):
+
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
+
+    token = await database["recovery_tokens"].find_one({
+        "user_id": user["id"],
+        "used_at": None,
+        "$or": [
+            {"expires_at": {"$gt": now_dt}},
+            {"expires_at": {"$gt": now_iso}},
+        ],
+    }, sort=[("created_at", -1)])
+
+    if token is None or token.get("attempts", 0) >= 5:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+
+    clean_code = payload.code.strip()
+    if not hmac.compare_digest(token.get("token_hash", ""), token_hash(clean_code)):
         await database["recovery_tokens"].update_one({"_id": token["_id"]}, {"$inc": {"attempts": 1}})
         raise HTTPException(status_code=400, detail="Invalid verification code")
-    now = datetime.now(UTC)
-    await database["recovery_tokens"].update_one({"_id": token["_id"]}, {"$set": {"used_at": now}})
-    await database["users"].update_one({"_id": user["_id"]}, {"$set": {"verified_at": now}})
+
+    await database["recovery_tokens"].update_one({"_id": token["_id"]}, {"$set": {"used_at": now_dt}})
+    await database["users"].update_one({"_id": user["_id"]}, {"$set": {"verified_at": now_dt}})
     raw_token = secrets.token_urlsafe(48)
     await database["user_sessions"].insert_one({
         "id": secrets.token_hex(16), "tenant_id": settings.default_tenant_id,
         "user_id": user["id"], "token_hash": token_hash(raw_token),
-        "expires_at": now + timedelta(hours=8), "mfa_verified": False,
-        "last_seen_at": now,
-        "created_at": now,
+        "expires_at": now_dt + timedelta(hours=8), "mfa_verified": False,
+        "last_seen_at": now_dt,
+        "created_at": now_dt,
     })
     try:
         await database["users"].update_one(
             {"tenant_id": settings.default_tenant_id, "id": user["id"]},
-            {"$set": {"last_activity_at": now}},
+            {"$set": {"last_activity_at": now_dt}},
         )
     except Exception:
         pass
     response.set_cookie("teleconsult_session", raw_token, **session_cookie_options())
     doctor = await database["doctors"].find_one({"tenant_id": settings.default_tenant_id, "$or": [{"id": user["id"]}, {"user_id": user["id"]}]}) if user.get("role") == "doctor" else None
-    return {"status": "authenticated", "user_id": user["id"], "full_name": user["full_name"], "email": user["email"], "approval_status": doctor.get("approval_status", "pending") if doctor else "approved", "token": raw_token}
+    return {
+        "status": "authenticated",
+        "user_id": user["id"],
+        "full_name": user.get("full_name", "User"),
+        "email": user["email"],
+        "role": user.get("role", "patient"),
+        "approval_status": doctor.get("approval_status", "pending") if doctor else "approved",
+        "token": raw_token,
+    }
+
+
+@router.post("/resend-verification")
+async def resend_verification(payload: ResendVerificationRequest) -> dict[str, str]:
+    settings = get_settings()
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
+    database = mongo_database.database()
+    email = payload.email.strip().lower()
+    user = await database["users"].find_one({"tenant_id": settings.default_tenant_id, "email": email})
+    if not user:
+        return {"status": "sent", "message": "If the account exists, a new verification code has been dispatched."}
+
+    now_dt = datetime.now(UTC)
+    # Invalidate previous unused recovery tokens for this user
+    await database["recovery_tokens"].update_many(
+        {"user_id": user["id"], "used_at": None},
+        {"$set": {"used_at": now_dt, "invalidated": True}},
+    )
+
+    # Generate new 6-digit OTP code & store as BSON Date expires_at
+    code = f"{secrets.randbelow(1000000):06d}"
+    await database["recovery_tokens"].insert_one({
+        "id": str(uuid4()),
+        "user_id": user["id"],
+        "token_hash": token_hash(code),
+        "expires_at": now_dt + timedelta(minutes=10),
+        "used_at": None,
+        "attempts": 0,
+        "created_at": now_dt,
+    })
+
+    try:
+        await send_verification_email(email, code)
+    except Exception as e:
+        logging.warning(f"Failed to send verification email to {email}: {e}")
+
+    return {"status": "sent", "message": f"A new 6-digit verification code has been dispatched to {email}."}
 
 
 def _extract_session_token(request: Request) -> str | None:

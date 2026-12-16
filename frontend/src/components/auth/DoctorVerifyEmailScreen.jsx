@@ -176,7 +176,7 @@ export default function DoctorVerifyEmailScreen({
     setResendMessage("");
     setErrorMessage("");
     try {
-      await authApi.register({ email: email.trim() });
+      await authApi.resendVerification(email.trim().toLowerCase());
       setResendStatus("sent");
       setResendMessage(`A new verification code has been sent to ${email}.`);
     } catch (error) {
