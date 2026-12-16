@@ -691,6 +691,11 @@ async def finalize_note(
 
         now_iso = datetime.now(UTC).isoformat()
         rx_required = payload.prescription_required if (payload and payload.prescription_required is not None) else appointment.get("prescription_required")
+        if rx_required is None:
+            raise HTTPException(
+                status_code=400,
+                detail="An explicit prescription decision (required or medically not required) is required before finalization."
+            )
 
         # 1. Update clinical note status to finalized
         await db["clinical_notes"].update_one(

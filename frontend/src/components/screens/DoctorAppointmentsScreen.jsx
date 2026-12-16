@@ -45,7 +45,7 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState(null);
   const [noteFields, setNoteFields] = useState(emptyClinicalNote);
-  const [prescriptionRequired, setPrescriptionRequired] = useState(false);
+  const [prescriptionRequired, setPrescriptionRequired] = useState(null);
   const [noteLoading, setNoteLoading] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [finalizeLoading, setFinalizeLoading] = useState(false);
@@ -100,6 +100,10 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   };
 
   const finalize = async () => {
+    if (prescriptionRequired === null || prescriptionRequired === undefined) {
+      setError("Please select an explicit prescription decision (Required or Medically Not Required) before finalization.");
+      return;
+    }
     setFinalizeLoading(true);
     try {
       let noteId = selected.note_id;
@@ -113,9 +117,9 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
       await doctorApi.finalizeNote(selected.id, noteId, {
         prescription_required: prescriptionRequired,
       });
-      setSelected((prev) => ({ ...prev, note_id: noteId, note_status: "finalized", status: "completed" }));
+      setSelected((prev) => ({ ...prev, note_id: noteId, note_status: "finalized", status: "completed", prescription_required: prescriptionRequired }));
       setItems((prev) =>
-        prev.map((a) => (a.id === selected.id ? { ...a, status: "completed" } : a)),
+        prev.map((a) => (a.id === selected.id ? { ...a, status: "completed", prescription_required: prescriptionRequired } : a)),
       );
       setMessage("Consultation finalized & status updated to Completed.");
     } catch (err) {
@@ -152,6 +156,13 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
     setAmendmentReason("");
     setAmendmentFields(emptyClinicalNote());
 
+    // Restore previously saved decision ONLY if explicitly recorded as boolean (Requirements 1, 2, 3)
+    if (typeof item.prescription_required === "boolean") {
+      setPrescriptionRequired(item.prescription_required);
+    } else {
+      setPrescriptionRequired(null);
+    }
+
     try {
       const notes = await doctorApi.notes(item.id);
       const note = Array.isArray(notes) ? notes[0] : null;
@@ -162,7 +173,11 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
         note_status: note?.status,
       }));
       setNoteFields(parseClinicalNote(note?.content_reference || ""));
-      setPrescriptionRequired(Boolean(item.prescription_required));
+      if (typeof item.prescription_required === "boolean") {
+        setPrescriptionRequired(item.prescription_required);
+      } else if (note && typeof note.prescription_required === "boolean") {
+        setPrescriptionRequired(note.prescription_required);
+      }
       if (note?.status === "finalized" && note.id) {
         const history = await doctorApi.amendments(note.id).catch(() => []);
         setAmendments(history);
@@ -582,10 +597,16 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                     disabled={
                       saveLoading ||
                       finalizeLoading ||
+                      prescriptionRequired === null ||
                       !Object.values(noteFields).some((value) => value.trim())
                     }
                     onClick={finalize}
                     className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
+                    title={
+                      prescriptionRequired === null
+                        ? "Please select a prescription decision (Required or Medically Not Required) before finalization."
+                        : "Finalize consultation & sign-off clinical summary"
+                    }
                   >
                     <ButtonLoader loading={finalizeLoading} label="Finalizing &amp; Signing...">
                       Finalize Consultation &amp; Sign-off

@@ -198,6 +198,7 @@ async def test_mongodb_doctor_can_finalize_legacy_note(portal, monkeypatch):
 
     rows, _ = portal
     rows["appointments"][0]["status"] = "completed"
+    rows["appointments"][0]["prescription_required"] = False
     rows["clinical_notes"] = [{
         "id": "note-9fdea84cda8f6ab3",
         "tenant_id": "1",
