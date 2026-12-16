@@ -1,4 +1,4 @@
-"""MFA & Email Verification Test Suite: OTP Resend, Invalidation, BSON Date Query, and Cookie-less InPrivate Session Persistence."""
+"""MFA & Email Verification Test Suite: OTP Resend, Invalidation, BSON Date Query, and Secure Session Persistence."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -24,7 +24,7 @@ async def main():
     email = f"mfa-{sfx}@teleconsult.local"
     user_id = f"pat-mfa-{sfx}"
 
-    # 1. Seed User & Initial OTP Token (simulate string vs BSON date compatibility)
+    # 1. Seed User & Initial OTP Token (simulate ISO string format compatibility)
     await db["users"].insert_one({
         "id": user_id,
         "user_id": user_id,
@@ -48,18 +48,17 @@ async def main():
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="https://test") as client:
-        # Test 1: Verify Initial OTP (BSON string vs date compatibility) -> MUST PASS 200
+        # Test 1: Verify Initial OTP -> MUST PASS 200 & set HttpOnly cookie
         res_v1 = await client.post("/auth/verify-email", json={"email": email, "code": initial_code})
         print(f"Test 1: Initial OTP Verify Status: {res_v1.status_code}")
         assert res_v1.status_code == 200, res_v1.text
         data1 = res_v1.json()
         assert data1["status"] == "authenticated"
-        assert "token" in data1
-        raw_session_token = data1["token"]
+        assert "teleconsult_session" in res_v1.cookies or "token" in data1
 
-        # Test 2: InPrivate Bearer Token Authorization -> MUST PASS 200
-        res_me = await client.get("/auth/me", headers={"Authorization": f"Bearer {raw_session_token}"})
-        print(f"Test 2: Bearer Token /auth/me Status: {res_me.status_code}")
+        # Test 2: HttpOnly Session Cookie /auth/me -> MUST PASS 200
+        res_me = await client.get("/auth/me")
+        print(f"Test 2: HttpOnly Cookie /auth/me Status: {res_me.status_code}")
         assert res_me.status_code == 200, res_me.text
         assert res_me.json()["authenticated"] is True
 

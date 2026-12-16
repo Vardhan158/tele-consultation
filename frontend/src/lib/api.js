@@ -14,16 +14,10 @@ export const API_BASE_URL =
   "http://localhost:8000";
 
 export async function apiRequest(path, options = {}) {
-  const storedToken = typeof localStorage !== "undefined" ? localStorage.getItem("teleconsult_token") : null;
-  const baseHeaders = options.headers || {};
-  if (storedToken && !baseHeaders["Authorization"] && !baseHeaders["authorization"]) {
-    baseHeaders["Authorization"] = `Bearer ${storedToken}`;
-  }
-
   const headers =
     options.body instanceof FormData
-      ? { ...baseHeaders }
-      : { "Content-Type": "application/json", ...baseHeaders };
+      ? { ...(options.headers || {}) }
+      : { "Content-Type": "application/json", ...(options.headers || {}) };
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = `${API_BASE_URL}${normalizedPath}`;
   const response = await fetch(url, {
@@ -387,16 +381,11 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  verifyEmail: async (email, code) => {
-    const res = await apiRequest("/auth/verify-email", {
+  verifyEmail: (email, code) =>
+    apiRequest("/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ email, code }),
-    });
-    if (res?.token && typeof localStorage !== "undefined") {
-      localStorage.setItem("teleconsult_token", res.token);
-    }
-    return res;
-  },
+    }),
   resendVerification: (email) =>
     apiRequest("/auth/resend-verification", {
       method: "POST",
