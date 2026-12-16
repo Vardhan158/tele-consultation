@@ -2000,20 +2000,29 @@ async def get_appointment_claim_dossier(
         if card_doc:
             card_doc_id = str(card_doc.get("id") or card_doc.get("_id"))
             card_size = card_doc.get("size_bytes") or 0
+            card_has_file = _has_retrievable_insurance_file(card_doc)
             card_item = ClaimDocumentItem(
                 id=card_doc_id,
                 category="insurance_card",
                 title="Insurance Card / Member E-Card",
-                description=f"Policy card document: {card_doc.get('file_name', 'card')}",
-                status="Available",
+                description=(
+                    f"Policy card document: {card_doc.get('file_name', 'card')}"
+                    if card_has_file
+                    else "Document file content unavailable. Re-upload or report issue required."
+                ),
+                status="Available" if card_has_file else "Missing",
                 is_mandatory=True,
                 file_name=card_doc.get("file_name"),
                 content_type=card_doc.get("content_type"),
                 size_bytes=card_size,
                 download_url=f"/api/patient/insurance/documents/{card_doc_id}/download",
                 preview_url=f"/api/patient/insurance/documents/{card_doc_id}/preview",
-                details=f"Uploaded on {_date_prefix(card_doc.get('created_at'), 'N/A')} ({(card_size / 1024):.1f} KB)",
-                metadata={"document_id": card_doc_id, "uploaded_at": _as_iso_str(card_doc.get("created_at"))},
+                details=(
+                    f"Uploaded on {_date_prefix(card_doc.get('created_at'), 'N/A')} ({(card_size / 1024):.1f} KB)"
+                    if card_has_file
+                    else "File content missing on storage. Please re-upload your insurance card."
+                ),
+                metadata={"document_id": card_doc_id, "uploaded_at": _as_iso_str(card_doc.get("created_at")), "file_available": card_has_file},
             )
         else:
             card_item = ClaimDocumentItem(
@@ -2215,21 +2224,30 @@ async def get_appointment_claim_dossier(
     async for sdoc in supp_cursor:
         sdoc_id = str(sdoc.get("id") or sdoc.get("_id"))
         sdoc_size = sdoc.get("size_bytes") or 0
+        sdoc_has_file = _has_retrievable_insurance_file(sdoc)
         additional_items.append(
             ClaimDocumentItem(
                 id=sdoc_id,
                 category="supporting_document",
                 title=sdoc.get("title") or sdoc.get("file_name") or "Supporting Document",
-                description=f"Uploaded supporting document: {sdoc.get('file_name')}",
-                status="Available",
+                description=(
+                    f"Uploaded supporting document: {sdoc.get('file_name')}"
+                    if sdoc_has_file
+                    else "Document file content unavailable. Re-upload or report issue required."
+                ),
+                status="Available" if sdoc_has_file else "Missing",
                 is_mandatory=False,
                 file_name=sdoc.get("file_name"),
                 content_type=sdoc.get("content_type"),
                 size_bytes=sdoc_size,
                 download_url=f"/api/patient/insurance/documents/{sdoc_id}/download",
                 preview_url=f"/api/patient/insurance/documents/{sdoc_id}/preview",
-                details=f"Uploaded on {_date_prefix(sdoc.get('created_at'), 'N/A')} ({(sdoc_size / 1024):.1f} KB)",
-                metadata={"document_id": sdoc_id, "appointment_id": appointment_id},
+                details=(
+                    f"Uploaded on {_date_prefix(sdoc.get('created_at'), 'N/A')} ({(sdoc_size / 1024):.1f} KB)"
+                    if sdoc_has_file
+                    else "File content missing on storage. Please re-upload document."
+                ),
+                metadata={"document_id": sdoc_id, "appointment_id": appointment_id, "file_available": sdoc_has_file},
             )
         )
 
