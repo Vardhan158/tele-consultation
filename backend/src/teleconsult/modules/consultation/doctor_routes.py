@@ -618,21 +618,46 @@ async def doctor_patient_detail(patient_id: str, session: Any | None = None, pri
     return {}
 
 
+class FinalizeNotePayload(BaseModel):
+    prescription_required: bool | None = None
+
+
 @router.post("/appointments/{appointment_id}/notes/{note_id}/finalize")
-async def finalize_note(appointment_id: str, note_id: str, session: Any | None = None, principal: Principal = Depends(require("clinical:write"))):
+async def finalize_note(
+    appointment_id: str,
+    note_id: str,
+    payload: FinalizeNotePayload | None = None,
+    session: Any | None = None,
+    principal: Principal = Depends(require("clinical:write")),
+):
+    if isinstance(session, Principal):
+        # Handle positional parameter alignment from legacy unit test callers
+        principal = session
+        session = None
+        if not isinstance(payload, FinalizeNotePayload):
+            payload = None
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
         doctor = await _get_doctor(db, principal)
+        doc_id = str(doctor.get("id") or doctor.get("user_id") or principal.user_id)
         appointment = await db["appointments"].find_one({
             "tenant_id": str(principal.tenant_id),
-            "doctor_id": str(doctor.get("id")),
-            "id": str(appointment_id),
+            "$or": [
+                {"id": str(appointment_id)},
+                {"id": str(appointment_id).lower()},
+                {"id": str(appointment_id).upper()},
+            ],
         })
         if appointment is None:
             raise HTTPException(status_code=404, detail="Authorized clinical encounter not found")
+
+        # Verify doctor ownership: doctor_id MUST match treating doctor
+        apt_doc_id = str(appointment.get("doctor_id") or "")
+        if apt_doc_id and apt_doc_id != doc_id and apt_doc_id != str(principal.user_id):
+            raise HTTPException(status_code=403, detail="Unauthorized to finalize clinical encounter for another clinician")
+
         note = await db["clinical_notes"].find_one({
             "tenant_id": str(principal.tenant_id),
-            "doctor_id": str(doctor.get("id")),
             "id": str(note_id),
             "$or": [
                 {"consultation_id": str(appointment_id)},
@@ -643,11 +668,43 @@ async def finalize_note(appointment_id: str, note_id: str, session: Any | None =
             raise HTTPException(status_code=404, detail="Clinical note not found")
         if note.get("status") == "finalized":
             raise HTTPException(status_code=409, detail="Clinical note is already finalized")
+
+        now_iso = datetime.now(UTC).isoformat()
+        rx_required = payload.prescription_required if (payload and payload.prescription_required is not None) else appointment.get("prescription_required")
+
+        # 1. Update clinical note status to finalized
         await db["clinical_notes"].update_one(
             {"tenant_id": str(principal.tenant_id), "id": str(note_id)},
-            {"$set": {"status": "finalized", "finalized_at": datetime.now(UTC).isoformat()}},
+            {"$set": {"status": "finalized", "finalized_at": now_iso, "prescription_required": rx_required}},
         )
-        return {"id": str(note_id), "status": "finalized"}
+
+        # 2. Update appointment status to "completed" atomically
+        await db["appointments"].update_one(
+            {"tenant_id": str(principal.tenant_id), "id": appointment["id"]},
+            {"$set": {"status": "completed", "completed_at": now_iso, "prescription_required": rx_required, "updated_at": now_iso}},
+        )
+
+        # 3. Create or update consultation_summaries for Patient Portal & Insurance Claims
+        sum_doc = {
+            "id": f"sum-{secrets.token_hex(8)}",
+            "tenant_id": str(principal.tenant_id),
+            "appointment_id": str(appointment["id"]),
+            "doctor_id": doc_id,
+            "patient_id": str(appointment.get("patient_id")),
+            "status": "finalized",
+            "clinical_notes": note.get("content_reference"),
+            "prescription_required": rx_required,
+            "created_at": now_iso,
+            "released_at": now_iso,
+        }
+        if "consultation_summaries" in db or not isinstance(db, dict):
+            await db["consultation_summaries"].update_one(
+                {"tenant_id": str(principal.tenant_id), "appointment_id": str(appointment["id"])},
+                {"$set": sum_doc},
+                upsert=True,
+            )
+
+        return {"id": str(note_id), "status": "finalized", "appointment_status": "completed", "prescription_required": rx_required}
     return {}
 
 

@@ -212,7 +212,8 @@ async def test_mongodb_doctor_can_finalize_legacy_note(portal, monkeypatch):
     monkeypatch.setattr(doctor_routes, "get_settings", lambda: SimpleNamespace(mongodb_enabled=True))
     principal = Principal(DOCTOR, "1", frozenset({"doctor"}), frozenset({"clinical:write"}))
     result = await doctor_routes.finalize_note("apt-45bde4b19136", "note-9fdea84cda8f6ab3", None, principal)
-    assert result == {"id": "note-9fdea84cda8f6ab3", "status": "finalized"}
+    assert result["id"] == "note-9fdea84cda8f6ab3"
+    assert result["status"] == "finalized"
     assert db["clinical_notes"].rows[0]["status"] == "finalized"
 
 

@@ -45,6 +45,7 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState(null);
   const [noteFields, setNoteFields] = useState(emptyClinicalNote);
+  const [prescriptionRequired, setPrescriptionRequired] = useState(false);
   const [amendments, setAmendments] = useState([]);
   const [amendmentOpen, setAmendmentOpen] = useState(false);
   const [amendmentReason, setAmendmentReason] = useState("");
@@ -94,11 +95,24 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
 
   const finalize = async () => {
     try {
-      await doctorApi.finalizeNote(selected.id, selected.note_id);
-      setSelected({ ...selected, note_status: "finalized" });
-      setMessage("Note finalized.");
+      let noteId = selected.note_id;
+      if (!noteId) {
+        const saved = await doctorApi.saveNote(
+          selected.id,
+          serializeClinicalNote(noteFields),
+        );
+        noteId = saved.id;
+      }
+      await doctorApi.finalizeNote(selected.id, noteId, {
+        prescription_required: prescriptionRequired,
+      });
+      setSelected({ ...selected, note_id: noteId, note_status: "finalized", status: "completed" });
+      setItems((prev) =>
+        prev.map((a) => (a.id === selected.id ? { ...a, status: "completed" } : a)),
+      );
+      setMessage("Consultation finalized & status updated to Completed.");
     } catch (err) {
-      setError(err.message || "Failed to finalize note.");
+      setError(err.message || "Failed to finalize consultation.");
     }
   };
 
@@ -126,6 +140,7 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
       const note = Array.isArray(notes) ? notes[0] : null;
       setSelected({ ...item, note_id: note?.id, note_status: note?.status });
       setNoteFields(parseClinicalNote(note?.content_reference || ""));
+      setPrescriptionRequired(Boolean(item.prescription_required));
       setAmendments(
         note?.status === "finalized" ? await doctorApi.amendments(note.id) : [],
       );
@@ -269,13 +284,17 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                     </button>
                   )}
 
-                  {["in_progress", "completed"].includes(item.status) && (
+                  {["confirmed", "checked_in", "in_progress", "completed"].includes(item.status) && (
                     <button
                       type="button"
                       onClick={() => openNote(item)}
-                      className="border border-[#577877]/30 bg-white px-3.5 py-2 rounded-xl font-semibold text-[#25836F] hover:bg-[#F0F5F7] cursor-pointer text-xs"
+                      className={`px-3.5 py-2 rounded-xl font-semibold text-xs cursor-pointer ${
+                        item.status !== "completed"
+                          ? "bg-[#25836F] text-white hover:bg-[#1d6e5d] shadow-xs"
+                          : "border border-[#577877]/30 bg-white text-[#25836F] hover:bg-[#F0F5F7]"
+                      }`}
                     >
-                      Clinical Note
+                      {item.status !== "completed" ? "Finalize Consultation" : "Clinical Note"}
                     </button>
                   )}
 
@@ -332,6 +351,35 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
             ))}
           </div>
 
+          {/* Prescription Requirement Selection (Requirements 4 & 6) */}
+          <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#577877]/20 space-y-2">
+            <span className="text-xs font-bold text-[#162623] block">
+              Explicit Prescription Decision (Required for Consultation Finalization)
+            </span>
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="flex items-center gap-2 font-medium cursor-pointer">
+                <input
+                  type="radio"
+                  name={`rx-req-${selected.id}`}
+                  checked={prescriptionRequired === true}
+                  onChange={() => setPrescriptionRequired(true)}
+                  disabled={selected.note_status === "finalized"}
+                />
+                <span>Prescription Issued / Required</span>
+              </label>
+              <label className="flex items-center gap-2 font-medium cursor-pointer">
+                <input
+                  type="radio"
+                  name={`rx-req-${selected.id}`}
+                  checked={prescriptionRequired === false}
+                  onChange={() => setPrescriptionRequired(false)}
+                  disabled={selected.note_status === "finalized"}
+                />
+                <span>Prescription Medically Not Required</span>
+              </label>
+            </div>
+          </div>
+
           {selected.note_status === "finalized" && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
               Finalized — Read Only
@@ -346,19 +394,22 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                   !Object.values(noteFields).some((value) => value.trim())
                 }
                 onClick={saveDraft}
-                className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
+                className="rounded-xl border border-[#577877]/30 bg-white px-4 py-2 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] disabled:opacity-50 cursor-pointer"
               >
                 Save Draft
               </button>
             )}
 
-            {selected.note_id && selected.note_status !== "finalized" && (
+            {selected.note_status !== "finalized" && (
               <button
                 type="button"
+                disabled={
+                  !Object.values(noteFields).some((value) => value.trim())
+                }
                 onClick={finalize}
-                className="rounded-xl border border-[#577877]/30 bg-white px-4 py-2 text-xs font-semibold text-[#25836F] hover:bg-[#F0F5F7] cursor-pointer"
+                className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#1d6e5d] disabled:opacity-50 cursor-pointer"
               >
-                Finalize Note
+                Finalize Consultation &amp; Sign-off
               </button>
             )}
 

@@ -295,10 +295,13 @@ export const doctorApi = {
     }),
   patients: () => apiRequest("/doctor/patients"),
   patientDetail: (patientId) => apiRequest(`/doctor/patients/${patientId}`),
-  finalizeNote: (appointmentId, noteId) =>
+  finalizeNote: (appointmentId, noteId, payload = {}) =>
     apiRequest(
       `/doctor/appointments/${appointmentId}/notes/${noteId}/finalize`,
-      { method: "POST" },
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
     ),
   joinConsultation: (appointmentId) =>
     apiRequest(`/doctor/consultations/${appointmentId}/join`, {
