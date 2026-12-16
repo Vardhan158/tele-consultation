@@ -1317,6 +1317,7 @@ async def _fetch_claim_appointment_context(
         "has_prescription": has_prescription,
         "prescription_id": prescription_id,
         "prescription_status": prescription_status,
+        "prescription_decision": prescription_decision,
         "prescription_verified": prescription_verified,
         "has_active_claim": has_active_claim,
         "existing_claim_id": existing_claim_id,
@@ -2036,7 +2037,46 @@ async def get_appointment_claim_dossier(
             details="Requires a registered insurance policy with an uploaded insurance card",
         )
 
-    # 4. Doctor-Issued Prescription
+    # 4. Finalized Consultation Summary
+    sum_doc = await db["consultation_summaries"].find_one({
+        "tenant_id": principal.tenant_id,
+        "appointment_id": appointment_id,
+    })
+    if not sum_doc:
+        sum_doc = await db["clinical_notes"].find_one({
+            "tenant_id": principal.tenant_id,
+            "$or": [{"appointment_id": appointment_id}, {"consultation_id": appointment_id}],
+        })
+
+    if sum_doc and str(sum_doc.get("status", "")).lower() in {"released", "finalized"}:
+        sum_id = str(sum_doc.get("id") or sum_doc.get("_id"))
+        sum_date = _date_prefix(sum_doc.get("released_at") or sum_doc.get("created_at"), "Pending")
+        summary_item = ClaimDocumentItem(
+            id=sum_id,
+            category="consultation_summary",
+            title="Finalized Consultation Clinical Summary",
+            description=f"Complete consultation summary with clinical notes from {ctx['doctor_name']}",
+            status="Available",
+            is_mandatory=True,
+            file_name=f"ClinicalSummary-{ctx['display_id']}.pdf",
+            content_type="application/pdf",
+            download_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
+            preview_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
+            details=f"Summary ID: {sum_id} • Signed: {sum_date}",
+            metadata={"summary_id": sum_id, "author": ctx["doctor_name"]},
+        )
+    else:
+        summary_item = ClaimDocumentItem(
+            id="doc-sum-none",
+            category="consultation_summary",
+            title="Finalized Consultation Clinical Summary",
+            description=f"Pending finalized clinical summary & sign-off from {ctx['doctor_name']}",
+            status="Missing",
+            is_mandatory=True,
+            details="Consultation summary is currently pending clinician sign-off in EHR system",
+        )
+
+    # 5. Doctor-Issued Prescription
     rx_doc = await _find_best_prescription_record(db, principal.tenant_id, appointment_id)
     if rx_doc:
         rx_id = str(rx_doc.get("id") or rx_doc.get("_id"))
@@ -2058,8 +2098,9 @@ async def get_appointment_claim_dossier(
             metadata={"prescription_id": rx_id, "prescriber": rx_doc.get("prescriber_name") or ctx["doctor_name"]},
         )
     else:
+        apt_doc = ctx.get("appointment") or {}
         is_explicitly_not_required = (
-            apt.get("prescription_required") is False or
+            apt_doc.get("prescription_required") is False or
             (sum_doc and sum_doc.get("prescription_required") is False)
         )
         rx_item = ClaimDocumentItem(
@@ -2079,17 +2120,6 @@ async def get_appointment_claim_dossier(
                 else "No prescription document exists in EHR records and clinician decision has not been explicitly recorded"
             ),
         )
-
-    # 5. Finalized Consultation Summary
-    sum_doc = await db["consultation_summaries"].find_one({
-        "tenant_id": principal.tenant_id,
-        "appointment_id": appointment_id,
-    })
-    if not sum_doc:
-        sum_doc = await db["clinical_notes"].find_one({
-            "tenant_id": principal.tenant_id,
-            "$or": [{"appointment_id": appointment_id}, {"consultation_id": appointment_id}],
-        })
 
     if sum_doc and str(sum_doc.get("status", "")).lower() in {"released", "finalized"}:
         sum_id = str(sum_doc.get("id") or sum_doc.get("_id"))
