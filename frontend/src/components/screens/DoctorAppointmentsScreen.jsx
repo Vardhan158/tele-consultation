@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { doctorApi } from "../../lib/api";
+import { SkeletonTable } from "../common/LoadingSystem";
 import {
   CLINICAL_NOTE_FIELDS,
   emptyClinicalNote,
@@ -64,8 +65,8 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
 
   if (!items && !error) {
     return (
-      <div className="min-h-[70vh] flex items-center justify-center p-8 text-[#577877] font-sans">
-        Loading appointments…
+      <div className="space-y-6 font-sans">
+        <SkeletonTable rows={5} cols={5} />
       </div>
     );
   }

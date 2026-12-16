@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { patientApi, supportApi } from "../../lib/api";
+import { SkeletonList, SkeletonWidget } from "../common/LoadingSystem";
 
 const getDefaultLocalDateTime = () => {
   const now = new Date();
@@ -701,12 +702,7 @@ export default function FollowUpCareScreen({ onNavigate }) {
 
             {/* Timeline Stream Listing */}
             {timelineLoading ? (
-              <div className="py-12 text-center text-xs text-[#577877] space-y-2">
-                <span className="material-symbols-outlined animate-spin text-2xl text-[#25836F]">
-                  sync
-                </span>
-                <p>Loading chronological health journey…</p>
-              </div>
+              <SkeletonList count={4} />
             ) : !timelineData?.events || timelineData.events.length === 0 ? (
               <div className="py-12 text-center text-xs text-[#577877] space-y-2">
                 <span className="material-symbols-outlined text-3xl text-[#25836F]">

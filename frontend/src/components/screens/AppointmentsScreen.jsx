@@ -1786,19 +1786,26 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       </div>
 
       {loadError && (
-        <div role="alert">
-          {loadError} <button onClick={fetchAppointments}>Retry</button>
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center justify-between gap-2" role="alert">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={fetchAppointments}
+            className="px-3 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold underline cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       )}
-      {loading && <p role="status">Loading appointments...</p>}
+
       {/* Status Tabs */}
       <div className="flex items-center gap-6 border-b border-[#577877]/20 pb-2 text-xs font-semibold">
         {[
-          { id: "upcoming", label: `Upcoming (${activeUpcomingList.length})` },
-          { id: "past", label: `Past (${activePastList.length})` },
+          { id: "upcoming", label: `Upcoming (${loading ? "—" : activeUpcomingList.length})` },
+          { id: "past", label: `Past (${loading ? "—" : activePastList.length})` },
           {
             id: "cancelled",
-            label: `Cancelled (${activeCancelledList.length})`,
+            label: `Cancelled (${loading ? "—" : activeCancelledList.length})`,
           },
         ].map((tab) => (
           <button
@@ -1817,6 +1824,11 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
           </button>
         ))}
       </div>
+
+      {/* Skeleton Loading State for Appointment Cards */}
+      {loading && !loadError && (
+        <SkeletonCard count={3} columns={1} />
+      )}
 
       {/* List of Appointments */}
       {!loading && !loadError && activeTab === "upcoming" && (

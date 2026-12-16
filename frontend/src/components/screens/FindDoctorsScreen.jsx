@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { patientApi } from "../../lib/api";
+import { SkeletonCard } from "../common/LoadingSystem";
 import PublicNavbar from "../public/PublicNavbar";
 
 const AVAILABILITY_OPTIONS = [
@@ -984,14 +985,7 @@ export default function FindDoctorsScreen({
 
           {/* Doctor Cards Listing / States */}
           {loading ? (
-            <div className="rounded-2xl bg-white border border-zinc-200 p-16 flex flex-col items-center justify-center gap-3 text-zinc-500">
-              <span className="material-symbols-outlined animate-spin text-4xl text-[#1A7D67]">
-                sync
-              </span>
-              <p className="text-xs font-medium">
-                Loading clinical directory and schedules…
-              </p>
-            </div>
+            <SkeletonCard count={4} columns={2} />
           ) : loadError ? (
             <div className="rounded-2xl bg-white border border-rose-200 p-8 text-center text-rose-600 text-xs font-medium space-y-3">
               <p>{loadError}</p>

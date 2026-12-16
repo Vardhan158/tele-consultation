@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { paymentApi, patientApi } from "../../lib/api";
+import { SkeletonTable, SkeletonWidget } from "../common/LoadingSystem";
 
 export default function PaymentsScreen({ onNavigate, navParams }) {
   const [userView, setUserView] = useState(null);
@@ -267,9 +268,7 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
           </div>
         )}
         {loading && (
-          <p role="status" className="text-sm text-[#577877]">
-            Loading payment records…
-          </p>
+          <SkeletonTable rows={5} cols={5} />
         )}
         {loadError && (
           <div
