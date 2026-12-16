@@ -2519,7 +2519,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                   <div className="flex items-center gap-2">
                     <span className="text-zinc-500">Prescription:</span>
-                    {claimEligibility?.prescription_decision === "not_required" || claimEligibility?.prescription_required === false ? (
+                    {claimEligibility?.prescription_decision === "not_required" ? (
                       <span className="text-zinc-700 bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200 text-[11px]">
                         Prescription Not Required (Recorded by Clinician)
                       </span>

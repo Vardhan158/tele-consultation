@@ -1457,7 +1457,7 @@ async def check_appointment_claim_eligibility(
         "summary_finalized": ctx["summary_finalized"],
         "prescription_id": ctx["prescription_id"],
         "prescription_status": ctx["prescription_status"],
-        "prescription_required": ctx["has_prescription"],
+        "prescription_required": ctx["prescription_decision"] != "not_required",
         "prescription_decision": ctx["prescription_decision"],
         "prescription_verified": ctx["prescription_verified"],
         "has_active_claim": ctx["has_active_claim"],
@@ -1959,6 +1959,7 @@ async def get_appointment_claim_dossier(
 
     # 2. Selected Policy & 3. Insurance Card
     policy = None
+    policy_doc_file_item = None
     target_policy_id = None
     if policy_id and isinstance(policy_id, str) and policy_id.strip():
         target_policy_id = policy_id.strip()
@@ -2013,6 +2014,47 @@ async def get_appointment_claim_dossier(
                 "expiry_date": expiry_str,
             },
         )
+
+        # Policy Document Wording file lookup
+        pol_file_doc = None
+        if policy.get("policy_document_id"):
+            pol_file_doc = await db["insurance_documents"].find_one({"id": policy["policy_document_id"], "tenant_id": principal.tenant_id})
+        if not pol_file_doc:
+            pol_file_doc = await db["insurance_documents"].find_one({
+                "tenant_id": principal.tenant_id,
+                "policy_id": resolved_policy_id,
+                "document_type": "policy_document",
+            })
+
+        if pol_file_doc:
+            pol_doc_id = str(pol_file_doc.get("id") or pol_file_doc.get("_id"))
+            pol_doc_size = pol_file_doc.get("size_bytes") or 0
+            pol_has_file = _has_retrievable_insurance_file(pol_file_doc)
+            policy_doc_file_item = ClaimDocumentItem(
+                id=pol_doc_id,
+                category="policy_document",
+                title="Insurance Policy Schedule & Terms Document",
+                description=(
+                    f"Policy schedule document: {pol_file_doc.get('file_name', 'policy.pdf')}"
+                    if pol_has_file
+                    else "Policy document file content unavailable. Re-upload or report issue required."
+                ),
+                status="Available" if pol_has_file else "Missing",
+                is_mandatory=False,
+                file_name=pol_file_doc.get("file_name"),
+                content_type=pol_file_doc.get("content_type"),
+                size_bytes=pol_doc_size,
+                download_url=f"/api/patient/insurance/documents/{pol_doc_id}/download",
+                preview_url=f"/api/patient/insurance/documents/{pol_doc_id}/preview",
+                details=(
+                    f"Uploaded on {_date_prefix(pol_file_doc.get('created_at'), 'N/A')} ({(pol_doc_size / 1024):.1f} KB)"
+                    if pol_has_file
+                    else "File content missing on storage. Please re-upload policy document."
+                ),
+                metadata={"document_id": pol_doc_id, "policy_id": resolved_policy_id, "file_available": pol_has_file},
+            )
+        else:
+            policy_doc_file_item = None
 
         card_doc = None
         if policy.get("card_document_id"):
@@ -2281,13 +2323,17 @@ async def get_appointment_claim_dossier(
     all_docs = [
         patient_profile_item,
         policy_item,
+    ]
+    if policy_doc_file_item:
+        all_docs.append(policy_doc_file_item)
+    all_docs.extend([
         card_item,
         rx_item,
         summary_item,
         invoice_item,
         receipt_item,
         *additional_items,
-    ]
+    ])
 
     missing_mandatory = [doc.title for doc in all_docs if doc.is_mandatory and doc.status == "Missing"]
     mandatory_complete = len(missing_mandatory) == 0
