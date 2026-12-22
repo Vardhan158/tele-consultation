@@ -1,7 +1,7 @@
 .care-story {
   --story-progress: 0;
   position: relative;
-  height: 1740svh;
+  height: calc(1740svh + var(--booking-space, 0svh));
   background: #eef6f3;
   color: #162623;
 }
@@ -43,6 +43,21 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+.care-story-canvas::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 90px;
+  background: linear-gradient(#eef6f3, transparent);
+  opacity: clamp(0, calc(1 - var(--story-progress) * 40), 1);
+}
+.care-story-instruction,
+.care-story-stage:has(canvas[data-house-ready], .care-story-fallback) .care-story-loading {
+  display: none;
+}
+.care-story-stage:has(canvas[data-house-ready]) .care-story-instruction {
+  display: inline;
 }
 .care-story-canvas canvas:not([data-house-ready]) {
   visibility: hidden;
@@ -146,7 +161,7 @@
 }
 @media (max-width: 767px) {
   .care-story {
-    height: 1590svh;
+    height: calc(1590svh + var(--booking-space, 0svh));
   }
   .care-story-copy {
     top: 90px;

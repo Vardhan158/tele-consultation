@@ -1,10 +1,11 @@
 import { CanvasTexture, RepeatWrapping } from "three";
+import { lawnTexture } from "./Garden";
 
 // Shared procedural height maps keep the existing GLBs and their color maps intact.
 const profiles = [
   [/limestone|plaster|paving|terrazzo/i, "mineral", 0.014, 0.74],
   [/asphalt|mulch/i, "mineral", 0.017, 0.91],
-  [/garden lawn/i, "mineral", 0.005, 0.94],
+  [/garden lawn/i, "lawn", 0.018, 0.96],
   [/oak|walnut|olive bark/i, "wood", 0.011, 0.49],
   [/linen|upholstery|jute/i, "textile", 0.012, 0.84],
 ];
@@ -61,8 +62,9 @@ export function refineStorySurface(object) {
   if (!materialVariants.has(original)) {
     const [, kind, relief, roughness] = profile;
     const material = original.clone();
+    if (kind === "lawn") material.map = lawnTexture();
     if (!material.normalMap && !material.bumpMap) {
-      material.bumpMap = heightMap(kind);
+      material.bumpMap = kind === "lawn" ? material.map : heightMap(kind);
       material.bumpScale = relief;
     }
     if (!material.roughnessMap) material.roughness = roughness;

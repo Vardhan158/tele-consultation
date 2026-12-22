@@ -97,11 +97,11 @@ function driftShot(path, point, from, to, release, destination, offset) {
 
 function moveDuringAction(progress, eye, target, scratch) {
   driftShot(tableEye, progress, 0.155, 0.218, 0.232, eye, scratch.offset);
-  driftShot(laptopEye, progress, 0.222, 0.376, 0.396, eye, scratch.offset);
+  driftShot(laptopEye, progress, 0.325, 0.376, 0.396, eye, scratch.offset);
   driftShot(printEye, progress, 0.392, 0.487, 0.501, eye, scratch.offset);
   driftShot(carEye, progress, 0.535, 0.573, 0.597, eye, scratch.offset);
   driftShot(tableFocus, progress, 0.155, 0.218, 0.232, target, scratch.offset);
-  driftShot(laptopFocus, progress, 0.222, 0.376, 0.396, target, scratch.offset);
+  driftShot(laptopFocus, progress, 0.325, 0.376, 0.396, target, scratch.offset);
   driftShot(printFocus, progress, 0.392, 0.487, 0.501, target, scratch.offset);
   driftShot(carFocus, progress, 0.535, 0.573, 0.597, target, scratch.offset);
 }
@@ -142,7 +142,7 @@ export function sampleJourneyCamera(
     (1 - MathUtils.smoothstep(global, 0.79, 0.829));
   const printer = MathUtils.smoothstep(global, 0.899, 0.943);
   const endFov = MathUtils.radToDeg(
-    2 * Math.atan(Math.max(0.14, 0.19 / aspect) / 0.515),
+    2 * Math.atan(Math.max(0.122, 0.17 / aspect) / 0.515),
   );
   const existingFov = MathUtils.lerp(
     MathUtils.lerp(
@@ -176,7 +176,7 @@ export function sampleJourneyCamera(
   eye.x +=
     focus *
     (1.05 - 0.4 * settle) *
-    (1 - MathUtils.smoothstep(eye.z, 3.05, 3.67));
+    MathUtils.smoothstep(entrance, 0.84, 1);
   sampleLookAt(entrance, lookAt);
   const portraitLead =
     MathUtils.smoothstep(1 - aspect, 0, 0.4) * 0.42 * (1 - settle);
@@ -210,26 +210,37 @@ export function sampleJourneyCamera(
     walkCamera.getPointAt(frame.walk, tripView.eye);
     walkPose(frame.walk, tripView.target, tripView.tangent);
     tripView.target.setY(tripView.target.y + 1.23);
-    const board = MathUtils.smoothstep(t, 0.41, 0.48);
-    tripView.target.lerp(
-      tripView.trackingTarget.set(-5.05, 0.99, 11.85),
+    const board = MathUtils.smoothstep(t, 0.36, 0.455);
+    // Stay on the open side, looking past the trailing edge of the door.
+    tripView.eye.lerp(
+      tripView.trackingEye.set(
+        frame.carX - 2.65 - 0.85 * portrait,
+        1.64 + 0.18 * portrait,
+        carLaneZ - 4.38 - 1.45 * portrait,
+      ),
       board,
     );
-    const follow = MathUtils.smoothstep(t, 0.527, 0.66);
+    tripView.target.lerp(
+      tripView.trackingTarget.set(frame.carX - 0.12, 1.02 - 0.12 * frame.enter, carLaneZ - 0.91),
+      board,
+    );
+    const follow = MathUtils.smoothstep(t, 0.586, 0.71);
     tripView.eye.lerp(
       tripView.trackingEye.set(
         frame.carX - 4.9 + 6.7 * arrival,
-        3.28 +
-          1.8 * arrival +
-          1.5 * Math.sin(Math.PI * follow) +
+        2.14 +
+          2.94 * arrival +
+          1.1 * Math.sin(Math.PI * follow) +
           2.5 * portrait * arrival,
-        carLaneZ + 6.8 + 7.0 * arrival + 5 * portrait * arrival,
+        carLaneZ + 5.65 + 8.15 * arrival + portrait * (2.8 + 2.2 * arrival),
       ),
       follow,
     );
+    // Arc behind the SUV instead of interpolating across its cabin.
+    tripView.eye.x -= 1.65 * Math.sin(Math.PI * follow);
     tripView.target.lerp(
       tripView.trackingTarget.set(
-        frame.carX + 0.7 - 0.7 * arrival,
+        frame.carX + 1.05 * (1 - arrival),
         0.79 + 1.1 * arrival,
         carLaneZ - 2.45 * arrival,
       ),
@@ -245,7 +256,7 @@ export function sampleJourneyCamera(
       tripView.eye,
       tripView.target,
     );
-    const establish = 1 - MathUtils.smoothstep(pharmacy, 0.005, 0.102);
+    const establish = 1 - MathUtils.smoothstep(pharmacy, 0.005, 0.078);
     eye.copy(tripView.eye);
     eye.y += 2.5 * portrait * establish;
     eye.z += 5 * portrait * establish;

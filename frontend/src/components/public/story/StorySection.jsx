@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { gsap, ScrollTrigger } from "./scrollRuntime";
 import { endCardStart, finaleProgress } from "./finaleProgress";
-import { easeStoryProgress, playbackProgress } from "./storyPlayback";
+import { storyScrollProgress, easeStoryProgress, extraScreens, playbackProgress } from "./storyPlayback";
 import "./story.css";
 
 const StoryCanvas = lazy(() => import("./StoryCanvas"));
@@ -70,8 +70,10 @@ export default function StorySection({ lenisRef }) {
           : requestAnimationFrame(animate);
       if (!playbackFrame) previousTime = null;
     };
+    let rawScroll = 0;
     const commit = (rawProgress) => {
-      scrollProgress = rawProgress;
+      rawScroll = rawProgress;
+      scrollProgress = storyScrollProgress(rawProgress, runway() / stage.offsetHeight);
       if (motion.matches) {
         cancelAnimationFrame(playbackFrame);
         playbackFrame = 0;
@@ -104,7 +106,7 @@ export default function StorySection({ lenisRef }) {
         width = nextWidth;
         height = nextHeight;
         if (scrollProgress > 0 && scrollProgress < 1)
-          resizeProgress = scrollProgress;
+          resizeProgress = rawScroll;
       },
       onUpdate: syncScroll,
       onRefresh: () => {
@@ -130,7 +132,7 @@ export default function StorySection({ lenisRef }) {
     });
     // Native jumps and touch scrolling must use the same visual progress as Lenis.
     window.addEventListener("scroll", syncScroll, { passive: true });
-    const syncMotion = () => commit(scrollProgress);
+    const syncMotion = () => commit(rawScroll);
     motion.addEventListener("change", syncMotion);
     let refreshFrame = 0;
     const layoutObserver = new ResizeObserver(() => {
@@ -182,6 +184,8 @@ export default function StorySection({ lenisRef }) {
   return (
     <section
       ref={sectionRef}
+      id="care-story"
+      style={{ "--booking-space": `${extraScreens * 100}svh` }}
       className="care-story"
       aria-labelledby="care-story-title"
     >
@@ -189,7 +193,10 @@ export default function StorySection({ lenisRef }) {
         <div className="care-story-copy">
           <p className="care-story-eyebrow">Kaizentrix Care</p>
           <h2 id="care-story-title">Care begins at home.</h2>
-          <p>Scroll to step inside.</p>
+          <p>
+            <span className="care-story-loading">Loading the 3D home…</span>
+            <span className="care-story-instruction">Scroll to step inside.</span>
+          </p>
         </div>
         <div className="care-story-canvas" aria-hidden="true">
           {ready && (

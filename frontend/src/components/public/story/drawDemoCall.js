@@ -15,9 +15,34 @@ function label(ctx, value, x, y, size, color, weight = 600) {
   ctx.fillText(value, x, y);
 }
 
-export function drawJoin(ctx) {
-  panel(ctx, 314, 418, 332, 49, "#25836f");
-  label(ctx, "Join simulated consultation", 340, 449, 20, "#fff", 700);
+const bookingSteps = [
+  ["Book a video visit", "Choose a doctor and a time", "that works for you.", "Find doctors"],
+  ["Choose a doctor", "Dr. Asha Rao", "General Medicine", "Book a visit"],
+  ["Choose a time", "Tuesday, April 9", "Dr. Asha Rao", "11:00 AM IST"],
+  ["Review your visit", "Dr. Asha Rao", "April 9 · 11:00 AM IST", "Confirm demo visit"],
+  ["Demo visit confirmed", "April 9 · 11:00 AM IST", "No booking or payment was made.", "Ready for your visit"],
+];
+
+export function drawBooking(ctx, index, joining) {
+  const [title, detail, note, action] = bookingSteps[index];
+  ctx.save();
+  ctx.fillStyle = "#edf6f2";
+  ctx.fillRect(0, 0, 960, 624);
+  label(ctx, "Kaizen Care", 48, 64, 38, "#125747", 750);
+  label(ctx, "DEMO", 790, 64, 34, "#125747", 750);
+  for (let i = 0; i < bookingSteps.length; i++) {
+    panel(ctx, 48 + i * 176, 94, 160, 12, i <= index ? "#167560" : "#c3d9d2");
+  }
+  panel(ctx, 48, 138, 864, 295, "#fff");
+  ctx.textAlign = "center";
+  label(ctx, title, 480, 222, 60, "#142e29", 750);
+  label(ctx, detail, 480, 311, 47, "#174e42");
+  label(ctx, note, 480, 382, 40, "#354f4c", 500);
+  const confirmed = index === bookingSteps.length - 1 && !joining;
+  panel(ctx, 100, 465, 760, 112, confirmed ? "#d0ebdf" : "#105e4e");
+  label(ctx, joining ? "Join demo consultation" : action, 480, 537, 48,
+    confirmed ? "#124c40" : "#fff", 700);
+  ctx.restore();
 }
 
 export function drawDemoCall(ctx, state, atlas) {
@@ -48,8 +73,12 @@ export function drawDemoCall(ctx, state, atlas) {
       435,
     );
     ctx.restore();
-    panel(ctx, 45, 476, 200, 38, "#162623");
-    label(ctx, "Dr. Asha Rao", 62, 502, 19, "#fff");
+    panel(ctx, 45, 460, 212, 54, "#162623");
+    label(ctx, "Dr. Asha Rao", 60, 496, 27, "#fff");
+    panel(ctx, 28, 540, 904, 74, "#123c35");
+    label(ctx, state.speaker, 48, 589, 34, "#a5f3cf", 700);
+    label(ctx, state.line, 208, 589, 36, "#fff");
+    return;
   } else {
     label(
       ctx,

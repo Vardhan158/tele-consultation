@@ -1,4 +1,5 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { dressStock } from "./pharmacyStock";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import { MathUtils, Object3D, Quaternion, Vector3 } from "three";
@@ -11,11 +12,12 @@ import {
   pharmacyFrame,
   pharmacyProgress,
   pharmacyStart,
+  sampleBagOffer,
 } from "./pharmacyTimeline";
 
 export default function PharmacyInterior({ controller }) {
   const { scene } = useGLTF("/assets/house/pharmacy-interior.glb", false);
-  const { scene: person } = useGLTF("/assets/house/pharmacist.glb", false);
+  const { scene: person } = useGLTF("/assets/house/pharmacist.glb?v=2", false);
   const { scene: sign } = useGLTF("/assets/house/pharmacy-sign.glb", false);
   const { scene: packages } = useGLTF("/assets/house/medicine-packages.glb", false);
   const counterSign = useMemo(() => sign.clone(true), [sign]);
@@ -41,24 +43,21 @@ export default function PharmacyInterior({ controller }) {
     const bone = (name) => pharmacist.getObjectByName(name);
     const left = ["LeftArm", "LeftForeArm", "LeftHand"].map(bone);
     const right = ["RightArm", "RightForeArm", "RightHand"].map(bone);
-    for (const [wrist, name] of [
-      [right[2], "PrescriptionReceivingWrist"],
-      [left[2], "MedicineOfferingWrist"],
-    ]) {
-      const anchor = new Object3D();
-      anchor.name = name;
-      wrist.add(anchor);
-    }
+    const anchor = new Object3D();
+    anchor.name = "PrescriptionReceivingWrist";
+    right[2].add(anchor);
     const head = bone("Head"),
       crown = bone("head_end"),
       face = bone("headfront");
     const spine = bone("Spine");
-    const rest = [...left, ...right, head, spine].map((part) => [
+    const lowerBack = bone("Spine02");
+    const rest = [...left, ...right, head, spine, lowerBack].map((part) => [
       part,
       new Quaternion().copy(part.quaternion),
     ]);
     return {
       interior,
+      stock: dressStock(interior),
       bag,
       doors,
       closedX,
@@ -69,11 +68,16 @@ export default function PharmacyInterior({ controller }) {
       crown,
       face,
       spine,
+      lowerBack,
       rest,
       target: new Vector3(),
       pole: new Vector3(0, -1, 0.1),
+      wristRotation: new Quaternion(),
+      palm: new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.84)
+        .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.68)),
     };
   }, [scene, person]);
+  useEffect(() => () => sceneProps.stock.forEach((resource) => resource.dispose()), [sceneProps]);
   /* eslint-disable react-hooks/immutability -- Updating mutable Three.js scene objects in a frame. */
   useFrame(() => {
     const progress = pharmacyProgress(controller.progress);
@@ -87,14 +91,17 @@ export default function PharmacyInterior({ controller }) {
     if (display.current) {
       display.current.visible =
         controller.progress > pharmacyStart && !state.carryBag;
-      display.current.position.set(...bagCounter);
-      display.current.position.z -= 0.46 * (1 - state.handoff);
+      sampleBagOffer(state, display.current.position);
       display.current.rotation.set(0, 0, 0);
     }
     for (const [bone, rotation] of sceneProps.rest)
       bone.quaternion.copy(rotation);
     if (controller.progress <= pharmacyStart) return;
-    sceneProps.spine.rotateX(0.075 * state.verify);
+    const offerBag = MathUtils.smoothstep(progress, 0.36, 0.379) * (1 - state.bagRelease);
+    const lean = offerBag * state.handoff;
+    sceneProps.pharmacist.position.set(-0.08 * lean, 0, 0.2 * lean);
+    sceneProps.lowerBack.rotateX(0.32 * lean);
+    sceneProps.spine.rotateX(0.075 * state.verify + 0.12 * state.handoff * offerBag);
     sceneProps.pharmacist.updateWorldMatrix(true, true);
     const { target, pole } = sceneProps;
     const receive = state.offer * (1 - state.paperSetDown);
@@ -107,21 +114,11 @@ export default function PharmacyInterior({ controller }) {
     const greet =
       MathUtils.smoothstep(progress, 0.171, 0.224) *
       (1 - MathUtils.smoothstep(progress, 0.44, 0.484));
-    const offerBag =
-      MathUtils.smoothstep(progress, 0.376, 0.409) *
-      (1 - MathUtils.smoothstep(progress, 0.431, 0.475));
-    target.set(
-      bagCounter[0] + 0.045,
-      bagCounter[1] + 0.18 + 0.085 * offerBag,
-      bagCounter[2] - 0.46 * (1 - state.handoff) - 0.29 * state.bagWithdraw,
-    );
+    sampleBagOffer(state, target);
+    target.x += 0.067;
+    target.y += 0.24;
+    target.z -= 0.16 + 0.28 * state.bagRelease;
     reach(sceneProps.left, target, pole, 0.65 + 0.35 * offerBag);
-    if (display.current && !state.carryBag && offerBag > 0) {
-      sceneProps.left[2].getWorldPosition(target);
-      target.add(pole.set(-0.045, -0.18, 0.045));
-      display.current.position.lerp(target, offerBag);
-      pole.set(0, -1, 0.1);
-    }
     target.set(31.82, 1.58, 4.75);
     aim(
       sceneProps.head,
@@ -133,8 +130,12 @@ export default function PharmacyInterior({ controller }) {
     target.z += 0.05 * state.verify;
     aim(sceneProps.head, sceneProps.crown, target, state.verify);
     sceneProps.head.rotateZ(-0.09 * state.verify + 0.06 * state.handoff);
-    sceneProps.left[2].rotateX(-0.16 * offerBag);
-    sceneProps.right[2].rotateX(0.14 * receive);
+    const offering = sceneProps.left[2];
+    offering.parent.getWorldQuaternion(sceneProps.wristRotation).invert();
+    offering.quaternion.slerp(sceneProps.wristRotation.multiply(sceneProps.palm), offerBag);
+    const wrist = sceneProps.right[2];
+    wrist.parent.getWorldQuaternion(sceneProps.wristRotation).invert();
+    wrist.quaternion.slerp(sceneProps.wristRotation.multiply(sceneProps.palm), receive);
   }, -1);
   /* eslint-enable react-hooks/immutability */
   return (

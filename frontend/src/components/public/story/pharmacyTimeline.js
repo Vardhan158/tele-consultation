@@ -67,25 +67,39 @@ function entranceOpening(t) {
   const progress = entering ? ease(t, 0.055, 0.221) : ease(t, 0.466, 0.596);
   track.getPointAt(progress, sensorPosition);
   const distance = Math.abs(sensorPosition.z - entranceZ);
-  return 1 - ease(distance, 0.85, 1.95);
+  const sensor = 1 - ease(distance, 0.85, 1.95);
+  // The follow camera reaches the threshold after the visitor.
+  const clearance = entering
+    ? ease(t, 0.079, 0.11) * (1 - ease(t, 0.19, 0.221))
+    : ease(t, 0.47, 0.49) * (1 - ease(t, 0.567, 0.596));
+  return Math.max(sensor, clearance);
 }
 
 export const counterPaper = [31.85, 1.143, 4.27];
 export const bagCounter = [31.99, 1.144, 4.08];
 
+// Both hands meet the sealed top on opposite sides of the same 19 cm bag.
+export function sampleBagOffer(state, position) {
+  return position.set(
+    bagCounter[0] - 0.08 * state.handoff,
+    bagCounter[1] + 0.105 * state.bagLift + 0.028 * Math.sin(Math.PI * state.handoff),
+    bagCounter[2] - 0.46 + 0.53 * state.handoff,
+  );
+}
+
 export function pharmacyFrame(t) {
-  const drive = ease(t, 0.685, 0.858);
+  const drive = ease(t, 0.694, 0.858);
   const turn = ease(t, 0.657, 0.694);
   const homeExit = ease(t, 0.876, 0.891);
   const forwardDrive = 37 * drive;
   return {
-    carX: 32 - forwardDrive,
+    carX: 32 + 1.45 * Math.sin(Math.PI * turn) - forwardDrive,
     carZ:
       12.02 +
-      2.2 * Math.sin(Math.PI * 0.5 * turn) -
-      0.7 * ease(t, 0.824, 0.858),
-    heading: Math.PI * turn,
-    wheelOffset: -(forwardDrive + 2.2 * turn) / 0.34,
+      1.45 * (1 - Math.cos(Math.PI * turn)) -
+      1.4 * ease(t, 0.811, 0.858),
+    heading: -Math.PI * turn,
+    wheelOffset: -(forwardDrive + 1.45 * Math.PI * turn) / 0.34,
     carDoor:
       1.04 *
       (ease(t, 0.006, 0.025) -
@@ -102,11 +116,14 @@ export function pharmacyFrame(t) {
     paperGrip: ease(t, 0.265, 0.279),
     paperRelease: ease(t, 0.279, 0.3),
     paperSetDown: ease(t, 0.345, 0.375),
-    bagGrip: ease(t, 0.416, 0.428),
-    bagWithdraw: ease(t, 0.43, 0.454),
+    bagLift: ease(t, 0.379, 0.398),
+    bagReach: ease(t, 0.386, 0.41),
+    bagGrip: ease(t, 0.412, 0.423),
+    bagRelease: ease(t, 0.425, 0.439),
+    bagWithdraw: ease(t, 0.439, 0.471),
     verify: ease(t, 0.286, 0.318) * (1 - ease(t, 0.377, 0.405)),
-    handoff: ease(t, 0.389, 0.426),
-    carryBag: t >= 0.427,
+    handoff: ease(t, 0.391, 0.41),
+    carryBag: t >= 0.423,
   };
 }
 
@@ -172,5 +189,6 @@ export function samplePharmacyPatient(t, state, position, tangent) {
     cycles = 14;
     gait = move * cycles;
   }
+  position.z -= 0.085 * ease(t, 0.372, 0.41) * (1 - ease(t, 0.439, 0.455));
   return { gait, heading, track, cycles, visible: t < 0.639 || t >= 0.866 };
 }

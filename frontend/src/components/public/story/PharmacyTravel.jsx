@@ -1,4 +1,6 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { MathUtils } from "three";
+import Streetscape from "./Streetscape";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import { refineStorySurface } from "./storySurfaces";
@@ -37,9 +39,24 @@ export default function PharmacyTravel({ controller }) {
     pull.name = "InteriorPull";
     pull.position.set(-0.36, -0.095, 0.105);
     door.add(pull);
+    const finishes = new Map();
     car.traverse((mesh) => {
       if (!mesh.isMesh) return;
       mesh.receiveShadow = true;
+      const name = mesh.material.name;
+      if (!["Ocean metallic enamel", "Tail lamp lens", "Headlamp lens"].includes(name)) return;
+      if (!finishes.has(name)) {
+        const finish = mesh.material.clone();
+        if (name === "Ocean metallic enamel") {
+          finish.roughness = 0.24;
+          finish.envMapIntensity = 1.35;
+        } else {
+          finish.emissive.set(name === "Tail lamp lens" ? "#ff230d" : "#fff1cf");
+          finish.emissiveIntensity = 0.55;
+        }
+        finishes.set(name, finish);
+      }
+      mesh.material = finishes.get(name);
     });
     const street = copy.getObjectByName("PharmacyStreet");
     // In the original export these material batches contain the solid shell,
@@ -61,6 +78,7 @@ export default function PharmacyTravel({ controller }) {
     });
     return {
       car,
+      finishes,
       street,
       door,
       wheels: ["00", "01", "10", "11"].map((id) =>
@@ -68,13 +86,14 @@ export default function PharmacyTravel({ controller }) {
       ),
     };
   }, [scene, suv]);
+  useEffect(() => () => assets.finishes.forEach((material) => material.dispose()), [assets]);
   const moving = useRef(null);
   /* eslint-disable react-hooks/immutability -- Animated Three.js transforms are mutable. */
   useFrame(() => {
     if (!moving.current) return;
-    const frame = sampleTravel(
-      travelProgress(previousJourney(controller.progress)),
-    );
+    const travel = travelProgress(previousJourney(controller.progress));
+    const frame = sampleTravel(travel);
+    let brake = MathUtils.smoothstep(travel, 0.805, 0.908);
     if (controller.progress > pharmacyStart) {
       const next = pharmacyFrame(pharmacyProgress(controller.progress));
       frame.carX = next.carX;
@@ -82,8 +101,11 @@ export default function PharmacyTravel({ controller }) {
       frame.heading = next.heading;
       frame.door = next.carDoor;
       frame.wheel += next.wheelOffset;
+      const t = pharmacyProgress(controller.progress);
+      brake = 1 - MathUtils.smoothstep(t, 0, 0.032) + MathUtils.smoothstep(t, 0.79, 0.85);
     }
-    moving.current.position.set(frame.carX, 0.012, frame.carZ);
+    assets.finishes.get("Tail lamp lens").emissiveIntensity = 0.24 + 1.6 * brake;
+    moving.current.position.set(frame.carX, 0.007, frame.carZ);
     moving.current.rotation.y = frame.heading;
     assets.door.rotation.y = -frame.door;
     for (const wheel of assets.wheels) wheel.rotation.z = frame.wheel;
@@ -91,6 +113,7 @@ export default function PharmacyTravel({ controller }) {
   /* eslint-enable react-hooks/immutability */
   return (
     <>
+      <Streetscape />
       <group position={[0, -0.026, 14]}>
         <primitive object={assets.street} position={[0, 0, 0]} dispose={null} />
       </group>
@@ -108,8 +131,8 @@ export default function PharmacyTravel({ controller }) {
         ))}
       </group>
       <group ref={moving} position={[-5, 0.012, carLaneZ]}>
-        <mesh rotation-x={-Math.PI / 2} position-y={0.008}>
-          <planeGeometry args={[4.9, 2.45]} />
+        <mesh rotation-x={-Math.PI / 2} position-y={0.018}>
+          <planeGeometry args={[5.65, 2.94]} />
           <shaderMaterial
             vertexShader={contactVertex}
             fragmentShader={contactFragment}
@@ -117,6 +140,14 @@ export default function PharmacyTravel({ controller }) {
             depthWrite={false}
           />
         </mesh>
+        {assets.wheels.map((wheel) => (
+          <mesh key={wheel.name} rotation-x={-Math.PI / 2}
+            position={[wheel.position.x, 0.019, wheel.position.z]}>
+            <planeGeometry args={[0.88, 0.56]} />
+            <shaderMaterial vertexShader={contactVertex} fragmentShader={contactFragment}
+              transparent depthWrite={false} />
+          </mesh>
+        ))}
         <primitive object={assets.car} position={[0, 0, 0]} dispose={null} />
       </group>
     </>

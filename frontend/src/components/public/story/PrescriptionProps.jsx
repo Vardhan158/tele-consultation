@@ -1,4 +1,6 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
+import { SRGBColorSpace } from "three";
+import { printedPrescription } from "./drawPrescription";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import { printerPosition, prescriptionFrame } from "./prescriptionTimeline";
@@ -16,6 +18,8 @@ export default function PrescriptionProps({ controller }) {
     false,
   );
   const sheet = useRef();
+  const stock = useMemo(() => paper.getObjectByName("Paper").clone(), [paper]);
+  const print = useMemo(() => printedPrescription(), []);
   useFrame(() => {
     if (!sheet.current) return;
     const journey = previousJourney(controller.progress);
@@ -24,7 +28,7 @@ export default function PrescriptionProps({ controller }) {
     sheet.current.visible =
       controller.progress <= pharmacyStart &&
       progress >= 0.913 &&
-      sampleTravel(travelProgress(journey)).enter < 0.97;
+      sampleTravel(travelProgress(journey)).enter < 0.68;
     sheet.current.position.set(frame.paperX, frame.paperY, frame.paperZ);
     sheet.current.rotation.set(0, Math.PI / 2, frame.pickup * 0.38);
   }, -2);
@@ -34,7 +38,13 @@ export default function PrescriptionProps({ controller }) {
         <primitive object={printer} dispose={null} />
       </group>
       <group ref={sheet} name="TravelPrescription" visible={false}>
-        <primitive object={paper} dispose={null} />
+        <primitive object={stock} dispose={null} />
+        <mesh rotation-x={-Math.PI / 2} position-y={0.0023}>
+          <planeGeometry args={[0.144, 0.205]} />
+          <meshBasicMaterial transparent depthWrite={false} toneMapped={false}>
+            <canvasTexture attach="map" args={[print]} colorSpace={SRGBColorSpace} />
+          </meshBasicMaterial>
+        </mesh>
       </group>
     </>
   );

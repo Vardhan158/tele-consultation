@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useGLTF } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
+import { RoundedBox, useGLTF } from "@react-three/drei";
+import { createPortal, useFrame } from "@react-three/fiber";
 import {
   AnimationMixer,
   InstancedMesh,
@@ -31,6 +31,7 @@ import {
   pharmacyStart,
   previousJourney,
   samplePharmacyPatient,
+  sampleBagOffer,
 } from "./pharmacyTimeline";
 import {
   bagOnTable,
@@ -82,6 +83,45 @@ function instanceLaptopKeys(model) {
   instances.computeBoundingSphere();
   model.add(instances);
   return instances;
+}
+
+function LaptopDetails({ hinge }) {
+  return (
+    <>
+      <RoundedBox args={[0.061, 0.0008, 0.109]} radius={0.00035} position={[0.184, 0.0188, 0]}>
+        <meshStandardMaterial color="#535d68" metalness={0.45} roughness={0.42} />
+      </RoundedBox>
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <mesh position={[0.004, 0.021, side * 0.115]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.006, 0.006, 0.047, 16]} />
+            <meshStandardMaterial color="#828d98" metalness={0.65} roughness={0.32} />
+          </mesh>
+          {[0.045, 0.067].map((x) => (
+            <RoundedBox key={x} position={[x, 0.009, side * 0.1665]} args={[0.012, 0.004, 0.001]} radius={0.00045}>
+              <meshStandardMaterial color="#11161c" />
+            </RoundedBox>
+          ))}
+        </group>
+      ))}
+      {createPortal(
+        <group>
+          <RoundedBox position={[0.112, 0.0101, 0]} args={[0.221, 0.0008, 0.33]} radius={0.00035}>
+            <meshStandardMaterial color="#86929f" metalness={0.58} roughness={0.34} />
+          </RoundedBox>
+          <mesh position={[0.112, 0.0106, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.012, 0.015, 48]} />
+            <meshStandardMaterial color="#cad2db" metalness={0.7} roughness={0.24} />
+          </mesh>
+          <mesh position={[0.218, 0, 0]}>
+            <sphereGeometry args={[0.002, 12, 8]} />
+            <meshStandardMaterial color="#101621" roughness={0.15} />
+          </mesh>
+        </group>,
+        hinge,
+      )}
+    </>
+  );
 }
 
 function updatePatientShadow(gl, rig, actor, progress) {
@@ -181,10 +221,10 @@ function holdPrescription(
     .setFromAxisAngle(up, heading)
     .multiply(sheetPitch.setFromAxisAngle(sheetRight, tilt));
   wrist.parent.getWorldQuaternion(parentRotation).invert();
-  worldRotation.copy(parentRotation).multiply(frame).multiply(palmUnderLaptop);
+  worldRotation.copy(parentRotation).multiply(frame).multiply(companionPalm);
   wrist.quaternion.slerp(worldRotation, reachWeight);
   wrist.getWorldPosition(origin);
-  origin.add(to.set(0, -0.012, 0.163).applyQuaternion(frame));
+  origin.add(to.set(0, 0.024, 0.234).applyQuaternion(frame));
   sheet.position.lerp(origin, liftWeight);
   sheet.quaternion.slerp(
     worldRotation.copy(frame).multiply(sheetFacing),
@@ -198,20 +238,23 @@ const cupGrip = new Quaternion()
   .multiply(palmUnderLaptop);
 const sheetRight = new Vector3(1, 0, 0);
 const sheetFacing = new Quaternion().setFromAxisAngle(up, Math.PI);
-const prescriptionHandoff = new Vector3(3.8, 1.18, -0.86);
+const prescriptionHandoff = new Vector3(3.74, 1.19, -0.84);
 const handoffOrientation = new Quaternion()
   .setFromAxisAngle(up, Math.PI)
   .multiply(new Quaternion().setFromAxisAngle(sheetRight, 0.14));
 const prescriptionPalm = new Quaternion()
-  .setFromAxisAngle(sheetRight, 1.34)
-  .multiply(new Quaternion().setFromAxisAngle(up, 0.97));
+  .setFromAxisAngle(sheetRight, 1.4)
+  .multiply(new Quaternion().setFromAxisAngle(up, 0.68));
+const companionPalm = new Quaternion()
+  .setFromAxisAngle(sheetRight, 1.7)
+  .multiply(new Quaternion().setFromAxisAngle(up, 0.68));
 const paperWristTarget = new Vector3();
 
 function gripPrescription(sheet, chain, edge, pole, weight) {
   if (weight <= 0) return;
   // The sheet is 21 cm long. The wrist sits behind the edge so the fingertips meet it.
   paperWristTarget
-    .set(0, -0.024, edge * 0.185)
+    .set(0, -0.024, edge > 0 ? 0.205 : -0.234)
     .applyQuaternion(sheet.quaternion)
     .add(sheet.position);
   reach(chain, paperWristTarget, pole, weight);
@@ -219,7 +262,7 @@ function gripPrescription(sheet, chain, edge, pole, weight) {
   wrist.parent.getWorldQuaternion(parentRotation).invert();
   worldRotation.copy(parentRotation).multiply(sheet.quaternion);
   if (edge > 0) worldRotation.multiply(sheetFacing);
-  worldRotation.multiply(prescriptionPalm);
+  worldRotation.multiply(edge > 0 ? prescriptionPalm : companionPalm);
   wrist.quaternion.slerp(worldRotation, weight);
   wrist.updateWorldMatrix(false, true);
 }
@@ -233,6 +276,12 @@ function sampleRig(rig, phase) {
   rig.hipSample.copy(rig.hips.position);
   rig.hips.position.x = rig.rest.x;
   rig.hips.position.z = rig.rest.z;
+}
+
+function rotateJoint(bone, axis, radians) {
+  bone.parent.getWorldQuaternion(parentRotation);
+  from.copy(axis).applyQuaternion(parentRotation.invert());
+  bone.quaternion.premultiply(delta.setFromAxisAngle(from, radians));
 }
 
 function storyFloor(x, z, ground) {
@@ -437,10 +486,11 @@ function chairFeet(rig, scratch, progress, transfer, scoot, turnBlend) {
     );
     const scootStep = MathUtils.smoothstep(
       scoot / 0.56,
-      index * 0.5,
-      0.5 + index * 0.5,
+      index * 0.26,
+      0.74 + index * 0.26,
     );
-    const ankleX = 4.11 + side * 0.035;
+    const seated = MathUtils.smoothstep(transfer, 0.62, 0.95);
+    const ankleX = 4.055 + side * 0.026;
     const outerZ = -0.8 + side * 0.118;
     shoe.target.lerp(
       scratch.foot.set(
@@ -463,7 +513,7 @@ function chairFeet(rig, scratch, progress, transfer, scoot, turnBlend) {
       0.065 * Math.sin(Math.PI * forward) +
       0.05 * Math.sin(Math.PI * sideways) +
       0.03 * Math.sin(Math.PI * scootStep);
-    shoe.heading = pivot;
+    shoe.heading = pivot + side * 0.09 * seated;
     shoe.bone.getWorldPosition(anklePosition);
     shoe.target.lerp(anklePosition, 1 - turnBlend);
   }
@@ -474,7 +524,9 @@ function chairFeet(rig, scratch, progress, transfer, scoot, turnBlend) {
     );
   for (const [index, leg] of rig.legs.entries()) {
     const shoe = rig.shoes[index];
-    scratch.pole.set(Math.sin(shoe.heading), 0.035, Math.cos(shoe.heading));
+    const kneeHeading = shoe.heading + (index ? -1 : 1) *
+      0.08 * MathUtils.smoothstep(transfer, 0.62, 0.95);
+    scratch.pole.set(Math.sin(kneeHeading), 0.035, Math.cos(kneeHeading));
     reach(leg, shoe.target, scratch.pole, 1);
     orientShoe(rig, index, shoe.heading, turnBlend);
   }
@@ -516,7 +568,7 @@ function protectSoles(actor, rig, scratch, progress) {
 }
 
 function poseExpression(rig, progress, younger = false) {
-  if (!rig.expression) return;
+  if (!rig.expressions.length) return;
   const time = progress * (younger ? 13 : 17);
   const phase =
     (time + 0.14 * Math.sin(time * 1.61) + (younger ? 0.42 : 0)) % 1;
@@ -527,10 +579,15 @@ function poseExpression(rig, progress, younger = false) {
   const relief =
     MathUtils.smoothstep(progress, 0.855, 0.887) *
     (1 - MathUtils.smoothstep(progress, 0.912, 0.96));
-  const { weights, Blink, SoftSmile, Focus } = rig.expression;
-  weights[Blink] = blink;
-  weights[SoftSmile] = (younger ? 0.26 : 0.12) + 0.17 * relief;
-  weights[Focus] = 0.27 * attentive * (1 - blink);
+  const greeting = younger
+    ? MathUtils.smoothstep(progress, 0.68, 0.69) * (1 - MathUtils.smoothstep(progress, 0.72, 0.74))
+    : MathUtils.smoothstep(progress, 0.33, 0.345) * (1 - MathUtils.smoothstep(progress, 0.35, 0.365));
+  // Blender splits the face and hair into separate primitives on export.
+  for (const { weights, Blink, SoftSmile, Focus } of rig.expressions) {
+    weights[Blink] = blink;
+    weights[SoftSmile] = (younger ? 0.24 : 0.32) + 0.28 * relief + 0.22 * greeting;
+    weights[Focus] = 0.23 * attentive * (1 - blink) * (1 - greeting);
+  }
 }
 
 function poseFingers(rig, side, amount, pinch = false) {
@@ -563,7 +620,7 @@ function cabinTransfer(
     next = cabinTargets[Math.min(i + 1, cabinTargets.length - 1)];
   const value = (k) => MathUtils.lerp(row[k], next[k], frame - i);
   const outside = 1 - MathUtils.smoothstep(amount, 0, 0.55);
-  const turn = MathUtils.smoothstep(amount, 0.02, 0.48);
+  const turn = MathUtils.smoothstep(amount, 0.02, 0.42);
   const settle = MathUtils.smoothstep(amount, 0.6, 0.98);
   const facing =
     outsideHeading +
@@ -585,17 +642,23 @@ function cabinTransfer(
     value(2) + (outsideZ + 1.31) * outside,
   );
   actor.rotation.y = car.heading + facing;
+  const seated = MathUtils.smoothstep(amount, 0, 0.45);
+  for (const [bone, rest] of rig.posture) bone.quaternion.slerp(rest, seated);
   actor.updateWorldMatrix(true, true);
   rig.hips.getWorldPosition(scratch.hand);
   actor.position.y +=
     (value(1) - scratch.hand.y) * MathUtils.smoothstep(amount, 0, 0.12);
   actor.updateWorldMatrix(true, true);
-  const lean = MathUtils.smoothstep(amount, 0.04, 0.42) * (1 - 0.81 * settle);
-  rig.chest.getWorldPosition(scratch.hand);
-  scratch.hand.add(
-    scratch.foot.set(0, -0.08, 0.19).applyAxisAngle(up, actor.rotation.y),
-  );
-  aim(rig.spine, rig.chest, scratch.hand, lean);
+  // Duck under the roof before the pelvis crosses the sill, then lead the
+  // knees into the footwell with the shoulders and gaze.
+  const tuck = MathUtils.smoothstep(amount, 0.08, 0.44) *
+    (1 - MathUtils.smoothstep(amount, 0.61, 0.94));
+  scratch.foot.set(1, 0, 0).applyAxisAngle(up, actor.rotation.y);
+  rotateJoint(rig.chest, scratch.foot, 0.32 * tuck + 0.045 * seated);
+  rotateJoint(rig.spine, scratch.foot, 0.14 * tuck);
+  rotateJoint(rig.head, scratch.foot, 0.12 * tuck);
+  rotateJoint(rig.chest, up, -0.22 * tuck);
+  rotateJoint(rig.head, up, -0.24 * tuck);
   for (const [index, leg] of rig.legs.entries()) {
     const k = 3 + index * 3;
     const sign = index ? -1 : 1;
@@ -621,8 +684,27 @@ function cabinTransfer(
       ) + car.heading;
     scratch.pole.set(Math.sin(yaw), 0.08, Math.cos(yaw));
     reach(leg, scratch.foot, scratch.pole, 1);
-    orientShoe(rig, index, yaw, 1);
+    const lift = MathUtils.smoothstep(value(k + 1), 0.24, 0.53);
+    orientShoe(rig, index, yaw, 1, -0.19 * lift * (1 - settle));
   }
+}
+
+function reachHandle(chain, handle, scratch, weight) {
+  if (!handle || weight <= 0) return;
+  // Leave room for the palm between the wrist and the bar.
+  handle.getWorldPosition(scratch.hand);
+  chain[0].getWorldPosition(scratch.foot);
+  scratch.foot.sub(scratch.hand).normalize();
+  scratch.hand.addScaledVector(scratch.foot, 0.135);
+  reach(chain, scratch.hand, scratch.pole, weight);
+  const wrist = chain[2];
+  wrist.getWorldQuaternion(worldRotation);
+  from.copy(up).applyQuaternion(worldRotation);
+  wrist.getWorldPosition(origin);
+  handle.getWorldPosition(to).sub(origin).normalize();
+  worldRotation.premultiply(delta.setFromUnitVectors(from, to));
+  wrist.parent.getWorldQuaternion(parentRotation).invert();
+  wrist.quaternion.slerp(parentRotation.multiply(worldRotation), weight);
 }
 
 function pullDoor(scene, rig, scratch, contact, transfer) {
@@ -632,14 +714,12 @@ function pullDoor(scene, rig, scratch, contact, transfer) {
   const closing = contact * MathUtils.smoothstep(transfer, 0.6, 0.92);
   scratch.pole.set(0, -1, 0);
   if (opening) {
-    handle.getWorldPosition(scratch.hand);
-    reach(rig.right, scratch.hand, scratch.pole, opening);
+    reachHandle(rig.right, handle, scratch, opening);
     poseFingers(rig, 1, 0.7 * opening);
   }
   if (closing) {
     const pull = handle.parent.getObjectByName("InteriorPull");
-    pull.getWorldPosition(scratch.hand);
-    reach(rig.left, scratch.hand, scratch.pole, closing);
+    reachHandle(rig.left, pull, scratch, closing);
     poseFingers(rig, 0, 0.7 * closing);
   }
 }
@@ -671,7 +751,7 @@ function pharmacyPose(t, actor, rig, scratch, scene) {
   actor.visible = true;
   const paper = scene.getObjectByName("TravelPrescription");
   const bag = scene.getObjectByName("SealedBagStory");
-  if (paper) paper.visible = (motion.visible && t < 0.268) || t >= 0.268;
+  if (paper) paper.visible = t >= 0.268 || (motion.visible && state.exit > 0.32);
   if (bag && state.carryBag) bag.visible = motion.visible;
 
   sampleRig(rig, motion.gait);
@@ -698,19 +778,26 @@ function pharmacyPose(t, actor, rig, scratch, scene) {
     .copy(actor.position)
     .add(scratch.foot.set(0.255, 0.9, 0.23).applyAxisAngle(up, motion.heading));
   scratch.hand.lerp(
-    scratch.foot.set(counterPaper[0], 1.29, 4.43),
+    scratch.foot.set(counterPaper[0], 1.29, 4.57),
     state.offer * (1 - state.paperRelease),
   );
-  const receiveBag =
-    MathUtils.smoothstep(t, 0.382, 0.416) * (1 - state.bagWithdraw);
-  const offeringWrist = scene.getObjectByName("MedicineOfferingWrist");
-  if (receiveBag > 0 && offeringWrist) {
-    offeringWrist.getWorldPosition(scratch.foot);
-    scratch.foot.z += 0.125;
-    scratch.foot.y -= 0.02;
-    scratch.hand.lerp(scratch.foot, receiveBag);
+  const receiveBag = state.bagReach * (1 - state.bagWithdraw);
+  if (receiveBag > 0) {
+    rotateJoint(rig.chest, sheetRight, -0.26 * receiveBag);
+    sampleBagOffer(state, scratch.foot);
+    scratch.foot.x -= 0.06;
+    scratch.foot.y += 0.24 + 0.04 * Math.sin(Math.PI * state.bagWithdraw);
+    // Clear the 4.51 m counter edge before lowering the bag by his side.
+    scratch.foot.z += 0.16 + 0.46 * MathUtils.smoothstep(state.bagWithdraw, 0, 0.63);
+    const lower = MathUtils.smoothstep(state.bagWithdraw, 0.6, 1);
+    scratch.hand.lerp(scratch.foot, state.bagReach * (1 - lower));
   }
-  reach(rig.left, scratch.hand, scratch.pole, 0.96);
+  reach(rig.left, scratch.hand, scratch.pole, 0.96 + 0.04 * receiveBag);
+  if (receiveBag > 0) {
+    const wrist = rig.left[2];
+    wrist.parent.getWorldQuaternion(parentRotation).invert();
+    wrist.quaternion.slerp(parentRotation.multiply(sheetFacing).multiply(companionPalm), receiveBag);
+  }
   const swing = 0.11 * Math.sin(motion.gait * Math.PI * 2);
   scratch.hand
     .copy(actor.position)
@@ -778,15 +865,15 @@ function pharmacyPose(t, actor, rig, scratch, scene) {
       rig.left[2],
       motion.heading,
       0.58 * (1 - state.offer),
-      1 - state.offer,
+      1 - state.paperRelease,
       1,
     );
     paper.quaternion.multiply(sheetFacing);
     const receivingWrist = scene.getObjectByName("PrescriptionReceivingWrist");
     if (receivingWrist && state.paperGrip > 0) {
       receivingWrist.getWorldPosition(scratch.hand);
-      scratch.hand.z += 0.15;
-      scratch.hand.y -= 0.012;
+      scratch.hand.z += 0.225;
+      scratch.hand.y += 0.024;
       paper.position.lerp(scratch.hand, state.paperGrip);
       paper.quaternion.slerp(level, state.paperGrip);
       paper.rotateX(-0.23 * state.verify);
@@ -799,16 +886,13 @@ function pharmacyPose(t, actor, rig, scratch, scene) {
   if (state.bagGrip > 0 && bag) {
     bag.visible = motion.visible;
     rig.left[2].getWorldPosition(scratch.hand);
-    scratch.hand.add(
-      scratch.foot.set(0.02, -0.216, 0.065).applyAxisAngle(up, motion.heading),
-    );
-    // The bag passes smoothly from the worktop to the patient's grip.
-    bag.position.lerp(scratch.hand, state.bagGrip);
-    bag.rotation.set(
-      0,
-      motion.heading * state.bagWithdraw,
-      0.07 * Math.sin(motion.gait * Math.PI * 2),
-    );
+    const walking = MathUtils.smoothstep(t, 0.471, 0.497);
+    const swing = 0.075 * Math.sin(motion.gait * Math.PI * 2) * walking;
+    bag.rotation.set(swing, (motion.heading + Math.PI) * walking, 0, "YXZ");
+    // Pivot about the grip, keeping the seal fixed relative to the wrist.
+    scratch.foot.set(0.06, -0.24, -0.16 + 0.1 * state.bagWithdraw)
+      .applyQuaternion(bag.quaternion);
+    bag.position.lerp(scratch.hand.add(scratch.foot), state.bagGrip);
   }
 }
 
@@ -1039,16 +1123,21 @@ function makePatientRig(scene, animations) {
     ),
   );
   const articulatedFingers = fingers.flat().map(({ bone }) => bone);
-  let expression;
+  const expressions = [];
   model.traverse((object) => {
     if (object.morphTargetDictionary?.Blink !== undefined) {
-      expression = {
+      expressions.push({
         ...object.morphTargetDictionary,
         weights: object.morphTargetInfluences,
-      };
+      });
     }
   });
+  const middleSpine = model.getObjectByName("Spine01");
+  const posture = [hips, chest, middleSpine, spine, head]
+    .map((bone) => [bone, bone.quaternion.clone()]);
   const rotations = [
+    hips,
+    middleSpine,
     spine,
     chest,
     head,
@@ -1080,14 +1169,15 @@ function makePatientRig(scene, animations) {
     legs,
     shoes,
     fingers,
-    expression,
+    expressions,
+    posture,
     rotations,
   };
 }
 
 export default function PatientScene({ controller, finaleController, chair }) {
   const { scene, animations } = useGLTF(
-    "/assets/house/elderly_patient.glb?v=4",
+    "/assets/house/elderly_patient.glb?v=5",
     false,
   );
   const { scene: laptopSource } = useGLTF(
@@ -1098,7 +1188,7 @@ export default function PatientScene({ controller, finaleController, chair }) {
     prop = useRef(null),
     floorContact = useRef(null);
   const { scene: companionScene, animations: companionClips } = useGLTF(
-    "/assets/house/companion.glb?v=2",
+    "/assets/house/companion.glb?v=3",
     false,
   );
   const companion = useRef(null);
@@ -1249,10 +1339,14 @@ export default function PatientScene({ controller, finaleController, chair }) {
     const turn = beat(progress, "turn");
     const pull = beat(progress, "pull");
     const transfer = beat(progress, "sit");
-    const sit = MathUtils.smoothstep(transfer, 0.63, 0.98);
+    const sit = MathUtils.smoothstep(transfer, 0.59, 0.94);
+    const back = MathUtils.smoothstep(transfer, 0.63, 0.975);
+    const gait = walk * 6 * Math.PI;
+    const stride = Math.sin(Math.PI * walk);
+    const weightShift = Math.cos(gait - 0.3) * stride;
     const sitLean =
-      MathUtils.smoothstep(transfer, 0.42, 0.63) *
-      (1 - MathUtils.smoothstep(transfer, 0.81, 1));
+      MathUtils.smoothstep(transfer, 0.44, 0.71) *
+      (1 - MathUtils.smoothstep(transfer, 0.76, 1));
     const place = beat(progress, "place");
     const open = beat(progress, "open");
     actor.visible = progress >= 0.63;
@@ -1265,7 +1359,7 @@ export default function PatientScene({ controller, finaleController, chair }) {
     }
 
     actor.position.lerpVectors(approach, stoppingPoint, walk);
-    actor.position.x += 0.14 * pull;
+    actor.position.x += 0.14 * pull + 0.026 * weightShift;
     // Step around the side of the pad before backing onto it.
     actor.position.x = MathUtils.lerp(
       actor.position.x,
@@ -1277,7 +1371,11 @@ export default function PatientScene({ controller, finaleController, chair }) {
       -1.29,
       MathUtils.smoothstep(transfer, 0.335, 0.62),
     );
-    actor.position.x += 0.31 * sit - 0.047 * sitLean * (1 - sit);
+    // Move over the supporting foot before lifting the other one.
+    actor.position.z +=
+      -0.04 * Math.sin(2 * Math.PI * MathUtils.smoothstep(transfer, 0, 0.335)) +
+      0.035 * Math.sin(2 * Math.PI * MathUtils.smoothstep(transfer, 0.335, 0.62));
+    actor.position.x += 0.31 * back - 0.032 * sitLean * (1 - sit);
     actor.rotation.y = MathUtils.lerp(
       Math.PI,
       -Math.PI / 2 + Math.PI * 2,
@@ -1285,11 +1383,17 @@ export default function PatientScene({ controller, finaleController, chair }) {
     );
 
     sampleRig(rig, walk * 3);
+    // Remove the last stride's pelvic twist before loading the chair.
+    const neutral = MathUtils.smoothstep(progress, 0.766, 0.823);
+    for (const [bone, rest] of rig.posture) {
+      bone.quaternion.slerp(rest, neutral);
+    }
     rig.hips.position.y = MathUtils.lerp(rig.hips.position.y, rig.rest.y, sit);
     actor.updateWorldMatrix(true, true);
     if (sit > 0) {
       rig.hips.getWorldPosition(scratch.hand);
-      actor.position.y += (seatedHipHeight - scratch.hand.y) * sit;
+      const compression = 0.009 * Math.sin(Math.PI * MathUtils.smoothstep(transfer, 0.87, 1));
+      actor.position.y += (seatedHipHeight - scratch.hand.y) * sit - compression;
       actor.updateWorldMatrix(true, true);
     }
     const turnBlend = MathUtils.smoothstep(progress, 0.777, 0.793);
@@ -1299,28 +1403,23 @@ export default function PatientScene({ controller, finaleController, chair }) {
     const tableLean =
       0.15 * MathUtils.smoothstep(place, 0.08, 0.9) * (1 - 0.66 * open) +
       0.075 * Math.sin(Math.PI * open);
-    const torsoLean = 0.42 * sitLean + tableLean;
-    if (torsoLean > 0) {
-      rig.chest.getWorldPosition(scratch.foot);
-      rig.spine
-        .getWorldPosition(scratch.hand)
-        .sub(scratch.foot)
-        .applyAxisAngle(sideAxis, torsoLean)
-        .add(scratch.foot);
-      aim(rig.chest, rig.spine, scratch.hand, 1);
-    }
+    const torsoLean = 0.36 * sitLean + tableLean + 0.065 * sit +
+      0.085 * Math.sin(Math.PI * scoot / 0.56);
+    // Shoulder rotation leads the pivot. Keep the gaze level during descent.
+    rotateJoint(rig.chest, up, 0.12 * Math.sin(Math.PI * turn) - 0.045 * weightShift);
+    rotateJoint(rig.chest, sideAxis, 0.72 * torsoLean - 0.022 * weightShift);
+    rotateJoint(rig.spine, sideAxis, 0.28 * torsoLean);
+    rotateJoint(rig.head, sideAxis, -0.23 * sitLean);
     const attend = MathUtils.smoothstep(progress, 0.905, 0.98) * sit;
     scratch.hand.set(3.2, 1.17, -1.34);
     aim(rig.head, rig.face, scratch.hand, 0.62 * attend);
 
     // The laptop begins in the left hand, then comes to rest on the tabletop.
-    const gait = walk * 6 * Math.PI;
-    const stride = Math.sin(Math.PI * walk) * (1 - sit);
     scratch.carry
       .set(
-        0.16,
-        1.015 + 0.012 * stride * Math.cos(2 * gait),
-        0.3 + 0.018 * stride * Math.sin(gait),
+        -0.035,
+        1.015 - 0.145 * sit + 0.012 * stride * Math.cos(2 * gait),
+        0.36 + 0.018 * stride * Math.sin(gait),
       )
       .applyAxisAngle(up, actor.rotation.y)
       .add(actor.position);
@@ -1332,37 +1431,56 @@ export default function PatientScene({ controller, finaleController, chair }) {
     object.rotateX(-0.055 * (1 - place));
     laptop.hinge.rotation.z = open * 1.83;
 
-    const grip = beat(progress, "grip") * (1 - sit);
-    // Move from supporting the base to guiding its near corner before landing.
-    const cornerGrip = MathUtils.smoothstep(place, 0.38, 0.77);
+    const grip = beat(progress, "grip") * (1 - MathUtils.smoothstep(transfer, 0.03, 0.3));
+    // Slide the palm clear of the front lip while the base is still lifted.
+    const slide = MathUtils.smoothstep(place, 0.53, 0.88);
     const release = MathUtils.smoothstep(progress, 0.951, 0.97);
     const hold = 1 - MathUtils.smoothstep(release, 0.45, 1);
     scratch.hand.set(
-      MathUtils.lerp(0.1, 0.316, cornerGrip) + 0.1 * release,
-      MathUtils.lerp(-0.033, 0.061, cornerGrip) + 0.035 * release,
-      MathUtils.lerp(-0.175, 0.118, cornerGrip),
+      0.311 + 0.13 * slide + 0.035 * release,
+      -0.02 + 0.064 * MathUtils.smoothstep(place, 0.79, 1),
+      0.044 + 0.06 * slide,
     );
     object.localToWorld(scratch.hand);
     scratch.pole.set(0.38, -1, -0.25).applyAxisAngle(up, actor.rotation.y);
     reach(rig.left, scratch.hand, scratch.pole, hold);
     const wrist = rig.left[2];
+    // Keep contact even when the animated shoulder exceeds the IK reach.
+    wrist.getWorldPosition(scratch.foot);
+    object.position.addScaledVector(scratch.foot.sub(scratch.hand), 1 - slide);
     wrist.parent.getWorldQuaternion(parentRotation).invert();
     worldRotation
       .copy(parentRotation)
       .multiply(object.quaternion)
-      .multiply(delta.setFromAxisAngle(sideAxis, 0.24 * cornerGrip))
-      .multiply(delta.setFromAxisAngle(up, (-Math.PI / 2) * cornerGrip))
+      .multiply(delta.setFromAxisAngle(sideAxis, -0.18))
+      .multiply(delta.setFromAxisAngle(up, -Math.PI / 2))
       .multiply(palmUnderLaptop)
-      .multiply(delta.setFromAxisAngle(up, Math.PI * 0.8 * cornerGrip));
+      .multiply(delta.setFromAxisAngle(up, 0.68));
     wrist.quaternion.slerp(worldRotation, hold);
-    poseFingers(rig, 0, 0.36 * hold);
+    // Align the pads with the underside and oppose the thumb over the lid.
+    const support = hold * (1 - slide);
+    if (support > 0) {
+      for (const { bone, digit, joint } of rig.fingers[0]) {
+        const thumb = digit === "Thumb";
+        if (thumb && joint === 1) scratch.foot.set(-0.006, 0.041, 0.005);
+        else if (thumb && joint === 2) scratch.foot.set(-0.027, 0.004, 0);
+        else scratch.foot.set(-1, thumb ? -0.09 : 0.025, digit === "Pinky" ? -0.1 : 0);
+        scratch.foot.normalize().applyQuaternion(object.quaternion);
+        bone.getWorldQuaternion(worldRotation);
+        from.set(0, 1, 0).applyQuaternion(worldRotation);
+        worldRotation.premultiply(delta.setFromUnitVectors(from, scratch.foot));
+        bone.parent.getWorldQuaternion(parentRotation).invert();
+        bone.quaternion.slerp(parentRotation.multiply(worldRotation), support);
+      }
+    }
     scratch.pole.set(0, -1, 0.16);
     scratch.hand.set(chair.position.x + 0.245, 1.105, -1.035);
     reach(rig.right, scratch.hand, scratch.pole, grip);
-    const lapSupport = sit * (1 - MathUtils.smoothstep(progress, 0.942, 0.958));
+    const lapSupport = MathUtils.smoothstep(transfer, 0.42, 0.84) *
+      (1 - MathUtils.smoothstep(progress, 0.942, 0.958));
     scratch.hand.set(
       actor.position.x - 0.2,
-      seatedHipHeight + 0.056,
+      seatedHipHeight + 0.096 + 0.29 * (1 - sit),
       actor.position.z - 0.14,
     );
     reach(rig.right, scratch.hand, scratch.pole, lapSupport);
@@ -1416,18 +1534,16 @@ export default function PatientScene({ controller, finaleController, chair }) {
     if (sheet && prescription.reach > 0 && !departing) {
       scratch.pole.set(-0.12, -1, 0.32);
       gripPrescription(sheet, rig.left, 1, scratch.pole, prescription.reach);
-      poseFingers(rig, 0, 0.57 * prescription.reach, true);
+      poseFingers(rig, 0, 0.32 * prescription.reach, true);
     }
     if (stage >= 0.935) {
       helper.visible = true;
       const approach = MathUtils.smoothstep(stage, 0.935, 0.997);
       const walk = delivery.walk;
       const arrival = walkPose(walk, scratch.path, scratch.tangent);
-      const heading = MathUtils.lerp(
-        arrival,
-        2.05,
-        MathUtils.smoothstep(walk, 0.96, 1),
-      );
+      const heading = arrival +
+        Math.atan2(Math.sin(2.05 - arrival), Math.cos(2.05 - arrival)) *
+        MathUtils.smoothstep(walk, 0.93, 1);
       const join = MathUtils.smoothstep(walk, 0, 0.12);
       helper.position.copy(scratch.path);
       helper.position.x += -0.11 * (1 - join);
@@ -1465,7 +1581,7 @@ export default function PatientScene({ controller, finaleController, chair }) {
           scratch,
           delivery.enter,
           delivery,
-          -0.15,
+          -0.42,
           -1.31,
           0.025,
           heading,
@@ -1475,19 +1591,21 @@ export default function PatientScene({ controller, finaleController, chair }) {
         MathUtils.smoothstep(travel, 0.417, 0.434) *
         (1 - MathUtils.smoothstep(travel, 0.587, 0.593));
       if (departing && sheet) {
-        const offer = MathUtils.smoothstep(travel, 0, 0.038);
-        const grasp = MathUtils.smoothstep(travel, 0.018, 0.06);
-        const release = MathUtils.smoothstep(travel, 0.062, 0.08);
-        const take = MathUtils.smoothstep(travel, 0.08, 0.115);
+        const offer = MathUtils.smoothstep(travel, 0, 0.032);
+        const grasp = MathUtils.smoothstep(travel, 0.008, 0.042);
+        const release = MathUtils.smoothstep(travel, 0.05, 0.071);
+        const take = MathUtils.smoothstep(travel, 0.066, 0.095);
         sheet.position.lerp(prescriptionHandoff, offer);
         sheet.quaternion.slerp(handoffOrientation, offer);
 
         // Both wrists share the same sheet pose during contact. The receiver moves
         // the sheet away only after the giver has let go.
         scratch.foot
-          .set(0.21, 1.02, 0.43)
+          .set(0.21, 1.02, 0.51)
           .applyAxisAngle(up, helper.rotation.y)
           .add(helper.position);
+        const stow = MathUtils.smoothstep(delivery.enter, 0.22, 0.62);
+        scratch.foot.lerp(scratch.hand.set(delivery.carX + 0.26, 0.78, delivery.carZ - 0.43), stow);
         sheet.position.lerp(scratch.foot, take);
         sheetPitch.setFromAxisAngle(sheetRight, 0.38 * take);
         sheetGripFrame
@@ -1504,9 +1622,10 @@ export default function PatientScene({ controller, finaleController, chair }) {
         );
         scratch.pole.set(-0.25, -1, 0.32);
         gripPrescription(sheet, rig.left, 1, scratch.pole, 1 - release);
-        poseFingers(rig, 0, 0.57 * (1 - release), true);
+        poseFingers(rig, 0, 0.32 * (1 - release), true);
         scratch.pole.set(-0.3, -1, -0.12);
-        gripPrescription(sheet, companionRig.left, -1, scratch.pole, grasp);
+        gripPrescription(sheet, companionRig.left, -1, scratch.pole,
+          grasp * (1 - MathUtils.smoothstep(delivery.enter, 0.62, 0.78)));
       }
       pullDoor(world, companionRig, scratch, contact, delivery.enter);
       gripSteering(
@@ -1598,6 +1717,7 @@ export default function PatientScene({ controller, finaleController, chair }) {
       </group>
       <group ref={prop} visible={false}>
         <primitive object={laptop.model} dispose={null} />
+        <LaptopDetails hinge={laptop.hinge} />
       </group>
       <LaptopDisplay hinge={laptop.hinge} controller={controller} />
     </>

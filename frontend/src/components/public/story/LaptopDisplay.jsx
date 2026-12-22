@@ -8,25 +8,24 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from "three";
-import { pages, screenFrame } from "./laptopTimeline";
-import targets from "./laptopTargets.json";
+import { screenFrame } from "./laptopTimeline";
 import {
   bookingProgress,
+  callTurn,
   joinStart,
   joinClick,
   sampleCall,
 } from "./consultationTimeline";
-import { drawDemoCall, drawJoin } from "./drawDemoCall";
+import { drawDemoCall, drawBooking } from "./drawDemoCall";
 import { earlierProgress, prescriptionFrame } from "./prescriptionTimeline";
 import { drawPrescription } from "./drawPrescription";
 import { preTravelProgress } from "./travelTimeline";
 import { previousJourney } from "./pharmacyTimeline";
 
-const urls = pages.map(({ name }) => `/assets/house/laptop-ui/${name}.webp`);
-urls.push(
+const urls = [
   "/assets/house/laptop-ui/doctor-0.webp",
   "/assets/house/laptop-ui/doctor-1.webp",
-);
+];
 
 function drawCursor(context, x, y, click) {
   if (click > 0) {
@@ -80,10 +79,14 @@ export default function LaptopDisplay({ hinge, controller }) {
       material,
       geometry,
       last: "",
+      motion: window.matchMedia("(prefers-reduced-motion: reduce)"),
+      timer: null,
+      started: null,
     };
   }, []);
   useEffect(
     () => () => {
+      clearTimeout(surface.timer);
       surface.texture.dispose();
       surface.material.dispose();
       surface.geometry.dispose();
@@ -92,11 +95,21 @@ export default function LaptopDisplay({ hinge, controller }) {
   );
 
   /* eslint-disable react-hooks/immutability -- Three.js texture updates are imperative. */
-  useFrame(() => {
+  useFrame(({ invalidate }) => {
     const stage = preTravelProgress(previousJourney(controller.progress));
     const progress = earlierProgress(stage);
     const prescription = prescriptionFrame(stage);
     const call = sampleCall(progress);
+    const active = call.phase === "active" && !prescription.phase;
+    clearTimeout(surface.timer);
+    if (active && !surface.motion.matches) {
+      surface.started ??= performance.now();
+      surface.timer = setTimeout(() => invalidate(), 95);
+    } else {
+      surface.started = null;
+    }
+    const seconds = surface.started === null ? 0 : (performance.now() - surface.started) / 1000;
+    const turn = callTurn(call.dialogue, seconds);
     const { index, cursor, click, power } = screenFrame(
       bookingProgress(progress),
     );
@@ -105,10 +118,10 @@ export default function LaptopDisplay({ hinge, controller }) {
       ? `${prescription.phase}:${Math.round(prescription.cursor * 160)}:${Math.round(prescription.printCursor * 160)}`
       : call.phase === "booking"
         ? `${index}:${Math.round(cursor * 160)}:${Math.round(click * 20)}:${progress >= joinStart}:${Math.round(call.join * 160)}:${Math.round(Math.max(0, 1 - Math.abs(progress - joinClick) / 0.005) * 20)}`
-        : `${call.phase}:${call.frame}`;
+        : `${call.phase}:${turn.frame}`;
     if (!power || surface.last === key) return;
     surface.last = key;
-    const { canvas, context } = surface;
+    const { context } = surface;
     if (prescription.phase) {
       drawPrescription(context, prescription);
       if (prescription.phase === "prescription") {
@@ -129,31 +142,20 @@ export default function LaptopDisplay({ hinge, controller }) {
     } else if (call.phase !== "booking") {
       drawDemoCall(
         context,
-        call,
-        frames[pages.length + Math.floor(call.frame / 18)],
+        { ...call, ...turn },
+        frames[Math.floor(turn.frame / 18)],
       );
     } else {
-      context.drawImage(frames[index], 0, 0, canvas.width, canvas.height);
+      drawBooking(context, index, progress >= joinStart);
       if (progress >= joinStart) {
-        drawJoin(context);
         drawCursor(
           context,
-          MathUtils.lerp(660, 480, call.join),
-          MathUtils.lerp(460, 442, call.join),
+          MathUtils.lerp(866, 782, call.join),
+          MathUtils.lerp(404, 515, call.join),
           1 - Math.min(1, Math.abs(progress - joinClick) / 0.005),
         );
-      } else {
-        const current = targets[pages[index].name];
-        if (current) {
-          const previous =
-            index > 0 ? targets[pages[index - 1].name] : [0.5, 0.54];
-          drawCursor(
-            context,
-            MathUtils.lerp(previous[0], current[0], cursor) * canvas.width,
-            MathUtils.lerp(previous[1], current[1], cursor) * canvas.height,
-            click,
-          );
-        }
+      } else if (cursor > 0) {
+        drawCursor(context, 866 - 84 * cursor, 404 + 111 * cursor, click);
       }
     }
     surface.texture.needsUpdate = true;

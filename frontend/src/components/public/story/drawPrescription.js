@@ -11,6 +11,26 @@ function text(ctx, message, x, y, size, color = "#162623", weight = 500) {
   ctx.fillText(message, x, y);
 }
 
+const pickup = "Collect the prescribed medicines at the pharmacy.";
+const demo = "Demo only · Not valid for dispensing";
+
+export function printedPrescription() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 720;
+  canvas.height = 1024;
+  const ctx = canvas.getContext("2d");
+  text(ctx, "Kaizen Care", 52, 104, 46, "#145548", 750);
+  text(ctx, "Demo prescription", 52, 208, 52, "#162623", 700);
+  text(ctx, "Dr. Asha Rao", 52, 282, 38);
+  text(ctx, "Demo Patient", 52, 348, 38);
+  box(ctx, 52, 410, 616, 5, "#145548");
+  text(ctx, "Pharmacy pickup", 52, 510, 40, "#145548", 700);
+  text(ctx, "Collect the prescribed medicines", 52, 587, 35);
+  text(ctx, "at the pharmacy.", 52, 642, 35);
+  text(ctx, demo, 52, 915, 31, "#145548", 700);
+  return canvas;
+}
+
 export function drawPrescription(ctx, { phase }) {
   box(ctx, -15, -15, 990, 654, "#eef5f3");
   text(ctx, "Kaizen Care", 36, 52, 32, "#162623", 750);
@@ -32,9 +52,9 @@ export function drawPrescription(ctx, { phase }) {
   text(ctx, "Digital prescription", 76, 164, 38, "#162623", 750);
   text(ctx, "Dr. Asha Rao  /  Demo Patient", 76, 220, 25, "#577877");
   box(ctx, 76, 251, 805, 2, "#dce9e4");
-  text(ctx, "Consultation summary", 76, 310, 25, "#145548", 700);
-  text(ctx, "No medication was prescribed.", 76, 354, 23);
-  text(ctx, "For demonstration only.", 76, 418, 22, "#577877");
+  text(ctx, "Pharmacy pickup", 76, 307, 34, "#145548", 700);
+  text(ctx, pickup, 76, 362, 31);
+  text(ctx, demo, 76, 430, 29, "#435e59");
   const downloaded = phase !== "prescription";
   box(ctx, 452, 513, 253, 57, downloaded ? "#d9eee5" : "#25836f");
   text(

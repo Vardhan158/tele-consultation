@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { useGLTF } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { refineStorySurface } from "./storySurfaces";
+import Garden from "./Garden";
 import { MathUtils } from "three";
 import { finaleProgress } from "./finaleProgress";
 import { sampleDoor } from "./cameraPath";
@@ -83,5 +84,10 @@ export default function HouseScene({ controller, finaleController }) {
 
   // useGLTF owns cached geometries/materials; route unmounts must not dispose
   // resources needed on return. Only the lightweight scene graph is cloned.
-  return <primitive object={house} dispose={null} />;
+  return (
+    <>
+      <primitive object={house} dispose={null} />
+      <Garden house={house} />
+    </>
+  );
 }
