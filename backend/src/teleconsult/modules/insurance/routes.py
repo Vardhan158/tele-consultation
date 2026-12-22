@@ -5915,7 +5915,22 @@ async def submit_claim_to_insurer(
             detail=f"Cannot submit claim with status '{current_status}'. Claim must be verified and marked 'Ready for Submission' by Clinic Admin first."
         )
 
-    # Reject empty or whitespace-only insurer claim reference
+    # 1. Mandatory document verification check (Requirement 1 & 3)
+    raw_docs = claim.get("documents") or []
+    unverified_mandatory = [
+        str(d.get("title") or d.get("category") or "Mandatory Document")
+        for d in raw_docs
+        if d.get("is_mandatory") is not False
+        and d.get("status", "Available") == "Available"
+        and str(d.get("verification_status") or "").lower() != "verified"
+    ]
+    if unverified_mandatory:
+        raise HTTPException(
+            status_code=422,
+            detail=f"All mandatory documents must be explicitly verified by Clinic Admin before submission to insurer. Unverified: {', '.join(unverified_mandatory)}"
+        )
+
+    # 2. Reject empty or whitespace-only insurer claim reference
     insurer_ref = payload.insurer_claim_reference.strip() if payload.insurer_claim_reference else ""
     if not insurer_ref or len(insurer_ref) < 2:
         raise HTTPException(
@@ -5923,13 +5938,26 @@ async def submit_claim_to_insurer(
             detail="Insurer claim reference number cannot be empty or whitespace-only (minimum 2 characters required)."
         )
 
-    # Validate active patient consent
+    # 3. Validate active patient consent matching current claim (Requirement 2 & 3)
     consent_status = claim.get("consent_status", "granted")
     patient_consented = claim.get("patient_consented", True)
+    consent_id = claim.get("consent_id")
+
+    if consent_id and consent_id != "N/A":
+        consent_record = await db["consents"].find_one({"id": consent_id, "tenant_id": principal.tenant_id})
+        if not consent_record:
+            consent_record = await _safe_find_one_fallback(
+                db,
+                "patient_consents",
+                {"id": consent_id, "tenant_id": principal.tenant_id},
+            )
+        if consent_record:
+            consent_status = consent_record.get("status", consent_status)
+
     if consent_status != "granted" or not patient_consented:
         raise HTTPException(
             status_code=403,
-            detail="Patient data sharing consent is not active or has been withdrawn. Transmission to insurer is forbidden without active patient consent."
+            detail="Patient data sharing consent is not active or has been withdrawn. Transmission to insurer is forbidden without active Granted patient consent."
         )
 
     now_iso = datetime.now(UTC).isoformat()
@@ -5953,8 +5981,12 @@ async def submit_claim_to_insurer(
     updated_timeline = list(claim.get("timeline") or [])
     updated_timeline.append(timeline_entry)
 
-    await db["insurance_claims"].update_one(
-        {"id": claim["id"]},
+    # 4. Atomic status transition to prevent race conditions & duplicate submission/notifications (Requirement 4)
+    res = await db["insurance_claims"].find_one_and_update(
+        {
+            "id": claim["id"],
+            "status": {"$in": ["ready_for_submission", "verified_pending_submission", "verified", "additional_documents_required"]},
+        },
         {
             "$set": {
                 "status": new_status,
@@ -5967,8 +5999,14 @@ async def submit_claim_to_insurer(
                 "timeline": updated_timeline,
                 "updated_at": now_iso,
             }
-        }
+        },
     )
+
+    if res is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Claim has already been submitted to insurer or status transitioned concurrently. Duplicate submission is prohibited."
+        )
 
     # Notify patient
     await notify_patient_claim_submitted_to_insurer(

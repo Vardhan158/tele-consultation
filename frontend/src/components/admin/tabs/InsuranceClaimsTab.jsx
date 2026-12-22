@@ -65,11 +65,18 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   );
   const isConsentActive = Boolean(
     docPackage &&
-      docPackage.consent_status !== "withdrawn" &&
+      docPackage.consent_status === "granted" &&
       docPackage.patient_consented !== false,
+  );
+  const unverifiedMandatoryDocs = (docPackage?.documents || []).filter(
+    (d) =>
+      d.is_mandatory !== false &&
+      d.status === "Available" &&
+      String(d.verification_status).toLowerCase() !== "verified",
   );
   const isMandatoryVerified = Boolean(
     docPackage &&
+      unverifiedMandatoryDocs.length === 0 &&
       (docPackage.missing_mandatory_count === 0 ||
         docPackage.mandatory_complete !== false),
   );

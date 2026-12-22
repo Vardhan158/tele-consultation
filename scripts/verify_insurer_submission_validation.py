@@ -1,4 +1,4 @@
-"""Verification script for Insurer Submission Modal Validation, Whitespace Rejection, and Consent Enforcement."""
+"""Verification script for Insurer Submission Modal Validation, Unverified Mandatory Docs Rejection, Consent Enforcement, and Concurrency Locks."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -27,6 +27,7 @@ async def main():
     apt_id = f"apt-sub-{sfx}"
     claim_id = f"claim-sub-{sfx}"
     claim_no_consent_id = f"claim-noconsent-{sfx}"
+    claim_unverified_docs_id = f"claim-unverif-{sfx}"
     sess_admin = f"sess-admin-sub-{sfx}"
 
     # Seed Admin and Patient Users
@@ -38,14 +39,24 @@ async def main():
         "id": sess_admin, "tenant_id": tenant_id, "user_id": admin_id, "token_hash": token_hash(sess_admin), "created_at": now, "expires_at": now + timedelta(hours=2), "last_seen_at": now
     })
 
-    # Seed Claim 1 (Ready for Submission, Consent Active)
+    # Seed Claim 1 (Ready for Submission, Consent Active, Documents Verified)
     await db["insurance_claims"].insert_one({
-        "id": claim_id, "claim_reference": f"KC-CLM-SUB-{sfx.upper()}", "appointment_id": apt_id, "tenant_id": tenant_id, "patient_id": pat_id, "user_id": pat_id, "provider_name": "Star Health", "patient_consented": True, "consent_status": "granted", "status": "ready_for_submission", "status_label": "Ready for Submission", "created_at": now.isoformat()
+        "id": claim_id, "claim_reference": f"KC-CLM-SUB-{sfx.upper()}", "appointment_id": apt_id, "tenant_id": tenant_id, "patient_id": pat_id, "user_id": pat_id, "provider_name": "Star Health", "patient_consented": True, "consent_status": "granted", "status": "ready_for_submission", "status_label": "Ready for Submission", "documents": [
+            {"id": "doc-sum-1", "category": "consultation_summary", "title": "Finalized Consultation Summary", "status": "Available", "is_mandatory": True, "verification_status": "verified"},
+            {"id": "doc-inv-1", "category": "consultation_invoice", "title": "Itemized Tax Invoice", "status": "Available", "is_mandatory": True, "verification_status": "verified"},
+        ], "created_at": now.isoformat()
     })
 
     # Seed Claim 2 (Ready for Submission, Consent Withdrawn)
     await db["insurance_claims"].insert_one({
-        "id": claim_no_consent_id, "claim_reference": f"KC-CLM-NOCONSENT-{sfx.upper()}", "appointment_id": apt_id, "tenant_id": tenant_id, "patient_id": pat_id, "user_id": pat_id, "provider_name": "Star Health", "patient_consented": False, "consent_status": "withdrawn", "status": "ready_for_submission", "status_label": "Ready for Submission", "created_at": now.isoformat()
+        "id": claim_no_consent_id, "claim_reference": f"KC-CLM-NOCONSENT-{sfx.upper()}", "appointment_id": apt_id, "tenant_id": tenant_id, "patient_id": pat_id, "user_id": pat_id, "provider_name": "Star Health", "patient_consented": False, "consent_status": "withdrawn", "status": "ready_for_submission", "status_label": "Ready for Submission", "documents": [], "created_at": now.isoformat()
+    })
+
+    # Seed Claim 3 (Ready for Submission, Consent Active, Unverified Mandatory Document)
+    await db["insurance_claims"].insert_one({
+        "id": claim_unverified_docs_id, "claim_reference": f"KC-CLM-UNVERIF-{sfx.upper()}", "appointment_id": apt_id, "tenant_id": tenant_id, "patient_id": pat_id, "user_id": pat_id, "provider_name": "Star Health", "patient_consented": True, "consent_status": "granted", "status": "ready_for_submission", "status_label": "Ready for Submission", "documents": [
+            {"id": "doc-sum-unverif", "category": "consultation_summary", "title": "Finalized Consultation Summary", "status": "Available", "is_mandatory": True, "verification_status": "pending"},
+        ], "created_at": now.isoformat()
     })
 
     transport = ASGITransport(app=app)
@@ -62,26 +73,31 @@ async def main():
         print(f"Test 2: Whitespace-only Reference Rejection Status: {res_space.status_code}")
         assert res_space.status_code == 422, res_space.text
 
-        # Test 3: Submission without Patient Consent -> MUST REJECT 403
+        # Test 3: Submission without Active Patient Consent -> MUST REJECT 403
         res_nocons = await client.post(f"/api/v1/clinic-admin/insurance/claims/{claim_no_consent_id}/submit-to-insurer", json={"insurer_claim_reference": "STAR-ACK-100", "submission_method": "portal"})
         print(f"Test 3: Missing Consent Rejection Status: {res_nocons.status_code}")
         assert res_nocons.status_code == 403, res_nocons.text
 
-        # Test 4: Valid Submission with Real Insurer Reference -> MUST PASS 200
+        # Test 4: Submission with Unverified Mandatory Document -> MUST REJECT 422
+        res_unverif = await client.post(f"/api/v1/clinic-admin/insurance/claims/{claim_unverified_docs_id}/submit-to-insurer", json={"insurer_claim_reference": "STAR-ACK-200", "submission_method": "portal"})
+        print(f"Test 4: Unverified Mandatory Document Rejection Status: {res_unverif.status_code}")
+        assert res_unverif.status_code == 422, res_unverif.text
+
+        # Test 5: Valid Submission with Real Insurer Reference -> MUST PASS 200
         res_valid = await client.post(f"/api/v1/clinic-admin/insurance/claims/{claim_id}/submit-to-insurer", json={"insurer_claim_reference": f"STAR-CLM-{sfx.upper()}", "submission_method": "portal"})
-        print(f"Test 4: Valid Insurer Submission Status: {res_valid.status_code}")
+        print(f"Test 5: Valid Insurer Submission Status: {res_valid.status_code}")
         assert res_valid.status_code == 200, res_valid.text
         assert res_valid.json()["status"] == "submitted_to_insurer"
 
-        # Test 5: Duplicate Submission Protection -> MUST REJECT 400
+        # Test 6: Duplicate Submission Protection -> MUST REJECT 400
         res_dup = await client.post(f"/api/v1/clinic-admin/insurance/claims/{claim_id}/submit-to-insurer", json={"insurer_claim_reference": f"STAR-CLM-{sfx.upper()}", "submission_method": "portal"})
-        print(f"Test 5: Duplicate Submission Rejection Status: {res_dup.status_code}")
+        print(f"Test 6: Duplicate Submission Rejection Status: {res_dup.status_code}")
         assert res_dup.status_code == 400, res_dup.text
 
     # Cleanup
     await db["users"].delete_many({"tenant_id": tenant_id, "id": {"$in": [admin_id, pat_id]}})
     await db["user_sessions"].delete_one({"tenant_id": tenant_id, "id": sess_admin})
-    await db["insurance_claims"].delete_many({"tenant_id": tenant_id, "id": {"$in": [claim_id, claim_no_consent_id]}})
+    await db["insurance_claims"].delete_many({"tenant_id": tenant_id, "id": {"$in": [claim_id, claim_no_consent_id, claim_unverified_docs_id]}})
 
     print("\nALL INSURER SUBMISSION MODAL VALIDATION TESTS PASSED 100%!")
 
