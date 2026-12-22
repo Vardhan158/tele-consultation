@@ -59,6 +59,8 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     notes: "",
   });
 
+  const [submittingToInsurer, setSubmittingToInsurer] = useState(false);
+
   const isRefValid = Boolean(
     submitForm.insurer_claim_reference &&
       submitForm.insurer_claim_reference.trim().length >= 2,
@@ -85,7 +87,6 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     isConsentActive &&
     isMandatoryVerified &&
     !submittingToInsurer;
-  const [submittingToInsurer, setSubmittingToInsurer] = useState(false);
 
   // Insurer Status Update Modal State (Checkpoint 9)
   const [statusModalClaim, setStatusModalClaim] = useState(null);
