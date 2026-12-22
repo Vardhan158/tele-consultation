@@ -5428,6 +5428,12 @@ async def _serve_clinic_admin_claim_document(
             consent_status = consent_record.get("status", consent_status)
 
     if consent_status != "granted" or not patient_consented:
+        if claim.get("consent_status") != consent_status:
+            # Self-heal desynchronized claim consent status in database
+            await db["insurance_claims"].update_one(
+                {"id": claim["id"]},
+                {"$set": {"consent_status": consent_status, "patient_consented": False, "updated_at": datetime.now(UTC).isoformat()}}
+            )
         raise HTTPException(
             status_code=403,
             detail="Patient data sharing consent is not active or has been withdrawn. Document access is denied.",
