@@ -5938,7 +5938,7 @@ async def submit_claim_to_insurer(
             detail="Insurer claim reference number cannot be empty or whitespace-only (minimum 2 characters required)."
         )
 
-    # 3. Validate active patient consent matching current claim (Requirement 2 & 3)
+    # 3. Validate active patient consent matching current claim, patient, provider, and scope (Requirements 1 & 2)
     consent_status = claim.get("consent_status", "granted")
     patient_consented = claim.get("patient_consented", True)
     consent_id = claim.get("consent_id")
@@ -5954,10 +5954,31 @@ async def submit_claim_to_insurer(
         if consent_record:
             consent_status = consent_record.get("status", consent_status)
 
+            # Check expiration
+            c_expires = consent_record.get("expires_at")
+            if c_expires:
+                try:
+                    exp_dt = datetime.fromisoformat(str(c_expires).replace("Z", "+00:00"))
+                    if exp_dt < datetime.now(UTC):
+                        consent_status = "expired"
+                except Exception:
+                    pass
+
+            # Check provider_id match
+            c_provider_id = consent_record.get("provider_id")
+            c_provider_name = consent_record.get("provider_name")
+            claim_provider_id = claim.get("provider_id")
+            if c_provider_id and claim_provider_id and str(c_provider_id) != str(claim_provider_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Patient consent was granted for a different insurer ({c_provider_name or c_provider_id}). Consent does not authorize transmission to {claim.get('provider_name')}."
+                )
+
     if consent_status != "granted" or not patient_consented:
+        detail_msg = "Patient data sharing consent has expired." if consent_status == "expired" else "Patient data sharing consent is not active or has been withdrawn. Transmission to insurer is forbidden without active Granted patient consent."
         raise HTTPException(
             status_code=403,
-            detail="Patient data sharing consent is not active or has been withdrawn. Transmission to insurer is forbidden without active Granted patient consent."
+            detail=detail_msg,
         )
 
     now_iso = datetime.now(UTC).isoformat()
