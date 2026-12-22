@@ -6023,6 +6023,12 @@ async def submit_claim_to_insurer(
                 )
 
     if consent_status != "granted" or not patient_consented:
+        if claim.get("consent_status") != consent_status:
+            # Self-heal desynchronized claim consent status in database
+            await db["insurance_claims"].update_one(
+                {"id": claim["id"]},
+                {"$set": {"consent_status": consent_status, "patient_consented": False, "updated_at": datetime.now(UTC).isoformat()}}
+            )
         detail_msg = "Patient data sharing consent has expired." if consent_status == "expired" else "Patient data sharing consent is not active or has been withdrawn. Transmission to insurer is forbidden without active Granted patient consent."
         raise HTTPException(
             status_code=403,
