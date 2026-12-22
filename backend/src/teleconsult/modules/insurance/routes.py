@@ -1863,6 +1863,84 @@ def _generate_receipt_pdf(
     return buf.getvalue()
 
 
+def _generate_summary_pdf(
+    summary_id: str,
+    summary_date: str,
+    display_id: str,
+    patient_name: str,
+    patient_id: str,
+    doctor_name: str,
+    specialty: str,
+    clinical_notes: str,
+) -> bytes:
+    import io
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    width, height = letter
+
+    c.setFillColor(colors.HexColor("#185A4D"))
+    c.rect(0, height - 75, width, 75, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(40, height - 35, "KAIZEN CARE TELEHEALTH PLATFORM")
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 52, "Clinical Consultation Encounter Summary · Signed Record")
+
+    c.setFillColor(colors.black)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(40, height - 100, f"Summary ID: {summary_id}")
+    c.drawString(width - 200, height - 100, f"Date: {_date_prefix(summary_date)}")
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 115, f"Encounter Ref: {display_id}")
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.8)
+    c.line(40, height - 125, width - 40, height - 125)
+
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(40, height - 145, "PATIENT INFORMATION")
+    c.drawString(width / 2 + 10, height - 145, "ATTENDING CLINICIAN")
+
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 160, f"Name: {patient_name}")
+    c.drawString(40, height - 175, f"Patient ID: {patient_id}")
+
+    c.drawString(width / 2 + 10, height - 160, f"Doctor: {doctor_name}")
+    c.drawString(width / 2 + 10, height - 175, f"Specialty: {specialty}")
+
+    y = height - 210
+    c.setFont("Helvetica-Bold", 11)
+    c.setFillColor(colors.HexColor("#185A4D"))
+    c.drawString(40, y, "CLINICAL FINDINGS & ENCOUNTER NOTES")
+    y -= 15
+
+    c.setFont("Helvetica", 9)
+    c.setFillColor(colors.black)
+    notes_text = clinical_notes or "Encounter completed. Clinical notes finalized in EHR."
+    for line in notes_text.split("\n"):
+        if y < 70:
+            c.showPage()
+            y = height - 60
+            c.setFont("Helvetica", 9)
+        c.drawString(40, y, line[:95])
+        y -= 14
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.line(40, 45, width - 40, 45)
+    c.setFillColor(colors.HexColor("#577877"))
+    c.setFont("Helvetica", 8)
+    c.drawString(40, 30, "Kaizen Care Telehealth Platform · Signed Encounter Summary")
+    c.drawRightString(width - 40, 30, "Page 1 of 1")
+
+    c.save()
+    return buf.getvalue()
+
+
 def _generate_patient_profile_pdf(
     patient_name: str,
     patient_id: str,
@@ -5594,52 +5672,45 @@ async def _serve_clinic_admin_claim_document(
         if not sum_doc:
             raise HTTPException(status_code=404, detail="Consultation summary document not found")
 
-        raw_content = sum_doc.get("content") or sum_doc.get("content_reference") or ""
+        raw_content = sum_doc.get("content") or sum_doc.get("clinical_notes") or sum_doc.get("content_reference") or ""
         if isinstance(raw_content, str) and raw_content.startswith("enc:v1:"):
             raw_content = decrypt_clinical_text(raw_content)
 
-        filename = doc_entry.get("file_name") or f"Consultation-Summary-{display_id}.txt"
-        summary_body = (
-            f"KAIZEN CARE TELEHEALTH CLINIC — CONSULTATION SUMMARY\n"
-            f"================================================================\n"
-            f"Summary ID:     {sum_doc.get('id') or document_id}\n"
-            f"Encounter Ref:  {display_id}\n"
-            f"Patient:        {p_name}\n"
-            f"Clinician:      {doctor_name} ({specialty})\n"
-            f"Finalized At:   {_as_iso_str(sum_doc.get('released_at') or sum_doc.get('created_at')) or 'N/A'}\n"
-            f"================================================================\n\n"
-            f"{raw_content}\n"
-        )
+        filename = f"ClinicalSummary-{display_id}.pdf"
         await _record_doc_audit(filename)
-        return PlainTextResponse(
-            summary_body,
-            media_type="text/plain",
+
+        pdf_bytes = _generate_summary_pdf(
+            summary_id=str(sum_doc.get("id") or document_id),
+            summary_date=_as_iso_str(sum_doc.get("released_at") or sum_doc.get("created_at")) or consult_date,
+            display_id=display_id,
+            patient_name=p_name,
+            patient_id=p_id,
+            doctor_name=doctor_name,
+            specialty=specialty,
+            clinical_notes=raw_content,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
             headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
         )
 
     # 6. Patient Demographic & Identity Record
     if category == "patient_profile":
-        filename = f"Patient-Profile-{display_id}.txt"
-        p_gender = str(patient_doc.get("gender") or "N/A")
-        p_dob = _as_iso_str(patient_doc.get("dob") or patient_doc.get("date_of_birth")) or "N/A"
-        profile_body = (
-            f"KAIZEN CARE TELEHEALTH CLINIC — VERIFIED PATIENT PROFILE\n"
-            f"================================================================\n"
-            f"Claim Reference:  {claim_ref}\n"
-            f"Encounter Ref:    {display_id}\n"
-            f"Patient Name:     {p_name}\n"
-            f"Patient ID:       {p_id}\n"
-            f"Phone:            {p_phone}\n"
-            f"Email:            {p_email}\n"
-            f"Gender:           {p_gender}\n"
-            f"Date of Birth:    {p_dob}\n"
-            f"Consent ID:       {claim.get('consent_id', 'N/A')} (v{claim.get('consent_version', '1.0')})\n"
-            f"================================================================\n"
-        )
+        filename = f"PatientProfile-{display_id}.pdf"
         await _record_doc_audit(filename)
-        return PlainTextResponse(
-            profile_body,
-            media_type="text/plain",
+
+        pdf_bytes = _generate_patient_profile_pdf(
+            patient_name=p_name,
+            patient_id=p_id,
+            email=p_email,
+            phone=p_phone,
+            display_id=display_id,
+            verification_date=consult_date,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
             headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
         )
 
@@ -5653,25 +5724,22 @@ async def _serve_clinic_admin_claim_document(
         masked_num = claim.get("policy_number_masked") or mask_policy_number(
             (policy or {}).get("policy_number") or ""
         )
-        filename = f"Insurance-Policy-{display_id}.txt"
-        policy_body = (
-            f"KAIZEN CARE TELEHEALTH CLINIC — VERIFIED POLICY SUMMARY\n"
-            f"================================================================\n"
-            f"Claim Reference:  {claim_ref}\n"
-            f"Provider:         {claim.get('provider_name') or (policy or {}).get('provider_name') or 'N/A'}\n"
-            f"Policy Number:    {masked_num}\n"
-            f"Policyholder:     {claim.get('policy_holder_name') or (policy or {}).get('policy_holder_name') or p_name}\n"
-            f"Relationship:     {claim.get('relationship') or (policy or {}).get('relationship') or 'Self'}\n"
-            f"Member ID:        {claim.get('member_id') or (policy or {}).get('member_id') or 'N/A'}\n"
-            f"Insurance Type:   {(policy or {}).get('insurance_type') or 'Individual'}\n"
-            f"Coverage Window:  {_date_prefix((policy or {}).get('start_date'), 'N/A')} to {_date_prefix((policy or {}).get('expiry_date'), 'N/A')}\n"
-            f"Policy Status:    {(policy or {}).get('status') or 'Active'}\n"
-            f"================================================================\n"
-        )
+        filename = f"PolicySummary-{display_id}.pdf"
         await _record_doc_audit(filename)
-        return PlainTextResponse(
-            policy_body,
-            media_type="text/plain",
+
+        pdf_bytes = _generate_policy_summary_pdf(
+            provider_name=str(claim.get("provider_name") or (policy or {}).get("provider_name") or "Insurance Carrier"),
+            policy_number=masked_num,
+            policyholder_name=str(claim.get("policy_holder_name") or (policy or {}).get("policy_holder_name") or p_name),
+            relationship=str(claim.get("relationship") or (policy or {}).get("relationship") or "Self"),
+            insurance_type=str((policy or {}).get("insurance_type") or "Individual"),
+            start_date=str((policy or {}).get("start_date") or "2026-01-01"),
+            expiry_date=str((policy or {}).get("expiry_date") or "2027-12-31"),
+            display_id=display_id,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
             headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
         )
 
