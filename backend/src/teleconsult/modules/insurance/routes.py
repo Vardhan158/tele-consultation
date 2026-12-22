@@ -2351,7 +2351,7 @@ async def get_appointment_claim_dossier(
         "mandatory_complete": mandatory_complete,
         "missing_mandatory_count": len(missing_mandatory),
         "missing_mandatory_titles": missing_mandatory,
-        "total_documents_collected": len(all_docs),
+        "total_documents_collected": len([doc for doc in all_docs if doc.status == "Available"]),
         "dossier_ready": mandatory_complete,
     }
 

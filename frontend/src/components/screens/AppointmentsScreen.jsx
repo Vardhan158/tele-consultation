@@ -4089,45 +4089,67 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 </div>
               ) : consentLegalDoc ? (
                 <div className="space-y-4">
-                  {/* Summary Statement */}
-                  <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#25836F]/20 text-[11px] text-[#185A4D] leading-relaxed">
-                    <p className="font-semibold mb-1">
-                      Standard Patient Authorization:
-                    </p>
-                    <p className="italic">
-                      {consentLegalDoc.standard_consent_statement}
-                    </p>
+                  {/* Title & Version Header */}
+                  <div className="p-3.5 rounded-xl bg-[#F0F5F7] border border-[#25836F]/20 space-y-1">
+                    <h4 className="font-bold text-sm text-[#185A4D]">
+                      {consentLegalDoc.title}
+                    </h4>
+                    <div className="flex items-center gap-3 text-[11px] text-[#577877]">
+                      <span>Version {consentLegalDoc.version}</span>
+                      <span>&bull;</span>
+                      <span>Effective Date: {consentLegalDoc.effective_date}</span>
+                    </div>
                   </div>
+
+                  {/* Purpose */}
+                  {consentLegalDoc.purpose && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 text-amber-900 text-xs space-y-1">
+                      <span className="font-bold block text-[#185A4D]">
+                        Purpose of Data Disclosure:
+                      </span>
+                      <p className="text-[11px] text-amber-800 leading-relaxed">
+                        {consentLegalDoc.purpose}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Standard Consent Statement */}
+                  {(consentLegalDoc.consent_text || consentLegalDoc.standard_consent_statement) && (
+                    <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-emerald-900 text-xs space-y-1">
+                      <span className="font-bold block text-emerald-950">
+                        Standard Patient Authorization Declaration:
+                      </span>
+                      <p className="text-[11px] text-emerald-800 italic leading-relaxed">
+                        &ldquo;{consentLegalDoc.consent_text || consentLegalDoc.standard_consent_statement}&rdquo;
+                      </p>
+                    </div>
+                  )}
 
                   {/* Sections */}
                   <div className="space-y-3">
-                    {consentLegalDoc.sections?.map((section) => (
+                    {consentLegalDoc.sections?.map((section, idx) => (
                       <div
-                        key={section.section_number}
-                        className="p-3.5 rounded-xl border border-zinc-200 bg-white space-y-1"
+                        key={idx}
+                        className="p-3.5 rounded-xl border border-zinc-200 bg-white space-y-1 shadow-2xs"
                       >
-                        <h5 className="font-bold text-xs text-[#185A4D] flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-[#F0F5F7] text-[#185A4D] text-[10px] flex items-center justify-center font-mono">
-                            {section.section_number}
+                        <h5 className="font-bold text-xs text-[#185A4D] flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-[#F0F5F7] text-[#185A4D] text-[10px] flex items-center justify-center font-mono shrink-0">
+                            {idx + 1}
                           </span>
-                          {section.title}
+                          <span>{section.heading || section.title}</span>
                         </h5>
-                        <p className="text-[11px] text-zinc-600 leading-relaxed pl-6.5">
-                          {section.content}
+                        <p className="text-[11px] text-zinc-600 leading-relaxed pl-7">
+                          {section.body || section.content}
                         </p>
                       </div>
                     ))}
                   </div>
 
-                  {/* Statutory & Privacy Notice */}
+                  {/* Privacy & Regulatory Notice */}
                   <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-[10px] text-zinc-500 space-y-1">
                     <p>
-                      <strong>Tenant Isolation: </strong>
-                      {consentLegalDoc.tenant_isolation_notice}
-                    </p>
-                    <p>
-                      <strong>Statutory Compliance: </strong>
-                      {consentLegalDoc.statutory_notice}
+                      <strong>Privacy &amp; Telehealth Policy: </strong>
+                      Kaizen Care encrypts clinical records and enforces strict appointment-level data isolation. Data transmission to third-party insurers occurs only after explicit patient consent.
                     </p>
                   </div>
                 </div>
