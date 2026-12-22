@@ -6003,6 +6003,15 @@ async def submit_claim_to_insurer(
                     detail=f"Patient consent was granted for a different insurer ({c_provider_name or c_provider_id}). Consent does not authorize transmission to {claim.get('provider_name')}."
                 )
 
+            # Check consent version match
+            c_version = str(consent_record.get("consent_version") or "1.0")
+            claim_version = str(claim.get("consent_version") or CLAIM_CONSENT_VERSION)
+            if c_version != claim_version:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Patient consent version mismatch (Consent v{c_version} vs Claim v{claim_version}). Consent renewal is required."
+                )
+
             # Check authorized document scope footprint match
             available_doc_ids = [str(d.get("id")) for d in (claim.get("documents") or []) if d.get("status") == "Available"]
             current_footprint = _compute_consent_footprint(claim.get("provider_id"), available_doc_ids)
