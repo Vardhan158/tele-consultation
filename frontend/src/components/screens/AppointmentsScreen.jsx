@@ -27,6 +27,10 @@ const loadRazorpayScript = () => {
   });
 };
 
+function strVal(v) {
+  return typeof v === "string" ? v : v ? String(v) : "";
+}
+
 function formatDbAppointment(apt) {
   if (!apt) return null;
   const startDate = apt.starts_at ? new Date(apt.starts_at) : new Date();
@@ -191,10 +195,6 @@ function formatDbAppointment(apt) {
     starts_at: apt.starts_at,
     ends_at: apt.ends_at,
   };
-}
-
-function strVal(v) {
-  return typeof v === "string" ? v : v ? String(v) : "";
 }
 
 export default function AppointmentsScreen({ onNavigate, navParams }) {
