@@ -6030,10 +6030,12 @@ async def submit_claim_to_insurer(
     updated_timeline = list(claim.get("timeline") or [])
     updated_timeline.append(timeline_entry)
 
-    # 4. Atomic status transition to prevent race conditions & duplicate submission/notifications (Requirement 4)
+    # 4. Shared atomic status transition enforcing active consent at exact time of update (Requirement 2 & 4)
     res = await db["insurance_claims"].find_one_and_update(
         {
             "id": claim["id"],
+            "consent_status": "granted",
+            "patient_consented": True,
             "status": {"$in": ["ready_for_submission", "verified_pending_submission", "verified", "additional_documents_required"]},
         },
         {
@@ -6052,6 +6054,12 @@ async def submit_claim_to_insurer(
     )
 
     if res is None:
+        current_claim = await db["insurance_claims"].find_one({"id": claim["id"]})
+        if current_claim and (current_claim.get("consent_status") == "withdrawn" or not current_claim.get("patient_consented")):
+            raise HTTPException(
+                status_code=403,
+                detail="Patient data sharing consent is not active or has been withdrawn. Transmission to insurer is forbidden."
+            )
         raise HTTPException(
             status_code=400,
             detail="Claim has already been submitted to insurer or status transitioned concurrently. Duplicate submission is prohibited."
