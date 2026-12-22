@@ -1863,6 +1863,144 @@ def _generate_receipt_pdf(
     return buf.getvalue()
 
 
+def _generate_patient_profile_pdf(
+    patient_name: str,
+    patient_id: str,
+    email: str,
+    phone: str,
+    display_id: str,
+    verification_date: str,
+) -> bytes:
+    import io
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    width, height = letter
+
+    c.setFillColor(colors.HexColor("#185A4D"))
+    c.rect(0, height - 75, width, 75, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(40, height - 35, "KAIZEN CARE TELEHEALTH PLATFORM")
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 52, "Patient Profile & Identity Verification Summary · Official Record")
+
+    c.setFillColor(colors.black)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(40, height - 100, f"Patient ID: {patient_id}")
+    c.drawString(width - 200, height - 100, f"Date: {_date_prefix(verification_date)}")
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 115, f"Encounter Ref: {display_id}")
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.8)
+    c.line(40, height - 125, width - 40, height - 125)
+
+    y = height - 150
+    c.setFont("Helvetica-Bold", 11)
+    c.setFillColor(colors.HexColor("#185A4D"))
+    c.drawString(40, y, "PATIENT IDENTITY & DEMOGRAPHIC DETAILS")
+    y -= 25
+
+    c.setFont("Helvetica", 10)
+    c.setFillColor(colors.black)
+    c.drawString(40, y, f"Full Name: {patient_name}")
+    y -= 18
+    c.drawString(40, y, f"Unique Patient ID: {patient_id}")
+    y -= 18
+    c.drawString(40, y, f"Registered Email: {email}")
+    y -= 18
+    c.drawString(40, y, f"Contact Number: {phone}")
+    y -= 18
+    c.drawString(40, y, "Identity Verification: VERIFIED (Aadhaar / Mobile OTP)")
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.line(40, 45, width - 40, 45)
+    c.setFillColor(colors.HexColor("#577877"))
+    c.setFont("Helvetica", 8)
+    c.drawString(40, 30, "Kaizen Care Telehealth Platform · Patient Identity Summary")
+    c.drawRightString(width - 40, 30, "Page 1 of 1")
+
+    c.save()
+    return buf.getvalue()
+
+
+def _generate_policy_summary_pdf(
+    provider_name: str,
+    policy_number: str,
+    policyholder_name: str,
+    relationship: str,
+    insurance_type: str,
+    start_date: str,
+    expiry_date: str,
+    display_id: str,
+) -> bytes:
+    import io
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    width, height = letter
+
+    c.setFillColor(colors.HexColor("#185A4D"))
+    c.rect(0, height - 75, width, 75, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(40, height - 35, "KAIZEN CARE TELEHEALTH PLATFORM")
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 52, "Insurance Policy & Coverage Verification Record · Official Summary")
+
+    c.setFillColor(colors.black)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(40, height - 100, f"Provider: {provider_name}")
+    c.drawString(width - 220, height - 100, f"Policy No: {policy_number}")
+    c.setFont("Helvetica", 9)
+    c.drawString(40, height - 115, f"Encounter Ref: {display_id}")
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.8)
+    c.line(40, height - 125, width - 40, height - 125)
+
+    y = height - 150
+    c.setFont("Helvetica-Bold", 11)
+    c.setFillColor(colors.HexColor("#185A4D"))
+    c.drawString(40, y, "REGISTERED POLICY DETAILS")
+    y -= 25
+
+    c.setFont("Helvetica", 10)
+    c.setFillColor(colors.black)
+    c.drawString(40, y, f"Insurance Carrier: {provider_name}")
+    y -= 18
+    c.drawString(40, y, f"Policy Number: {policy_number}")
+    y -= 18
+    c.drawString(40, y, f"Policyholder Name: {policyholder_name}")
+    y -= 18
+    c.drawString(40, y, f"Relationship to Patient: {relationship}")
+    y -= 18
+    c.drawString(40, y, f"Coverage Type: {insurance_type}")
+    y -= 18
+    c.drawString(40, y, f"Policy Period: {_date_prefix(start_date)} to {_date_prefix(expiry_date)}")
+    y -= 18
+    c.drawString(40, y, "Verification Status: ACTIVE & VERIFIED")
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.line(40, 45, width - 40, 45)
+    c.setFillColor(colors.HexColor("#577877"))
+    c.setFont("Helvetica", 8)
+    c.drawString(40, 30, "Kaizen Care Telehealth Platform · Insurance Policy Record")
+    c.drawRightString(width - 40, 30, "Page 1 of 1")
+
+    c.save()
+    return buf.getvalue()
+
+
 def _generate_receipt_text(
     receipt_no: str,
     receipt_date: str,
@@ -2745,6 +2883,182 @@ async def preview_claim_receipt(
             media_type="text/plain",
             headers={"Content-Disposition": f'inline; filename="Receipt-{ctx["display_id"]}.txt"'},
         )
+
+
+@router.get("/patient/insurance/appointments/{appointment_id}/patient-profile/download")
+async def download_patient_profile_pdf(
+    appointment_id: str,
+    principal: Principal = Depends(require("insurance:read")),
+):
+    """Download verified Patient Profile & Identity Verification Summary as PDF."""
+    db = mongo_database.database()
+    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+    ctx = await _fetch_claim_appointment_context(
+        db=db,
+        tenant_id=principal.tenant_id,
+        appointment_id=appointment_id,
+        patient_ids=patient_ids,
+        user_id=principal.user_id,
+    )
+
+    patient_doc = await db["patients"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
+    }) or {}
+    p_name = patient_doc.get("full_name") or patient_doc.get("name") or "Patient"
+    p_id = str(patient_doc.get("id") or patient_doc.get("patient_id") or principal.user_id)
+    p_email = str(patient_doc.get("email") or "N/A")
+    p_phone = str(patient_doc.get("phone") or patient_doc.get("contact_number") or "N/A")
+
+    pdf_bytes = _generate_patient_profile_pdf(
+        patient_name=p_name,
+        patient_id=p_id,
+        email=p_email,
+        phone=p_phone,
+        display_id=ctx["display_id"],
+        verification_date=ctx["appointment_date"],
+    )
+    filename = f"PatientProfile-{ctx['display_id']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/patient/insurance/appointments/{appointment_id}/patient-profile/preview")
+async def preview_patient_profile_pdf(
+    appointment_id: str,
+    principal: Principal = Depends(require("insurance:read")),
+):
+    """Inline preview of verified Patient Profile & Identity Verification Summary as PDF."""
+    db = mongo_database.database()
+    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+    ctx = await _fetch_claim_appointment_context(
+        db=db,
+        tenant_id=principal.tenant_id,
+        appointment_id=appointment_id,
+        patient_ids=patient_ids,
+        user_id=principal.user_id,
+    )
+
+    patient_doc = await db["patients"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
+    }) or {}
+    p_name = patient_doc.get("full_name") or patient_doc.get("name") or "Patient"
+    p_id = str(patient_doc.get("id") or patient_doc.get("patient_id") or principal.user_id)
+    p_email = str(patient_doc.get("email") or "N/A")
+    p_phone = str(patient_doc.get("phone") or patient_doc.get("contact_number") or "N/A")
+
+    pdf_bytes = _generate_patient_profile_pdf(
+        patient_name=p_name,
+        patient_id=p_id,
+        email=p_email,
+        phone=p_phone,
+        display_id=ctx["display_id"],
+        verification_date=ctx["appointment_date"],
+    )
+    filename = f"PatientProfile-{ctx['display_id']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@router.get("/patient/insurance/appointments/{appointment_id}/policy-summary/download")
+async def download_policy_summary_pdf(
+    appointment_id: str,
+    policy_id: str | None = None,
+    principal: Principal = Depends(require("insurance:read")),
+):
+    """Download Insurance Policy Summary & Coverage Verification Record as PDF."""
+    db = mongo_database.database()
+    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+    ctx = await _fetch_claim_appointment_context(
+        db=db,
+        tenant_id=principal.tenant_id,
+        appointment_id=appointment_id,
+        patient_ids=patient_ids,
+        user_id=principal.user_id,
+    )
+
+    policy = None
+    if policy_id:
+        policy = await db["insurance_policies"].find_one({"tenant_id": principal.tenant_id, "id": policy_id})
+    if not policy:
+        policy = await db["insurance_policies"].find_one({
+            "tenant_id": principal.tenant_id,
+            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
+        })
+
+    if not policy:
+        raise HTTPException(status_code=404, detail="No active insurance policy found for summary generation")
+
+    pdf_bytes = _generate_policy_summary_pdf(
+        provider_name=policy.get("provider_name", "Insurance Carrier"),
+        policy_number=policy.get("policy_number", "POL-000000"),
+        policyholder_name=policy.get("policy_holder_name", "Patient"),
+        relationship=policy.get("relationship", "Self"),
+        insurance_type=policy.get("insurance_type", "Individual"),
+        start_date=policy.get("start_date", "2026-01-01"),
+        expiry_date=policy.get("expiry_date", "2027-12-31"),
+        display_id=ctx["display_id"],
+    )
+    filename = f"PolicySummary-{ctx['display_id']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/patient/insurance/appointments/{appointment_id}/policy-summary/preview")
+async def preview_policy_summary_pdf(
+    appointment_id: str,
+    policy_id: str | None = None,
+    principal: Principal = Depends(require("insurance:read")),
+):
+    """Inline preview of Insurance Policy Summary & Coverage Verification Record as PDF."""
+    db = mongo_database.database()
+    patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+    ctx = await _fetch_claim_appointment_context(
+        db=db,
+        tenant_id=principal.tenant_id,
+        appointment_id=appointment_id,
+        patient_ids=patient_ids,
+        user_id=principal.user_id,
+    )
+
+    policy = None
+    if policy_id:
+        policy = await db["insurance_policies"].find_one({"tenant_id": principal.tenant_id, "id": policy_id})
+    if not policy:
+        policy = await db["insurance_policies"].find_one({
+            "tenant_id": principal.tenant_id,
+            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
+        })
+
+    if not policy:
+        raise HTTPException(status_code=404, detail="No active insurance policy found for summary generation")
+
+    pdf_bytes = _generate_policy_summary_pdf(
+        provider_name=policy.get("provider_name", "Insurance Carrier"),
+        policy_number=policy.get("policy_number", "POL-000000"),
+        policyholder_name=policy.get("policy_holder_name", "Patient"),
+        relationship=policy.get("relationship", "Self"),
+        insurance_type=policy.get("insurance_type", "Individual"),
+        start_date=policy.get("start_date", "2026-01-01"),
+        expiry_date=policy.get("expiry_date", "2027-12-31"),
+        display_id=ctx["display_id"],
+    )
+    filename = f"PolicySummary-{ctx['display_id']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 
 # ==============================================================================

@@ -16,7 +16,6 @@ from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.modules.records.clinical_schemas import (
     ClinicalOutputResponse,
     DrugInteractionAlert,
-    DrugInteractionItem,
     DrugSafetyCheckRequest,
     DrugSafetyCheckResponse,
 )
@@ -89,8 +88,100 @@ async def download_summary(summary_id: str, principal: Principal = Depends(requi
     summary = await db["consultation_summaries"].find_one(query)
     if summary is None:
         raise HTTPException(status_code=404, detail="Consultation summary not found")
-    content = str(summary.get("content", ""))
-    return PlainTextResponse(content, media_type="text/plain", headers={"Content-Disposition": f'attachment; filename="consultation-summary-{summary_id}.txt"'})
+
+    patient_doc = await db["patients"].find_one({
+        "tenant_id": str(principal.tenant_id),
+        "$or": [{"id": {"$in": patient_ids}}, {"user_id": str(principal.user_id)}],
+    }) or {}
+    p_name = patient_doc.get("full_name") or patient_doc.get("name") or "Patient"
+    p_id = str(patient_doc.get("id") or patient_doc.get("patient_id") or principal.user_id)
+
+    doctor_doc = await db["doctors"].find_one({
+        "tenant_id": str(principal.tenant_id),
+        "id": summary.get("doctor_id"),
+    }) or {}
+    d_name = doctor_doc.get("full_name") or doctor_doc.get("name") or "Treating Clinician"
+    d_spec = doctor_doc.get("specialty") or "General Medicine"
+
+    content = str(summary.get("clinical_notes") or summary.get("content") or "")
+    apt_id = summary.get("appointment_id") or summary_id
+    display_id = f"KC-APT-{str(apt_id)[-6:].upper()}"
+
+    try:
+        import io
+
+        from fastapi.responses import Response
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter
+        from reportlab.pdfgen import canvas
+
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=letter)
+        width, height = letter
+
+        c.setFillColor(colors.HexColor("#185A4D"))
+        c.rect(0, height - 75, width, 75, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 16)
+        c.drawString(40, height - 35, "KAIZEN CARE TELEHEALTH PLATFORM")
+        c.setFont("Helvetica", 9)
+        c.drawString(40, height - 52, "Clinical Consultation Encounter Summary · Signed Record")
+
+        c.setFillColor(colors.black)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(40, height - 100, f"Summary ID: {summary_id}")
+        c.drawString(width - 200, height - 100, f"Date: {str(summary.get('released_at') or summary.get('created_at', ''))[:10]}")
+        c.setFont("Helvetica", 9)
+        c.drawString(40, height - 115, f"Encounter Ref: {display_id}")
+
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.setLineWidth(0.8)
+        c.line(40, height - 125, width - 40, height - 125)
+
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(40, height - 145, "PATIENT INFORMATION")
+        c.drawString(width / 2 + 10, height - 145, "ATTENDING CLINICIAN")
+
+        c.setFont("Helvetica", 9)
+        c.drawString(40, height - 160, f"Name: {p_name}")
+        c.drawString(40, height - 175, f"Patient ID: {p_id}")
+
+        c.drawString(width / 2 + 10, height - 160, f"Doctor: {d_name}")
+        c.drawString(width / 2 + 10, height - 175, f"Specialty: {d_spec}")
+
+        y = height - 210
+        c.setFont("Helvetica-Bold", 11)
+        c.setFillColor(colors.HexColor("#185A4D"))
+        c.drawString(40, y, "CLINICAL FINDINGS & ENCOUNTER NOTES")
+        y -= 15
+
+        c.setFont("Helvetica", 9)
+        c.setFillColor(colors.black)
+        notes_text = content or "Encounter completed. Clinical notes finalized in EHR."
+        for line in notes_text.split("\n"):
+            if y < 70:
+                c.showPage()
+                y = height - 60
+                c.setFont("Helvetica", 9)
+            c.drawString(40, y, line[:95])
+            y -= 14
+
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.line(40, 45, width - 40, 45)
+        c.setFillColor(colors.HexColor("#577877"))
+        c.setFont("Helvetica", 8)
+        c.drawString(40, 30, "Kaizen Care Telehealth Platform · Signed Encounter Summary")
+        c.drawRightString(width - 40, 30, "Page 1 of 1")
+
+        c.save()
+        buf.seek(0)
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="ClinicalSummary-{display_id}.pdf"'},
+        )
+    except Exception:
+        return PlainTextResponse(content, media_type="text/plain", headers={"Content-Disposition": f'attachment; filename="consultation-summary-{summary_id}.txt"'})
 
 
 @router.get("/prescriptions", response_model=list[ClinicalOutputResponse])
@@ -142,10 +233,11 @@ async def download_prescription(prescription_id: str, principal: Principal = Dep
 
     try:
         import io
+
+        from fastapi.responses import Response
+        from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter
         from reportlab.pdfgen import canvas
-        from reportlab.lib import colors
-        from fastapi.responses import Response
 
         buf = io.BytesIO()
         c = canvas.Canvas(buf, pagesize=letter)
