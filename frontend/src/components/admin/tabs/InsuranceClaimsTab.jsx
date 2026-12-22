@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { insuranceApi } from "../../../lib/api";
+import { ButtonLoader } from "../../common/LoadingSystem";
 import { useToast } from "../../common/Toast";
 
 export default function InsuranceClaimsTab({ initialClaimId = null }) {
@@ -57,6 +58,26 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     acknowledgment_document: "",
     notes: "",
   });
+
+  const isRefValid = Boolean(
+    submitForm.insurer_claim_reference &&
+      submitForm.insurer_claim_reference.trim().length >= 2,
+  );
+  const isConsentActive = Boolean(
+    docPackage &&
+      docPackage.consent_status !== "withdrawn" &&
+      docPackage.patient_consented !== false,
+  );
+  const isMandatoryVerified = Boolean(
+    docPackage &&
+      (docPackage.missing_mandatory_count === 0 ||
+        docPackage.mandatory_complete !== false),
+  );
+  const isInsurerSubmissionValid =
+    isRefValid &&
+    isConsentActive &&
+    isMandatoryVerified &&
+    !submittingToInsurer;
   const [submittingToInsurer, setSubmittingToInsurer] = useState(false);
 
   // Insurer Status Update Modal State (Checkpoint 9)
@@ -360,6 +381,12 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
     try {
       const pkg = await insuranceApi.getClaimDocumentPackage(claimId);
       setDocPackage(pkg);
+      if (pkg?.provider_info?.claim_submission_method) {
+        setSubmitForm((prev) => ({
+          ...prev,
+          submission_method: pkg.provider_info.claim_submission_method || "portal",
+        }));
+      }
     } catch (err) {
       showToast(
         err.message ||
@@ -1654,6 +1681,27 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                     </div>
                   </div>
 
+                  {/* Validation Alerts */}
+                  {(!isRefValid || !isConsentActive || !isMandatoryVerified) && (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                      <span className="font-bold flex items-center gap-1">
+                        <span className="material-symbols-outlined text-sm text-amber-700">warning</span>
+                        Submission Validation Requirements
+                      </span>
+                      <ul className="list-disc pl-5 text-[11px] space-y-0.5 text-amber-800">
+                        {!isRefValid && (
+                          <li>Insurer Claim Reference Number is required (minimum 2 characters, non-whitespace).</li>
+                        )}
+                        {!isConsentActive && (
+                          <li>Active patient data sharing consent is required for transmission.</li>
+                        )}
+                        {!isMandatoryVerified && (
+                          <li>All mandatory documents must be verified and complete before submission.</li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
                   {/* Regulatory Strict Notice */}
                   <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-500 leading-relaxed">
                     <strong>Actual Insurer Submission Notice: </strong>
@@ -1676,17 +1724,21 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
                   <button
                     type="submit"
-                    disabled={submittingToInsurer}
-                    className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                    disabled={!isInsurerSubmissionValid}
+                    className="px-5 py-2 text-xs font-semibold text-white bg-[#185A4D] hover:bg-[#13493E] disabled:opacity-40 disabled:cursor-not-allowed rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                    title={
+                      !isRefValid
+                        ? "Insurer Claim Reference Number is required (minimum 2 characters)"
+                        : !isMandatoryVerified
+                        ? "Mandatory documents must be verified first"
+                        : !isConsentActive
+                        ? "Active patient consent is required"
+                        : "Confirm transmission to insurer"
+                    }
                   >
-                    <span className="material-symbols-outlined text-sm">
-                      send
-                    </span>
-                    <span>
-                      {submittingToInsurer
-                        ? "Recording..."
-                        : "Confirm Insurer Submission"}
-                    </span>
+                    <ButtonLoader loading={submittingToInsurer} label="Submitting to Insurer...">
+                      Confirm Insurer Submission
+                    </ButtonLoader>
                   </button>
                 </div>
               </form>

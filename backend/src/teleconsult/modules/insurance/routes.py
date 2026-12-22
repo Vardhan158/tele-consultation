@@ -2433,8 +2433,8 @@ async def get_appointment_claim_dossier(
             description=f"Complete consultation summary with clinical notes from {ctx['doctor_name']}",
             status="Available",
             is_mandatory=True,
-            file_name=f"Consultation-Summary-{ctx['display_id']}.txt",
-            content_type="text/plain",
+            file_name=f"ClinicalSummary-{ctx['display_id']}.pdf",
+            content_type="application/pdf",
             download_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
             preview_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
             details=f"Summary ID: {sum_id} • Finalized: {sum_date}",
@@ -5913,6 +5913,14 @@ async def submit_claim_to_insurer(
         raise HTTPException(
             status_code=400,
             detail=f"Cannot submit claim with status '{current_status}'. Claim must be verified and marked 'Ready for Submission' by Clinic Admin first."
+        )
+
+    # Reject empty or whitespace-only insurer claim reference
+    insurer_ref = payload.insurer_claim_reference.strip() if payload.insurer_claim_reference else ""
+    if not insurer_ref or len(insurer_ref) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Insurer claim reference number cannot be empty or whitespace-only (minimum 2 characters required)."
         )
 
     # Validate active patient consent
