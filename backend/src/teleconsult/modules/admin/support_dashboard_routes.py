@@ -837,12 +837,15 @@ class PatientAttachmentPrincipal(MongoPrincipal):
 
 
 def _ticket_attachment_query(ticket_id: str, principal: MongoPrincipal) -> dict[str, Any]:
-    query: dict[str, Any] = {"tenant_id": principal.tenant_id, "id": ticket_id}
+    conds: list[dict[str, Any]] = [
+        {"tenant_id": principal.tenant_id},
+        {"$or": [{"id": ticket_id}, {"ticket_id": ticket_id}]}
+    ]
     if isinstance(principal, PatientAttachmentPrincipal):
-        query.update(principal.ownership)
+        conds.append(principal.ownership)
     if principal.clinic_id:
-        query["clinic_id"] = principal.clinic_id
-    return query
+        conds.append({"clinic_id": principal.clinic_id})
+    return {"$and": conds}
 
 
 async def _get_attachment_ticket(
