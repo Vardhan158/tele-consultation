@@ -2423,34 +2423,6 @@ async def get_appointment_claim_dossier(
             ),
         )
 
-    if sum_doc and str(sum_doc.get("status", "")).lower() in {"released", "finalized"}:
-        sum_id = str(sum_doc.get("id") or sum_doc.get("_id"))
-        sum_date = _date_prefix(sum_doc.get("released_at") or sum_doc.get("created_at"), "Pending")
-        summary_item = ClaimDocumentItem(
-            id=sum_id,
-            category="consultation_summary",
-            title="Finalized Consultation Clinical Summary",
-            description=f"Complete consultation summary with clinical notes from {ctx['doctor_name']}",
-            status="Available",
-            is_mandatory=True,
-            file_name=f"ClinicalSummary-{ctx['display_id']}.pdf",
-            content_type="application/pdf",
-            download_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
-            preview_url=f"/api/patient/clinical-outputs/summaries/{sum_id}/download",
-            details=f"Summary ID: {sum_id} • Finalized: {sum_date}",
-            metadata={"summary_id": sum_id},
-        )
-    else:
-        summary_item = ClaimDocumentItem(
-            id="doc-summary-missing",
-            category="consultation_summary",
-            title="Finalized Consultation Clinical Summary",
-            description="Doctor consultation summary has not been finalized yet",
-            status="Missing",
-            is_mandatory=True,
-            details="Awaiting doctor sign-off and summary publication",
-        )
-
     # 6. Consultation Invoice
     invoice_item = ClaimDocumentItem(
         id=f"doc-invoice-{appointment_id}",
@@ -5780,6 +5752,27 @@ async def download_clinic_admin_claim_document(
 # CHECKPOINT 9: INSURER SUBMISSION & CLAIM STATUS TRACKING ENDPOINTS
 # ==============================================================================
 
+def _normalize_claim_document_filename(d: dict[str, Any], display_id: str) -> tuple[str, str]:
+    category = d.get("category", "document")
+    raw_fname = d.get("file_name") or ""
+
+    if category == "consultation_summary":
+        return f"ClinicalSummary-{display_id}.pdf", "application/pdf"
+    if category == "consultation_invoice":
+        return f"Invoice-{display_id}.pdf", "application/pdf"
+    if category == "payment_receipt":
+        return f"Receipt-{display_id}.pdf", "application/pdf"
+    if category == "patient_profile":
+        return f"PatientProfile-{display_id}.pdf", "application/pdf"
+    if category == "insurance_policy":
+        return f"PolicySummary-{display_id}.pdf", "application/pdf"
+    if category == "prescription":
+        return f"Prescription-{display_id}.pdf", "application/pdf"
+
+    ctype = d.get("content_type") or "application/octet-stream"
+    return raw_fname or f"Document-{display_id}.bin", ctype
+
+
 @router.get("/clinic-admin/insurance/claims/{claim_id}/document-package", response_model=ClaimDocumentPackageResponse)
 async def get_clinic_admin_claim_document_package(
     claim_id: str,
@@ -5839,24 +5832,42 @@ async def get_clinic_admin_claim_document_package(
     }
 
     claim_doc_id = str(claim.get("id") or claim_id)
+    apt_disp_id = claim.get("appointment_display_id") or f"KC-APT-{str(claim.get('appointment_id', ''))[-6:].upper()}"
     raw_docs = claim.get("documents") or []
     doc_items = []
+    has_healed = False
+
     for d in raw_docs:
         d_id = str(d.get("id") or str(uuid4()))
         d_status = d.get("status", "Available")
         is_avail = d_status == "Available"
+        category = d.get("category", "document")
+
+        norm_fname, norm_ctype = _normalize_claim_document_filename(d, apt_disp_id)
+        if d.get("file_name") != norm_fname or d.get("content_type") != norm_ctype:
+            d["file_name"] = norm_fname
+            d["content_type"] = norm_ctype
+            has_healed = True
+
         doc_items.append(
             ClaimAuthorizedDocItem(
                 id=d_id,
-                category=d.get("category", "document"),
+                category=category,
                 title=d.get("title", "Clinical Record"),
                 status=d_status,
-                file_name=d.get("file_name"),
+                file_name=norm_fname,
+                content_type=norm_ctype,
                 verification_status=d.get("verification_status") or "pending",
                 verification_remarks=d.get("verification_remarks"),
                 download_url=f"/api/clinic-admin/insurance/claims/{claim_doc_id}/documents/{d_id}/download" if is_avail else None,
                 preview_url=f"/api/clinic-admin/insurance/claims/{claim_doc_id}/documents/{d_id}/preview" if is_avail else None,
             )
+        )
+
+    if has_healed:
+        await db["insurance_claims"].update_one(
+            {"id": claim["id"]},
+            {"$set": {"documents": raw_docs, "updated_at": datetime.now(UTC).isoformat()}}
         )
 
     now_iso = datetime.now(UTC).isoformat()

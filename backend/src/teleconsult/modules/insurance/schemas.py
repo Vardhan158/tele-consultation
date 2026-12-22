@@ -364,6 +364,7 @@ class ClaimAuthorizedDocItem(BaseModel):
     title: str
     status: str
     file_name: str | None = None
+    content_type: str | None = "application/pdf"
     verification_status: str | None = "pending"
     verification_remarks: str | None = None
     download_url: str | None = None
