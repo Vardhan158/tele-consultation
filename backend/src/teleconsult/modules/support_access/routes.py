@@ -6,12 +6,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from pymongo.errors import PyMongoError
 
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.modules.admin import support_dashboard_routes as attachments
 from teleconsult.services import ai_assistance, outage_detector, support_sla, ticket_search
 from teleconsult.services import knowledge_base as kb
 from teleconsult.services import support_rbac as rbac
@@ -708,6 +709,50 @@ async def get_contextual_article_recommendations(
         language=payload.language,
         is_staff=is_staff,
     )
+
+
+async def _patient_actor(principal: Principal) -> attachments.PatientAttachmentPrincipal:
+    if _ensure_portal_role(principal) != "patient":
+        raise HTTPException(403, "Patient access required")
+    profile = await _resolve_requester_profile(mongo_database.database(), principal, "patient")
+    return attachments.PatientAttachmentPrincipal(
+        str(principal.user_id), str(principal.tenant_id),
+        _ownership_query(principal, "patient", profile),
+    )
+
+
+@router.get("/tickets/{ticket_id}/attachments")
+async def list_patient_attachments(ticket_id: str, principal: Principal = Depends(require("support:read"))):
+    actor = await _patient_actor(principal)
+    db = mongo_database.database()
+    await attachments._get_attachment_ticket(db, ticket_id, actor)
+    cursor = db["ticket_attachments"].find(
+        {"tenant_id": actor.tenant_id, "ticket_id": ticket_id, "uploaded_by": actor.user_id,
+         "status": "available", "deleted_at": {"$exists": False}},
+        {"_id": 0, "id": 1, "filename": 1, "size": 1},
+    )
+    return [item async for item in cursor]
+
+
+@router.post("/tickets/{ticket_id}/attachments")
+async def upload_patient_attachment(
+    ticket_id: str, file: UploadFile, principal: Principal = Depends(require("support:create")),
+):
+    return await attachments.upload_ticket_attachment(ticket_id, file, await _patient_actor(principal))
+
+
+@router.get("/tickets/{ticket_id}/attachments/{attachment_id}")
+async def download_patient_attachment(
+    ticket_id: str, attachment_id: str, principal: Principal = Depends(require("support:read")),
+):
+    return await attachments.download_ticket_attachment(ticket_id, attachment_id, await _patient_actor(principal))
+
+
+@router.delete("/tickets/{ticket_id}/attachments/{attachment_id}", status_code=204)
+async def remove_patient_attachment(
+    ticket_id: str, attachment_id: str, principal: Principal = Depends(require("support:create")),
+):
+    return await attachments.delete_ticket_attachment(ticket_id, attachment_id, await _patient_actor(principal))
 
 
 @router.get("/tickets/{ticket_id}")

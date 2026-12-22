@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { supportDashboardApi } from "../../lib/api";
+import { API_BASE_URL, supportDashboardApi } from "../../lib/api";
 import { ToastProvider, useToast } from "../common/Toast";
 
 function safeFormatDate(
@@ -4868,7 +4868,7 @@ function SupportDashboardContent({ user, onLogout }) {
                             {selectedTicket.attachments.map((att) => (
                               <a
                                 key={att.id}
-                                href={`${import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"}/api/v1/support-dashboard/tickets/${selectedTicket.id}/attachments/${att.id}`}
+                                href={`${API_BASE_URL}/api/v1/support-dashboard/tickets/${encodeURIComponent(selectedTicket.id)}/attachments/${encodeURIComponent(att.id)}`}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="px-3 py-1.5 bg-[#EEF6F3] text-[#1A7D67] rounded-xl border border-[#1A7D67]/20 text-xs font-semibold hover:underline flex items-center gap-1.5"

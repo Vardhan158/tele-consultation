@@ -135,6 +135,54 @@ async def test_support_attachment_lifecycle_isolation_and_validation(
         client("patient") as patient,
         client(None) as anonymous,
     ):
+        patient_ticket = f"SUP-PAT-{suffix}"
+        await db["support_tickets"].insert_one({
+            "id": patient_ticket, "tenant_id": tenant_id, "status": "OPEN",
+            "requester_id": f"c5-patient-{suffix}", "attachments": [], "created_at": now,
+        })
+        portal = "/api/v1/support-access/tickets"
+        url = f"{portal}/{patient_ticket}/attachments"
+        files = {"file": ("synthetic.txt", b"synthetic", "text/plain")}
+        for denied in (ticket_id, other_tenant_ticket_id):
+            assert (await patient.post(f"{portal}/{denied}/attachments", files=files)).status_code == 404
+        result = await patient.post(url, files=files)
+        assert result.status_code == 200, result.text
+        item = result.json()
+        path = f"{url}/{item['id']}"
+        assert (await patient.get(path)).content == b"synthetic"
+        staff_url = f"{base}/{patient_ticket}/attachments"
+        assert (await support.get(f"{staff_url}/{item['id']}")).content == b"synthetic"
+        internal = (await support.post(staff_url, files=files)).json()
+        assert (await patient.delete(f"{url}/{internal['id']}")).status_code == 404
+        assert (await patient.get(f"{url}/{internal['id']}")).status_code == 404
+        async with client("patient") as refreshed:
+            assert (await refreshed.get(url)).json() == [
+                {"id": item["id"], "filename": "synthetic.txt", "size": 9}
+            ]
+            assert (await refreshed.delete(path)).status_code == 204
+            assert (await refreshed.get(url)).json() == []
+        assert (await support.delete(f"{staff_url}/{internal['id']}")).status_code == 204
+        for name, body, mime in [
+            ("image.jpg", b"\xff\xd8\xffsynthetic", "image/jpeg"),
+            ("image.jpeg", b"\xff\xd8\xffsynthetic", "image/jpeg"),
+            ("image.webp", b"RIFF0000WEBPsynthetic", "image/webp"),
+            ("image.png", PNG_BYTES, "image/png"),
+            ("report.pdf", PDF_BYTES, "application/pdf"),
+            ("limit.txt", b"x" * (10 * 1024 * 1024), "text/plain"),
+        ]:
+            uploaded = await patient.post(url, files={"file": (name, body, mime)})
+            assert uploaded.status_code == 200, uploaded.text
+            assert (await patient.delete(f"{url}/{uploaded.json()['id']}")).status_code == 204
+        oversized = ("large.txt", b"x" * (10 * 1024 * 1024 + 1), "text/plain")
+        assert (await patient.post(url, files={"file": oversized})).status_code == 413
+        rejected = await patient.post(url, files={"file": ("bad.zip", b"data", "application/zip")})
+        assert rejected.status_code in (415, 422)
+        actions = await db["audit_logs"].distinct("action", {
+            "actor_id": f"c5-patient-{suffix}", "target_id": patient_ticket,
+        })
+        for action in ("uploaded", "downloaded", "deleted", "rejected", "access_denied"):
+            assert f"support_ticket.attachment_{action}" in actions
+
         # 1. Successful uploads (text, PNG, PDF) ----------------------------------
         uploads = {}
         for name, mime, body in [

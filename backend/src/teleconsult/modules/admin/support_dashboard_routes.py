@@ -830,8 +830,16 @@ async def _record_attachment_event(
     })
 
 
+class PatientAttachmentPrincipal(MongoPrincipal):
+    def __init__(self, user_id: str, tenant_id: str, ownership: dict[str, Any]):
+        super().__init__(user_id=user_id, tenant_id=tenant_id, role="patient")
+        self.ownership = ownership
+
+
 def _ticket_attachment_query(ticket_id: str, principal: MongoPrincipal) -> dict[str, Any]:
     query: dict[str, Any] = {"tenant_id": principal.tenant_id, "id": ticket_id}
+    if isinstance(principal, PatientAttachmentPrincipal):
+        query.update(principal.ownership)
     if principal.clinic_id:
         query["clinic_id"] = principal.clinic_id
     return query
@@ -846,7 +854,8 @@ async def _get_attachment_ticket(
     if not _clinic_accessible(ticket, principal) or (
         principal.clinic_id
         and str(ticket.get("clinic_id") or "") != str(principal.clinic_id)
-    ) or not await rbac.ticket_in_scope(db, principal, ticket_id):
+    ) or (not isinstance(principal, PatientAttachmentPrincipal)
+          and not await rbac.ticket_in_scope(db, principal, ticket_id)):
         await _record_attachment_event(
             db,
             principal,
@@ -1065,7 +1074,10 @@ async def download_ticket_attachment(
 ):
     db = mongo_database.database()
     await _get_attachment_ticket(db, ticket_id, principal)
-    att = await db["ticket_attachments"].find_one({"tenant_id": principal.tenant_id, "ticket_id": ticket_id, "id": attachment_id})
+    query = {"tenant_id": principal.tenant_id, "ticket_id": ticket_id, "id": attachment_id}
+    if isinstance(principal, PatientAttachmentPrincipal):
+        query["uploaded_by"] = principal.user_id
+    att = await db["ticket_attachments"].find_one(query)
     if not att:
         await _record_attachment_event(
             db,
@@ -1167,6 +1179,8 @@ async def delete_ticket_attachment(
         "status": {"$ne": "deleted"},
         "deleted_at": {"$exists": False},
     }
+    if isinstance(principal, PatientAttachmentPrincipal):
+        attachment_query["uploaded_by"] = principal.user_id
     attachment = await db["ticket_attachments"].find_one(attachment_query)
     if not attachment:
         await _record_attachment_event(

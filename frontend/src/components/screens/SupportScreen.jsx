@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { portalSupportApi } from "../../lib/api";
+import TicketFiles, { FilePicker, useTicketFiles } from "./TicketFiles";
 
 const PORTAL_CONFIG = {
   patient: {
@@ -245,6 +246,7 @@ export default function SupportScreen({
         ? "clinic_admin"
         : "patient";
   const cfg = PORTAL_CONFIG[effectiveRole] || PORTAL_CONFIG.patient;
+  const draftFiles = useTicketFiles();
 
   // Knowledge Base State (Checkpoint 15 Dynamic Multilingual API)
   const [faqSearch, setFaqSearch] = useState("");
@@ -402,6 +404,11 @@ export default function SupportScreen({
     }
   };
 
+  function closeTicketModal() {
+    draftFiles.reset();
+    setShowTicketModal(false);
+  }
+
   const handleCreateTicket = async (e, forceCreate = false) => {
     if (e) e.preventDefault();
     setCreateError("");
@@ -446,14 +453,16 @@ export default function SupportScreen({
         idempotency_key: idempotencyKeyRef.current,
       });
       idempotencyKeyRef.current = null;
+      const failed = await draftFiles.send(created.id);
       setTicketSubject("");
       setTicketDescription("");
       setTicketAppointmentId("");
       setTicketPriority("medium");
-      setShowTicketModal(false);
+      closeTicketModal();
       setShowRelatedModal(false);
       setCreateNotice(
-        `Ticket #${created.id} submitted and routed to Support Staff.`,
+        `Ticket #${created.id} submitted and routed to Support Staff.` +
+          (failed ? ` Attachment upload failed. Retry from ticket details. ${failed}` : ""),
       );
       setSelectedTicketId(created.id);
       setSelectedTicket(created);
@@ -933,6 +942,9 @@ export default function SupportScreen({
                   </p>
                 </div>
 
+                {effectiveRole === "patient" && (
+                  <TicketFiles key={selectedTicket.id} id={selectedTicket.id} />
+                )}
                 {/* Conversation and Replies */}
                 <div className="space-y-3 pt-2 border-t border-[#577877]/15">
                   <div className="flex items-center justify-between">
@@ -1430,14 +1442,15 @@ export default function SupportScreen({
               </div>
               <button
                 type="button"
-                onClick={() => setShowTicketModal(false)}
+                disabled={creatingTicket}
+                onClick={closeTicketModal}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-[#577877] hover:bg-[#F0F5F7] transition cursor-pointer"
               >
                 <span className="material-symbols-outlined text-lg">close</span>
               </button>
             </div>
 
-            <form onSubmit={handleCreateTicket} className="space-y-4">
+            <form onSubmit={handleCreateTicket} className="space-y-4 max-h-[70vh] overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-[#162623] block mb-1">
@@ -1514,6 +1527,9 @@ export default function SupportScreen({
                 />
               </div>
 
+              {effectiveRole === "patient" && (
+                <FilePicker state={draftFiles} disabled={creatingTicket} />
+              )}
               {createError && (
                 <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                   {createError}
@@ -1523,7 +1539,8 @@ export default function SupportScreen({
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#577877]/15">
                 <button
                   type="button"
-                  onClick={() => setShowTicketModal(false)}
+                  disabled={creatingTicket}
+                  onClick={closeTicketModal}
                   className="px-4 py-2 border border-[#577877]/30 rounded-xl text-xs font-semibold text-[#162623] hover:bg-[#F0F5F7] cursor-pointer"
                 >
                   Cancel
@@ -1586,7 +1603,11 @@ export default function SupportScreen({
               </button>
               <button
                 type="button"
-                onClick={() => handleCreateTicket(null, true)}
+                disabled={creatingTicket}
+                onClick={() => {
+                  setShowRelatedModal(false);
+                  handleCreateTicket(null, true);
+                }}
                 className="px-4 py-2.5 border border-zinc-300 hover:bg-zinc-50 text-zinc-700 text-xs font-bold rounded-xl transition cursor-pointer"
               >
                 Create Separate Request

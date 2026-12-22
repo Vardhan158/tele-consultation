@@ -27,6 +27,7 @@ export default function Navbar() {
   const [currentUser, setCurrentUser] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [failedAvatar, setFailedAvatar] = useState("");
   const dropdownRef = useRef(null);
 
   // Sync authentication state across page navigations
@@ -373,9 +374,10 @@ export default function Navbar() {
                   aria-haspopup="true"
                   className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white transition cursor-pointer group"
                 >
-                  {currentUser.avatar_url ? (
+                  {currentUser.avatar_url && currentUser.avatar_url !== failedAvatar ? (
                     <img
                       src={currentUser.avatar_url}
+                      onError={() => setFailedAvatar(currentUser.avatar_url)}
                       alt={userName}
                       className="w-8 h-8 rounded-full object-cover shadow-sm ring-1 ring-[#577877]/20"
                     />
@@ -537,9 +539,10 @@ export default function Navbar() {
               {currentUser ? (
                 <>
                   <div className="flex items-center gap-3 p-2 rounded-xl bg-white/80">
-                    {currentUser.avatar_url ? (
+                    {currentUser.avatar_url && currentUser.avatar_url !== failedAvatar ? (
                       <img
                         src={currentUser.avatar_url}
+                        onError={() => setFailedAvatar(currentUser.avatar_url)}
                         alt={userName}
                         className="w-10 h-10 rounded-full object-cover shadow-sm ring-1 ring-zinc-300"
                       />
