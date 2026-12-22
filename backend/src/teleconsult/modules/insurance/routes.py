@@ -5964,6 +5964,24 @@ async def submit_claim_to_insurer(
                 except Exception:
                     pass
 
+            # Check patient_id match
+            c_patient_id = str(consent_record.get("patient_id") or "")
+            claim_patient_id = str(claim.get("patient_id") or claim.get("user_id") or "")
+            if c_patient_id and claim_patient_id and c_patient_id != claim_patient_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Patient consent was granted for a different patient profile. Transmission is forbidden."
+                )
+
+            # Check appointment_id match
+            c_apt_id = str(consent_record.get("appointment_id") or "")
+            claim_apt_id = str(claim.get("appointment_id") or "")
+            if c_apt_id and claim_apt_id and c_apt_id != claim_apt_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Patient consent was granted for a different consultation appointment. Transmission is forbidden."
+                )
+
             # Check provider_id match
             c_provider_id = consent_record.get("provider_id")
             c_provider_name = consent_record.get("provider_name")
@@ -5972,6 +5990,16 @@ async def submit_claim_to_insurer(
                 raise HTTPException(
                     status_code=403,
                     detail=f"Patient consent was granted for a different insurer ({c_provider_name or c_provider_id}). Consent does not authorize transmission to {claim.get('provider_name')}."
+                )
+
+            # Check authorized document scope footprint match
+            available_doc_ids = [str(d.get("id")) for d in (claim.get("documents") or []) if d.get("status") == "Available"]
+            current_footprint = _compute_consent_footprint(claim.get("provider_id"), available_doc_ids)
+            c_footprint = consent_record.get("documents_footprint")
+            if c_footprint and current_footprint and c_footprint != current_footprint:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Authorized document scope has changed since consent was granted. Consent renewal is required."
                 )
 
     if consent_status != "granted" or not patient_consented:
