@@ -2,8 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Lenis from "lenis";
 import PublicNavbar from "./PublicNavbar";
-import StorySection from "./story/StorySection";
-import { ScrollTrigger } from "./story/scrollRuntime";
 
 const Stethoscope3D = lazy(() => import("./Stethoscope3D"));
 
@@ -231,7 +229,6 @@ export default function LandingScreen({
         headerScrolled = next;
         setScrolled(next);
       }
-      ScrollTrigger.update();
     };
     lenis.on("scroll", onScroll);
     onScroll({ scroll: lenis.scroll });
@@ -326,13 +323,12 @@ export default function LandingScreen({
         style={{
           background:
             "linear-gradient(180deg, #1A7D67 0%, #358C79 11%, #519C8C 22%, #6DAC9F 33%, #7BB4A8 38.4%, #86BBAF 44%, #9BC7BC 55%, #B0D4C9 66%, #C5E0D6 77%, #D9EBE3 88%, #EEF6F3 100%)",
-          minHeight: "850px",
         }}
       >
         {/* Hero Content Section */}
-        <div className="relative mx-auto flex-1 flex flex-col lg:flex-row items-center lg:items-end justify-between w-full max-w-[1440px] px-6 sm:px-10 lg:px-16 xl:px-20 pt-24 sm:pt-28 lg:pt-32 pb-0">
+        <div className="relative mx-auto flex flex-col lg:flex-row items-center lg:items-end justify-between w-full max-w-[1440px] px-6 sm:px-10 lg:px-16 xl:px-20 pt-20 sm:pt-24 lg:pt-28">
           {/* Left Column Text & CTAs */}
-          <div className="flex-1 max-w-2xl self-center lg:self-center pb-12 lg:pb-24 pt-4 lg:pt-0 z-10">
+          <div className="lg:flex-1 max-w-2xl self-center lg:pb-20 pt-4 lg:pt-0 z-10">
             {/* Pill Tag */}
             <div
               style={{ transitionDelay: "100ms" }}
@@ -460,14 +456,12 @@ export default function LandingScreen({
             <img
               src="/assets/doctor.png"
               alt="Physician at Kaizen Care"
-              className="w-auto h-auto max-h-[500px] sm:max-h-[580px] lg:max-h-[660px] xl:max-h-[720px] object-contain object-bottom pointer-events-none select-none drop-shadow-sm transition-transform duration-700 hover:scale-[1.01]"
+              className="w-auto h-auto max-h-[min(36svh,340px)] lg:max-h-[clamp(460px,68svh,610px)] object-contain object-bottom pointer-events-none select-none drop-shadow-sm"
               loading="eager"
             />
           </div>
         </div>
       </section>
-
-      <StorySection lenisRef={lenisRef} />
 
       {/* ========================================================= */}
       {/* 2. STATS MARQUEE (PLATFORM HIGHLIGHTS)                     */}
