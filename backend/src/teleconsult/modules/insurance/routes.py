@@ -5918,6 +5918,13 @@ async def submit_claim_to_insurer(
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
 
+    # Reject test claims on actual submission endpoints (Requirement 7)
+    if claim.get("is_test_claim") or claim.get("is_synthetic"):
+        raise HTTPException(
+            status_code=400,
+            detail="Test claims must use simulated test mode endpoints, not actual insurer submission or payment endpoints."
+        )
+
     current_status = claim.get("status", "")
 
     # Prevent duplicate external submission

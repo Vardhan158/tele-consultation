@@ -249,6 +249,27 @@ export default function ClinicSettingsTab() {
               />
             </div>
 
+            {/* Insurance Test Mode Restricted Setting */}
+            <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 sm:col-span-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-amber-700 text-lg">science</span>
+                  <label className="text-xs font-bold text-amber-950">
+                    Insurance Test Mode (Restricted Simulation Environment)
+                  </label>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.insurance_test_mode_enabled)}
+                  onChange={(e) => setForm({ ...form, insurance_test_mode_enabled: e.target.checked })}
+                  className="w-4 h-4 text-[#185A4D] rounded border-zinc-300 focus:ring-[#185A4D] cursor-pointer"
+                />
+              </div>
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                Enables sandboxed simulation for synthetic insurance claims, dynamic test references, and mock lifecycle transitions. Real claims and external gateway calls remain unaffected. Default is disabled.
+              </p>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-[#162623]">
                 Cancellation Deadline (Hours)
