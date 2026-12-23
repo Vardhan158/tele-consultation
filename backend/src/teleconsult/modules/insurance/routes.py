@@ -7711,8 +7711,8 @@ async def update_insurance_test_mode_status(
     payload: dict[str, Any],
     principal: MongoPrincipal = Depends(clinic_admin_dep),
 ) -> dict[str, Any]:
-    """Toggle Insurance Test Mode configuration (Platform Admin / SecOps only). Default is disabled."""
-    if principal.role not in {"platform_admin", "secops", "security_ops", "platform_support"}:
+    """Toggle Insurance Test Mode configuration (Platform Admin ONLY). Default is disabled."""
+    if principal.role != "platform_admin":
         raise HTTPException(
             status_code=403,
             detail="Platform Admin privileges required to toggle Insurance Test Mode configuration.",
@@ -7817,6 +7817,36 @@ async def simulate_claim_lifecycle_transition(
     target_status = str(payload.get("target_status", "submitted_to_insurer")).lower()
     if target_status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid target simulation status '{target_status}'")
+
+    current_status = str(claim.get("status", "")).lower()
+
+    # Rule 3A: Prevent invalid transition from 'rejected' directly to 'approved' without reopening workflow
+    if current_status == "rejected" and target_status in {"approved", "partially_approved"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status transition: 'rejected' claim cannot directly transition to 'approved' without an authorized reopening/re-verification workflow."
+        )
+
+    # Rule 3B: Prevent invalid transition from completed reimbursed status back to 'submitted_to_insurer'
+    if current_status in {"fully_reimbursed", "reimbursed", "partially_reimbursed"} and target_status in {"submitted_to_insurer", "ready_for_submission"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status transition: Completed '{current_status}' claim cannot revert back to '{target_status}'."
+        )
+
+    # Rule 4A: Reimbursement amount limit check
+    raw_reimb_amt = payload.get("reimbursed_amount") or payload.get("approved_amount")
+    if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"} and raw_reimb_amt is not None:
+        try:
+            reimb_float = float(raw_reimb_amt)
+            approved_float = float(claim.get("approved_amount") or (claim.get("fee_paise", 0) / 100.0))
+            if reimb_float > approved_float and approved_float > 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Reimbursement amount (₹{reimb_float:.2f}) exceeds approved claim amount (₹{approved_float:.2f})."
+                )
+        except ValueError:
+            pass
 
     sim_ref = payload.get("simulated_reference") or f"SIM-ACK-{secrets.token_hex(3).upper()}"
     now_iso = datetime.now(UTC).isoformat()
