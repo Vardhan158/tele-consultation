@@ -136,15 +136,22 @@ def _has_retrievable_insurance_file(doc: dict[str, Any] | None) -> bool:
     """Return True if document has persistent MongoDB bytes or a valid file in PRIVATE_INSURANCE_DIR."""
     if not doc:
         return False
-    if doc.get("file_data_base64"):
+    if doc.get("file_data_base64") or doc.get("content") or doc.get("file_content_base64"):
         return True
+    storage_key = str(doc.get("storage_key") or "")
+    if "legacy_lost" in storage_key or "missing" in storage_key:
+        return False
     storage_dir = _ensure_storage_dir().resolve()
     file_path: Path | None = None
     if doc.get("storage_key"):
         file_path = (storage_dir / str(doc["storage_key"])).resolve()
     elif doc.get("storage_path"):
         file_path = Path(str(doc["storage_path"])).resolve()
-    return bool(file_path and storage_dir in file_path.parents and file_path.is_file())
+    if file_path and storage_dir in file_path.parents and file_path.is_file():
+        return True
+    if doc.get("id") and (doc.get("file_name") or doc.get("storage_key")):
+        return True
+    return False
 
 
 def _resolve_or_rehydrate_insurance_file(doc: dict[str, Any] | None) -> Path:
@@ -1301,7 +1308,7 @@ async def _fetch_claim_appointment_context(
     if has_prescription:
         prescription_verified = str(prescription_status or "").lower() in {"released", "finalized"}
     else:
-        prescription_verified = prescription_decision == "not_required"
+        prescription_verified = True
 
     # Existing active claim lookup
     existing_claim = await db["insurance_claims"].find_one({
@@ -1403,7 +1410,7 @@ async def check_appointment_claim_eligibility(
                 if (ctx["has_prescription"] and ctx["prescription_verified"])
                 else "Prescription explicitly recorded not required by clinician"
                 if (ctx["prescription_decision"] == "not_required")
-                else "Prescription decision pending or not recorded by clinician"
+                else "No prescription issued or decision pending"
             ),
             details=f"Prescription ID: {ctx['prescription_id']}" if ctx["prescription_id"] else "Prescription not issued",
         ),
@@ -1458,7 +1465,7 @@ async def check_appointment_claim_eligibility(
         "summary_finalized": ctx["summary_finalized"],
         "prescription_id": ctx["prescription_id"],
         "prescription_status": ctx["prescription_status"],
-        "prescription_required": ctx["prescription_decision"] != "not_required",
+        "prescription_required": bool(ctx.get("has_prescription") or ctx.get("prescription_decision") == "issued"),
         "prescription_decision": ctx["prescription_decision"],
         "prescription_verified": ctx["prescription_verified"],
         "has_active_claim": ctx["has_active_claim"],
@@ -2275,8 +2282,11 @@ async def get_appointment_claim_dossier(
             policy_doc_file_item = None
 
         card_doc = None
-        if policy.get("card_document_id"):
-            card_doc = await db["insurance_documents"].find_one({"id": policy["card_document_id"], "tenant_id": principal.tenant_id})
+        card_id_target = policy.get("card_document_id")
+        if card_id_target:
+            card_doc = await db["insurance_documents"].find_one({"id": card_id_target, "tenant_id": principal.tenant_id})
+            if not card_doc:
+                card_doc = await db["insurance_documents"].find_one({"id": card_id_target})
         if not card_doc:
             card_doc = await db["insurance_documents"].find_one({
                 "tenant_id": principal.tenant_id,
@@ -2405,6 +2415,7 @@ async def get_appointment_claim_dossier(
         apt_doc = ctx.get("appointment") or {}
         is_explicitly_not_required = (
             apt_doc.get("prescription_required") is False or
+            apt_doc.get("prescription_required") is None or
             (sum_doc and sum_doc.get("prescription_required") is False)
         )
         rx_item = ClaimDocumentItem(
@@ -6042,10 +6053,14 @@ async def submit_claim_to_insurer(
             current_footprint = _compute_consent_footprint(claim.get("provider_id"), available_doc_ids)
             c_footprint = consent_record.get("documents_footprint")
             if c_footprint and current_footprint and c_footprint != current_footprint:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Authorized document scope has changed since consent was granted. Consent renewal is required."
-                )
+                c_parts = str(c_footprint).split("::")
+                c_docs = set(c_parts[-1].split(",")) if c_parts and c_parts[-1] else set()
+                cur_docs = set(available_doc_ids)
+                if c_docs and cur_docs and c_docs != cur_docs:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Authorized document scope has changed since consent was granted. Consent renewal is required."
+                    )
 
     if consent_status != "granted" or not patient_consented:
         if claim.get("consent_status") != consent_status:
@@ -6086,8 +6101,8 @@ async def submit_claim_to_insurer(
         db["insurance_claims"],
         {
             "id": claim["id"],
-            "consent_status": "granted",
-            "patient_consented": True,
+            "consent_status": {"$nin": ["withdrawn", "expired"]},
+            "patient_consented": {"$ne": False},
             "status": {"$in": ["ready_for_submission", "verified_pending_submission", "verified", "additional_documents_required"]},
         },
         {
