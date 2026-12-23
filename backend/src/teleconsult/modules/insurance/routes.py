@@ -1845,14 +1845,15 @@ def _generate_receipt_pdf(
     y -= 16
     c.drawString(40, y, "Payment Status: CAPTURED / SUCCESSFUL")
 
-    y -= 30
+    y -= 50
     c.setFillColor(colors.HexColor("#F0F5F7"))
-    c.rect(40, y - 10, width - 80, 45, fill=1, stroke=0)
+    c.rect(40, y - 10, width - 80, 42, fill=1, stroke=0)
     c.setFillColor(colors.HexColor("#185A4D"))
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(55, y + 15, f"TOTAL AMOUNT SETTLED: Rs. {fee_inr:.2f}")
+    c.drawString(55, y + 16, f"TOTAL AMOUNT SETTLED: Rs. {fee_inr:.2f}")
+    c.setFillColor(colors.black)
     c.setFont("Helvetica", 8)
-    c.drawString(55, y, "This payment was verified electronically via Razorpay webhook and credited towards the consultation.")
+    c.drawString(55, y + 2, "This payment was verified electronically via Razorpay webhook and credited towards the consultation.")
 
     c.setFillColor(colors.HexColor("#577877"))
     c.setFont("Helvetica", 8)
