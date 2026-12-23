@@ -160,8 +160,8 @@ export default function ConsentScreen({ onNavigate }) {
   const [newGranteeName, setNewGranteeName] = useState("");
   const [newGranteeEntity, setNewGranteeEntity] = useState("");
   const [newDataScopes, setNewDataScopes] = useState([
-    "OPD_CONSULT",
-    "PRESCRIPTIONS",
+    "prescriptions",
+    "summaries",
   ]);
   const [newValidityDays, setNewValidityDays] = useState(30);
   const [isSubmittingGranular, setIsSubmittingGranular] = useState(false);
@@ -380,15 +380,17 @@ export default function ConsentScreen({ onNavigate }) {
         LAB: "Diagnostic Laboratory Testing & Panels",
         RESEARCH: "Anonymized Clinical Study & Health Research",
       };
+      const delegateParts = [
+        newGranteeName.trim(),
+        newGranteeEntity.trim(),
+      ].filter(Boolean);
       await patientApi.createGranularConsent({
         purpose_code: newPurposeCode,
-        purpose_description:
+        purpose_title:
           descriptions[newPurposeCode] || "Clinical Data Processing",
-        grantee_name:
-          newGranteeName.trim() || "Treating Physician / Clinic Staff",
-        grantee_entity:
-          newGranteeEntity.trim() || "Kaizen Teleconsultation Network",
-        data_scopes: newDataScopes,
+        delegate_entity:
+          delegateParts.join(" · ") || "Treating Clinicians & Clinic Staff",
+        data_types: newDataScopes,
         validity_days: parseInt(newValidityDays, 10) || 30,
       });
       setToastMessage(
@@ -409,7 +411,7 @@ export default function ConsentScreen({ onNavigate }) {
   const handleRevokeGranular = async (consentId) => {
     try {
       await patientApi.revokeGranularConsent(consentId, {
-        revocation_reason: "Patient digital discretion via consent portal",
+        reason: "Patient digital discretion via consent portal",
       });
       setToastMessage("Consent directive revoked successfully.");
       await fetchConsents();
@@ -778,13 +780,28 @@ export default function ConsentScreen({ onNavigate }) {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {granularConsents.map((item) => {
-                const isActive = item.status === "active";
-                const dtStart = item.valid_from
-                  ? new Date(item.valid_from)
-                  : new Date();
-                const dtEnd = item.valid_to
-                  ? new Date(item.valid_to)
-                  : new Date();
+                const status = item.status || "active";
+                const isActive = status === "active";
+                const isExpired = status === "expired";
+                const dtStartRaw = item.granted_at || item.valid_from;
+                const dtStart = dtStartRaw ? new Date(dtStartRaw) : new Date();
+                const dtEndRaw = item.expires_at || item.valid_to;
+                const dtEnd = dtEndRaw ? new Date(dtEndRaw) : null;
+                const dataTypes = Array.isArray(item.data_types)
+                  ? item.data_types
+                  : Array.isArray(item.data_scopes)
+                    ? item.data_scopes
+                    : [];
+                const purposeTitle =
+                  item.purpose_title ||
+                  item.purpose_description ||
+                  "Clinical Data Access";
+                const delegateLabel =
+                  item.delegate_entity ||
+                  item.grantee_name ||
+                  "Authorized Care Team";
+                const institutionLabel =
+                  item.grantee_entity || item.hip_id || "IN-KAIZEN-CARE-01";
 
                 let purposeBadgeClass =
                   "bg-teal-50 text-teal-800 border-teal-200";
@@ -815,23 +832,29 @@ export default function ConsentScreen({ onNavigate }) {
                           <span
                             className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border ${purposeBadgeClass}`}
                           >
-                            {item.purpose_code} · {item.purpose_description}
+                            {item.purpose_code} · {purposeTitle}
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               isActive
                                 ? "bg-emerald-100 text-emerald-800"
-                                : "bg-slate-200 text-slate-700"
+                                : isExpired
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-slate-200 text-slate-700"
                             }`}
                           >
-                            {isActive ? "Active" : "Revoked"}
+                            {isActive
+                              ? "Active"
+                              : isExpired
+                                ? "Expired"
+                                : "Revoked"}
                           </span>
                         </div>
                         <h4 className="text-sm font-bold text-[#162623] pt-0.5">
-                          {item.grantee_name}
+                          {delegateLabel}
                         </h4>
                         <p className="text-[11px] text-[#577877]">
-                          Institution: {item.grantee_entity}
+                          HIP / Institution: {institutionLabel}
                         </p>
                       </div>
 
@@ -852,14 +875,20 @@ export default function ConsentScreen({ onNavigate }) {
                         Authorized Data Scopes:
                       </span>
                       <div className="flex flex-wrap gap-1.5">
-                        {item.data_scopes.map((scope, idx) => (
-                          <span
-                            key={idx}
-                            className="px-2 py-0.5 rounded-md bg-[#F0F5F7] text-[10px] font-mono text-[#162623] border border-[#577877]/10"
-                          >
-                            {scope}
+                        {dataTypes.length > 0 ? (
+                          dataTypes.map((scope, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded-md bg-[#F0F5F7] text-[10px] font-mono text-[#162623] border border-[#577877]/10"
+                            >
+                              {scope}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[11px] text-[#577877] italic">
+                            None specified
                           </span>
-                        ))}
+                        )}
                       </div>
                     </div>
 
@@ -872,17 +901,30 @@ export default function ConsentScreen({ onNavigate }) {
                           : "Generated"}
                       </span>
                       <span>
-                        Valid:{" "}
-                        {dtStart.toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                        })}{" "}
-                        –{" "}
-                        {dtEnd.toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
+                        {dtEnd ? (
+                          <>
+                            Valid:{" "}
+                            {dtStart.toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                            })}{" "}
+                            –{" "}
+                            {dtEnd.toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                            })}
+                          </>
+                        ) : (
+                          <>
+                            Granted:{" "}
+                            {dtStart.toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                            })}
+                          </>
+                        )}
                       </span>
                     </div>
 
@@ -1301,13 +1343,13 @@ export default function ConsentScreen({ onNavigate }) {
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { id: "OPD_CONSULT", label: "Consultation Notes" },
-                    { id: "PRESCRIPTIONS", label: "e-Prescriptions" },
+                    { id: "summaries", label: "Consultation Summaries" },
+                    { id: "prescriptions", label: "e-Prescriptions" },
                     {
-                      id: "DIAGNOSTIC_REPORTS",
+                      id: "diagnostic_reports",
                       label: "Lab / Diagnostic Reports",
                     },
-                    { id: "VITALS_HISTORY", label: "Longitudinal Vitals" },
+                    { id: "vitals", label: "Longitudinal Vitals" },
                   ].map((scope) => (
                     <label
                       key={scope.id}
