@@ -1179,7 +1179,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {claims.map((claim) => {
+                {(claims || []).map((claim) => {
                   const isPending =
                     claim.status === "pending_document_verification";
                   const isCorrection = claim.status === "correction_required";
@@ -2510,9 +2510,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                       4. Status Progression Timeline
                     </h4>
                     <div className="p-4 rounded-xl border border-zinc-200 bg-white max-h-48 overflow-y-auto space-y-2.5">
-                      {claimDetail.timeline &&
+                      {claimDetail?.timeline &&
                       claimDetail.timeline.length > 0 ? (
-                        claimDetail.timeline.map((entry, idx) => (
+                        (claimDetail.timeline || []).map((entry, idx) => (
                           <div
                             key={idx}
                             className="flex items-start gap-2.5 text-xs"
@@ -2820,9 +2820,9 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
                       </div>
                     )}
 
-                    {transactions.length > 0 ? (
+                    {(transactions || []).length > 0 ? (
                       <div className="space-y-2">
-                        {transactions.map((tx) => {
+                        {(transactions || []).map((tx) => {
                           const hasEvidenceId = Boolean(tx.supporting_evidence_id);
                           const isEvidenceMissing =
                             !hasEvidenceId ||
