@@ -7858,8 +7858,8 @@ async def simulate_claim_lifecycle_transition(
             detail=f"Invalid status transition: Completed '{current_status}' claim cannot revert back to '{target_status}'."
         )
 
-    # Rule 4A: Reimbursement amount limit check (non-positive, zero, and exceeding limit validation)
-    raw_reimb_amt = payload.get("reimbursed_amount") or payload.get("approved_amount")
+    # Rule 4A: Cumulative Reimbursement amount limit check (non-positive, zero, and cumulative exceeding limit validation)
+    raw_reimb_amt = payload.get("reimbursed_amount") or (payload.get("approved_amount") if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"} else None)
     if raw_reimb_amt is not None:
         try:
             reimb_float = float(raw_reimb_amt)
@@ -7870,10 +7870,11 @@ async def simulate_claim_lifecycle_transition(
                 )
             if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"}:
                 approved_float = float(claim.get("approved_amount") or (claim.get("fee_paise", 0) / 100.0))
-                if reimb_float > approved_float and approved_float > 0:
+                already_reimbursed = float(claim.get("reimbursed_amount") or 0.0)
+                if (already_reimbursed + reimb_float) > approved_float and approved_float > 0:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Reimbursement amount (₹{reimb_float:.2f}) exceeds approved claim amount (₹{approved_float:.2f})."
+                        detail=f"Cumulative reimbursements (₹{already_reimbursed + reimb_float:.2f}) exceed approved claim amount (₹{approved_float:.2f})."
                     )
         except ValueError:
             pass
