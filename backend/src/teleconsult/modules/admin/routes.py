@@ -238,6 +238,16 @@ async def _compute_clinic_analytics(
     raw_refunds = await _cursor_to_list(db["refunds"].find({"tenant_id": tenant_id}), 10000)
     raw_slots = await _cursor_to_list(db["doctor_availability"].find({"tenant_id": tenant_id}), 10000)
 
+    # Exclude synthetic test claims and test appointments from real clinic overview & financial reconciliation (Requirement 10)
+    raw_appointments = [
+        a for a in raw_appointments
+        if not _field(a, "is_test_claim") and not _field(a, "is_synthetic")
+    ]
+    raw_payments = [
+        p for p in raw_payments
+        if not _field(p, "is_test_claim") and not _field(p, "is_synthetic")
+    ]
+
     doctors: dict[str, Any] = {}
     for doc in raw_doctors:
         for key_field in ("id", "user_id", "user_account_id"):

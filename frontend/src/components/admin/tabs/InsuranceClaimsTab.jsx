@@ -466,7 +466,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       try {
         const refreshedPkg = await insuranceApi.getClaimDocumentPackage(submitModalClaimId);
         setDocPackage(refreshedPkg);
-      } catch (pkgErr) {
+      } catch {
         setDocPackage((prev) =>
           prev
             ? {

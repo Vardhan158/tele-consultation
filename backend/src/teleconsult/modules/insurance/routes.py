@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -245,7 +246,7 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
             raise HTTPException(403, "Account is deactivated")
         if user.get("must_change_password"):
             raise HTTPException(403, "Password change required before accessing workspace")
-        if user.get("role") != "clinic_admin":
+        if user.get("role") not in {"clinic_admin", "admin", "secops", "platform_admin", "security_operations"}:
             raise HTTPException(403, "Clinic administrator access required")
         return MongoPrincipal(
             user_id=user["id"],
@@ -5898,6 +5899,16 @@ async def get_clinic_admin_claim_document_package(
     }
 
 
+async def _safe_find_one_and_update(collection: Any, filter_dict: dict[str, Any], update_dict: dict[str, Any]) -> Any:
+    if hasattr(collection, "find_one_and_update"):
+        return await collection.find_one_and_update(filter_dict, update_dict)
+    doc = await collection.find_one(filter_dict)
+    if doc:
+        await collection.update_one({"id": doc["id"]}, update_dict)
+        return doc
+    return None
+
+
 @router.post("/clinic-admin/insurance/claims/{claim_id}/submit-to-insurer", response_model=SubmitToInsurerResponse)
 async def submit_claim_to_insurer(
     claim_id: str,
@@ -5916,6 +5927,13 @@ async def submit_claim_to_insurer(
     claim = await db["insurance_claims"].find_one(query)
     if not claim:
         raise HTTPException(status_code=404, detail="Insurance claim not found")
+
+    # Reject test claims on actual submission endpoints (Requirement 7)
+    if claim.get("is_test_claim") or claim.get("is_synthetic"):
+        raise HTTPException(
+            status_code=400,
+            detail="Test claims must use simulated test mode endpoints, not actual insurer submission or payment endpoints."
+        )
 
     current_status = claim.get("status", "")
 
@@ -6064,7 +6082,8 @@ async def submit_claim_to_insurer(
     updated_timeline.append(timeline_entry)
 
     # 4. Shared atomic status transition enforcing active consent at exact time of update (Requirement 2 & 4)
-    res = await db["insurance_claims"].find_one_and_update(
+    res = await _safe_find_one_and_update(
+        db["insurance_claims"],
         {
             "id": claim["id"],
             "consent_status": "granted",
@@ -7670,6 +7689,247 @@ async def preflight_validate_claim(
         "insurer_eligibility_status": insurer_eligibility_status,
         "insurer_eligibility_label": insurer_eligibility_label,
         "insurer_eligibility_note": insurer_eligibility_note,
+    }
+
+
+# ==============================================================================
+# INSURANCE TEST MODE ROUTE HANDLERS
+# ==============================================================================
+
+async def _is_insurance_test_mode_enabled(db: Any) -> bool:
+    setting = await db["system_settings"].find_one({"key": "insurance_test_mode_enabled"})
+    if not setting:
+        return False
+    return bool(setting.get("value") or setting.get("enabled", False))
+
+
+@router.get("/platform-admin/settings/insurance-test-mode")
+async def get_insurance_test_mode_status(
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+) -> dict[str, Any]:
+    """Retrieve current platform Insurance Test Mode configuration status (Platform Admin ONLY)."""
+    if principal.role != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Platform Admin privileges required to view Insurance Test Mode configuration.",
+        )
+    db = mongo_database.database()
+    enabled = await _is_insurance_test_mode_enabled(db)
+    return {
+        "insurance_test_mode_enabled": enabled,
+        "status": "enabled" if enabled else "disabled",
+        "description": "Restricted test environment for synthetic insurance claim lifecycle simulation",
+    }
+
+
+@router.put("/platform-admin/settings/insurance-test-mode")
+async def update_insurance_test_mode_status(
+    payload: dict[str, Any],
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+) -> dict[str, Any]:
+    """Toggle Insurance Test Mode configuration (Platform Admin ONLY). Default is disabled."""
+    if principal.role != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Platform Admin privileges required to toggle Insurance Test Mode configuration.",
+        )
+    db = mongo_database.database()
+    prev_setting = await db["system_settings"].find_one({"key": "insurance_test_mode_enabled"})
+    prev_value = bool(prev_setting.get("value") or prev_setting.get("enabled", False)) if prev_setting else False
+
+    enabled = bool(payload.get("enabled", False))
+    now = datetime.now(UTC).isoformat()
+
+    await db["system_settings"].update_one(
+        {"key": "insurance_test_mode_enabled"},
+        {"$set": {
+            "key": "insurance_test_mode_enabled",
+            "value": enabled,
+            "enabled": enabled,
+            "updated_by": principal.user_id,
+            "updated_at": now,
+        }},
+        upsert=True,
+    )
+
+    await db["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        "tenant_id": principal.tenant_id,
+        "actor_id": principal.user_id,
+        "action": "platform_setting.insurance_test_mode_updated",
+        "resource_type": "system_setting",
+        "resource_id": "insurance_test_mode_enabled",
+        "metadata": {
+            "previous_value": prev_value,
+            "new_value": enabled,
+            "updated_by": principal.user_id,
+        },
+        "created_at": now,
+    })
+
+    return {
+        "insurance_test_mode_enabled": enabled,
+        "previous_value": prev_value,
+        "status": "enabled" if enabled else "disabled",
+        "message": f"Insurance Test Mode has been {'enabled' if enabled else 'disabled'}.",
+    }
+
+
+@router.post("/clinic-admin/insurance/claims/{claim_id}/generate-simulated-reference")
+async def generate_simulated_insurer_reference(
+    claim_id: str,
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+) -> dict[str, Any]:
+    """Dynamically generate a unique simulated insurer acknowledgment reference for test claims."""
+    require_permission(principal, "clinic:insurance:write")
+    db = mongo_database.database()
+
+    enabled = await _is_insurance_test_mode_enabled(db)
+    if not enabled:
+        raise HTTPException(status_code=400, detail="Insurance Test Mode is disabled. Simulated references cannot be generated.")
+
+    claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_id}, {"claim_reference": claim_id}],
+    })
+    if not claim:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
+
+    if not claim.get("is_test_claim"):
+        raise HTTPException(status_code=400, detail="Ordinary claims cannot generate or use simulated test references.")
+
+    provider_code = (claim.get("provider_name") or "STAR").replace(" ", "").upper()[:4]
+    sim_ref = f"SIM-{provider_code}-{datetime.now(UTC).year}-{secrets.token_hex(3).upper()}"
+
+    return {
+        "claim_id": claim["id"],
+        "is_test_claim": True,
+        "simulated_reference": sim_ref,
+        "message": "Dynamic simulated insurer reference generated successfully.",
+    }
+
+
+@router.post("/clinic-admin/insurance/claims/{claim_id}/simulate-lifecycle-transition")
+async def simulate_claim_lifecycle_transition(
+    claim_id: str,
+    payload: dict[str, Any],
+    principal: MongoPrincipal = Depends(clinic_admin_dep),
+) -> dict[str, Any]:
+    """Execute complete simulated insurance lifecycle transition for test claims without external transactions or real emails."""
+    require_permission(principal, "clinic:insurance:write")
+    db = mongo_database.database()
+
+    enabled = await _is_insurance_test_mode_enabled(db)
+    if not enabled:
+        raise HTTPException(status_code=400, detail="Insurance Test Mode is disabled. Lifecycle simulation is forbidden.")
+
+    claim = await db["insurance_claims"].find_one({
+        "tenant_id": principal.tenant_id,
+        "$or": [{"id": claim_id}, {"claim_reference": claim_id}],
+    })
+    if not claim:
+        raise HTTPException(status_code=404, detail="Insurance claim not found")
+
+    if not claim.get("is_test_claim"):
+        raise HTTPException(status_code=400, detail="Ordinary claims cannot execute simulated test lifecycle transitions.")
+
+    # Enforce active consent
+    if claim.get("consent_status") != "granted" or not claim.get("patient_consented"):
+        raise HTTPException(status_code=403, detail="Patient data sharing consent is not active or has been withdrawn.")
+
+    valid_statuses = {**CLAIM_STATUS_LABELS, **REIMBURSEMENT_STATUS_LABELS}
+    target_status = str(payload.get("target_status", "submitted_to_insurer")).lower()
+    if target_status not in valid_statuses:
+        raise HTTPException(status_code=400, detail=f"Invalid target simulation status '{target_status}'")
+
+    current_status = str(claim.get("status", "")).lower()
+
+    # Rule 3A: Prevent invalid transition from 'rejected' directly to 'approved' without reopening workflow
+    if current_status == "rejected" and target_status in {"approved", "partially_approved"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status transition: 'rejected' claim cannot directly transition to 'approved' without an authorized reopening/re-verification workflow."
+        )
+
+    # Rule 3B: Prevent invalid transition from completed reimbursed status back to 'submitted_to_insurer'
+    if current_status in {"fully_reimbursed", "reimbursed", "partially_reimbursed"} and target_status in {"submitted_to_insurer", "ready_for_submission"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status transition: Completed '{current_status}' claim cannot revert back to '{target_status}'."
+        )
+
+    # Rule 4A: Cumulative Reimbursement amount limit check (non-positive, zero, and cumulative exceeding limit validation)
+    raw_reimb_amt = payload.get("reimbursed_amount") or (payload.get("approved_amount") if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"} else None)
+    if raw_reimb_amt is not None:
+        try:
+            reimb_float = float(raw_reimb_amt)
+            if reimb_float <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid reimbursement amount. Amount must be greater than zero."
+                )
+            if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"}:
+                approved_float = float(claim.get("approved_amount") or (claim.get("fee_paise", 0) / 100.0))
+                already_reimbursed = float(claim.get("reimbursed_amount") or 0.0)
+                if (already_reimbursed + reimb_float) > approved_float and approved_float > 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Cumulative reimbursements (₹{already_reimbursed + reimb_float:.2f}) exceed approved claim amount (₹{approved_float:.2f})."
+                    )
+        except ValueError:
+            pass
+
+    sim_ref = payload.get("simulated_reference") or f"SIM-ACK-{secrets.token_hex(3).upper()}"
+    now_iso = datetime.now(UTC).isoformat()
+    status_lbl = valid_statuses[target_status]
+
+    updates: dict[str, Any] = {
+        "status": target_status,
+        "status_label": status_lbl,
+        "insurer_claim_reference": sim_ref,
+        "updated_at": now_iso,
+    }
+
+    if payload.get("approved_amount"):
+        updates["approved_amount"] = str(payload["approved_amount"])
+    if payload.get("rejection_reason"):
+        updates["rejection_reason"] = str(payload["rejection_reason"])
+
+    # Append simulated timeline entry
+    timeline = list(claim.get("timeline") or [])
+    timeline.append({
+        "stage": "simulated_transition",
+        "status": target_status,
+        "title": f"Test Mode: {status_lbl}",
+        "description": f"Simulated transition to {status_lbl} under Insurance Test Mode. Reference: {sim_ref}.",
+        "occurred_at": now_iso,
+        "is_simulated": True,
+        "actor_role": "clinic_admin",
+    })
+    updates["timeline"] = timeline
+
+    await db["insurance_claims"].update_one({"id": claim["id"]}, {"$set": updates})
+
+    # Capture in internal test notification sink (Requirement 8)
+    await db["test_notifications"].insert_one({
+        "id": f"test-notif-{secrets.token_hex(4)}",
+        "tenant_id": principal.tenant_id,
+        "claim_id": claim["id"],
+        "patient_id": claim.get("patient_id"),
+        "status": target_status,
+        "simulated_reference": sim_ref,
+        "message": f"Simulated claim notification for test claim {claim['claim_reference']}: Status changed to {status_lbl}",
+        "created_at": now_iso,
+    })
+
+    return {
+        "id": claim["id"],
+        "claim_reference": claim["claim_reference"],
+        "status": target_status,
+        "status_label": status_lbl,
+        "is_test_claim": True,
+        "insurer_claim_reference": sim_ref,
+        "message": f"Test claim lifecycle simulated to {status_lbl}.",
     }
 
 
