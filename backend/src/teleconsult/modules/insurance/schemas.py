@@ -442,6 +442,7 @@ class InsuranceClaimItemResponse(BaseModel):
     claim_reference: str
     appointment_id: str
     appointment_display_id: str
+    is_test_claim: bool = False
     doctor_name: str
     specialty: str
     consultation_date: str
@@ -489,6 +490,7 @@ class InsuranceClaimDetailResponse(BaseModel):
     appointment_id: str
     appointment_display_id: str
     clinic_id: str
+    is_test_claim: bool = False
     doctor_name: str
     specialty: str
     consultation_date: str
@@ -703,6 +705,7 @@ class ClaimDocumentPackageResponse(BaseModel):
     claim_reference: str
     appointment_id: str
     appointment_display_id: str
+    is_test_claim: bool = False
     patient_id: str
     patient_name: str
     policy_id: str
