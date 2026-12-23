@@ -248,6 +248,17 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       });
     } catch (err) {
       showToast(err.message || "Unable to preview supporting document.", "error");
+      if (err.message && (err.message.includes("403") || err.message.toLowerCase().includes("consent") || err.message.toLowerCase().includes("withdrawn"))) {
+        setDocPackage((prev) =>
+          prev
+            ? {
+                ...prev,
+                consent_status: "withdrawn",
+                patient_consented: false,
+              }
+            : null,
+        );
+      }
     } finally {
       setPreviewLoadingDocId(null);
     }
@@ -266,6 +277,17 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       showToast(`Downloaded "${doc.file_name || doc.title}".`, "success");
     } catch (err) {
       showToast(err.message || "Unable to download supporting document.", "error");
+      if (err.message && (err.message.includes("403") || err.message.toLowerCase().includes("consent") || err.message.toLowerCase().includes("withdrawn"))) {
+        setDocPackage((prev) =>
+          prev
+            ? {
+                ...prev,
+                consent_status: "withdrawn",
+                patient_consented: false,
+              }
+            : null,
+        );
+      }
     } finally {
       setDownloadingDocId(null);
     }
@@ -440,6 +462,21 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
       fetchClaims(currentPage);
     } catch (err) {
       showToast(err.message || "Failed to submit claim to insurer.", "error");
+      // Immediately refresh consent & package status upon rejection (e.g. withdrawn consent / unverified mandatory docs)
+      try {
+        const refreshedPkg = await insuranceApi.getClaimDocumentPackage(submitModalClaimId);
+        setDocPackage(refreshedPkg);
+      } catch (pkgErr) {
+        setDocPackage((prev) =>
+          prev
+            ? {
+                ...prev,
+                consent_status: "withdrawn",
+                patient_consented: false,
+              }
+            : null,
+        );
+      }
     } finally {
       setSubmittingToInsurer(false);
     }
