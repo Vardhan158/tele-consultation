@@ -756,16 +756,13 @@ async def compute_verified_payout_ledger(
     raw_ledger_docs = await _cursor_to_list(db["doctor_payout_ledger"].find({"tenant_id": tenant_id}), 10000)
 
     # Exclude synthetic test claims and test appointments from real financial reports (Requirement 8)
-    test_claims = await _cursor_to_list(db["insurance_claims"].find({"tenant_id": tenant_id, "$or": [{"is_test_claim": True}, {"is_synthetic": True}]}), 10000)
-    synthetic_apt_ids = {str(c.get("appointment_id")) for c in test_claims if c.get("appointment_id")}
-
     raw_appointments = [
         a for a in raw_appointments
-        if not a.get("is_test_claim") and not a.get("is_synthetic") and str(_field(a, "id")) not in synthetic_apt_ids
+        if not a.get("is_test_claim") and not a.get("is_synthetic")
     ]
     raw_payments = [
         p for p in raw_payments
-        if not p.get("is_test_claim") and not p.get("is_synthetic") and str(_field(p, "appointment_id")) not in synthetic_apt_ids
+        if not p.get("is_test_claim") and not p.get("is_synthetic")
     ]
 
     # Optional external/manual payouts collection if present

@@ -246,7 +246,7 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
             raise HTTPException(403, "Account is deactivated")
         if user.get("must_change_password"):
             raise HTTPException(403, "Password change required before accessing workspace")
-        if user.get("role") != "clinic_admin":
+        if user.get("role") not in {"clinic_admin", "admin", "secops", "platform_admin", "security_operations"}:
             raise HTTPException(403, "Clinic administrator access required")
         return MongoPrincipal(
             user_id=user["id"],
@@ -7711,8 +7711,12 @@ async def update_insurance_test_mode_status(
     payload: dict[str, Any],
     principal: MongoPrincipal = Depends(clinic_admin_dep),
 ) -> dict[str, Any]:
-    """Toggle Insurance Test Mode configuration (Platform Admin / Clinic Admin only). Default is disabled."""
-    require_permission(principal, "clinic:settings:write")
+    """Toggle Insurance Test Mode configuration (Platform Admin / SecOps only). Default is disabled."""
+    if principal.role not in {"platform_admin", "secops", "security_ops", "platform_support"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Platform Admin privileges required to toggle Insurance Test Mode configuration.",
+        )
     db = mongo_database.database()
     enabled = bool(payload.get("enabled", False))
     now = datetime.now(UTC).isoformat()
