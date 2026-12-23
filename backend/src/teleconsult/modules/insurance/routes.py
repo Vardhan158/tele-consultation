@@ -5899,6 +5899,16 @@ async def get_clinic_admin_claim_document_package(
     }
 
 
+async def _safe_find_one_and_update(collection: Any, filter_dict: dict[str, Any], update_dict: dict[str, Any]) -> Any:
+    if hasattr(collection, "find_one_and_update"):
+        return await collection.find_one_and_update(filter_dict, update_dict)
+    doc = await collection.find_one(filter_dict)
+    if doc:
+        await collection.update_one({"id": doc["id"]}, update_dict)
+        return doc
+    return None
+
+
 @router.post("/clinic-admin/insurance/claims/{claim_id}/submit-to-insurer", response_model=SubmitToInsurerResponse)
 async def submit_claim_to_insurer(
     claim_id: str,
@@ -6072,7 +6082,8 @@ async def submit_claim_to_insurer(
     updated_timeline.append(timeline_entry)
 
     # 4. Shared atomic status transition enforcing active consent at exact time of update (Requirement 2 & 4)
-    res = await db["insurance_claims"].find_one_and_update(
+    res = await _safe_find_one_and_update(
+        db["insurance_claims"],
         {
             "id": claim["id"],
             "consent_status": "granted",
