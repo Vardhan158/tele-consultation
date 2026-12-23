@@ -7,10 +7,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from teleconsult.config.settings import get_settings
+from teleconsult.modules.patient_portal.avatar_storage import (
+    PHOTO_ID_PATTERN,
+    is_disabled_cloudinary_cloud,
+    sanitize_avatar_url,
+    store_avatar_in_mongo,
+)
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.timezone import (
@@ -407,7 +413,7 @@ async def get_profile(
             allergies=allergies_val,
             created_at=document.get("created_at"),
             primary_care_provider=document.get("primary_care_provider"),
-            avatar_url=document.get("avatar_url"),
+            avatar_url=sanitize_avatar_url(document.get("avatar_url")),
         )
     raise HTTPException(status_code=503, detail="No application database is configured")
 
@@ -946,6 +952,8 @@ async def update_profile(
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
         changes = payload.model_dump(exclude_unset=True)
+        if "avatar_url" in changes:
+            changes["avatar_url"] = sanitize_avatar_url(changes["avatar_url"])
         await db["patients"].update_one(
             {"tenant_id": principal.tenant_id, "$or": [{"user_id": principal.user_id}, {"id": principal.user_id}]},
             {"$set": changes},
@@ -987,7 +995,7 @@ async def update_profile(
             allergies=document.get("allergies"),
             created_at=document.get("created_at"),
             primary_care_provider=document.get("primary_care_provider"),
-            avatar_url=document.get("avatar_url"),
+            avatar_url=sanitize_avatar_url(document.get("avatar_url")),
         )
     raise HTTPException(status_code=503, detail="No application database is configured")
 
@@ -1052,6 +1060,23 @@ async def _upload_to_cloudinary(file_bytes: bytes, filename: str, content_type: 
             return secure_url
 
 
+@router.get("/profile/photo/{photo_id}")
+async def get_profile_photo(photo_id: str) -> Response:
+    if not get_settings().mongodb_enabled:
+        raise HTTPException(status_code=503, detail="No application database is configured")
+    if not PHOTO_ID_PATTERN.fullmatch(photo_id):
+        raise HTTPException(status_code=404, detail="Profile photo not found")
+    db = mongo_database.database()
+    doc = await db["profile_avatars"].find_one({"id": photo_id})
+    if not doc or not doc.get("data"):
+        raise HTTPException(status_code=404, detail="Profile photo not found")
+    return Response(
+        content=bytes(doc["data"]),
+        media_type=doc.get("content_type") or "image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 @router.post("/profile/photo")
 async def upload_profile_photo(
     file: UploadFile = File(...),
@@ -1079,15 +1104,38 @@ async def upload_profile_photo(
     if len(file_bytes) == 0:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    secure_url = await _upload_to_cloudinary(
-        file_bytes=file_bytes,
-        filename=file.filename or "profile.jpg",
-        content_type=content_type,
-    )
-
     db = mongo_database.database()
     user_id_str = str(principal.user_id)
     tenant_id_str = str(principal.tenant_id or get_settings().default_tenant_id)
+    filename = file.filename or "profile.jpg"
+
+    secure_url: str | None = None
+    settings = get_settings()
+    cloud_name, api_key, _ = settings.get_cloudinary_credentials()
+    if not cloud_name or not api_key:
+        settings = get_settings(fresh=True)
+        cloud_name, api_key, _ = settings.get_cloudinary_credentials()
+
+    if cloud_name and api_key and not is_disabled_cloudinary_cloud(cloud_name):
+        try:
+            uploaded = await _upload_to_cloudinary(
+                file_bytes=file_bytes,
+                filename=filename,
+                content_type=content_type,
+            )
+            secure_url = sanitize_avatar_url(uploaded)
+        except Exception:
+            secure_url = None
+
+    if not secure_url:
+        secure_url = await store_avatar_in_mongo(
+            db,
+            user_id=user_id_str,
+            tenant_id=tenant_id_str,
+            file_bytes=file_bytes,
+            content_type=content_type,
+            filename=filename,
+        )
 
     patient_doc = await db["patients"].find_one({
         "$or": [

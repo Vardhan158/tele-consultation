@@ -4,6 +4,7 @@ import {
   notificationApi,
   adminNotificationApi,
   patientApi,
+  resolveAvatarUrl,
 } from "../../lib/api";
 import EmergencyModal from "../common/EmergencyModal";
 import { useTranslation } from "../../i18n/I18nContext";
@@ -75,6 +76,11 @@ export default function Header({
   }, [patient]);
 
   const activeUser = currentUser || patient;
+  const avatarUrl = resolveAvatarUrl(activeUser?.avatar_url);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [avatarUrl]);
   const isAdmin = activeUser?.role === "clinic_admin";
   const isDoctor = activeUser?.role === "doctor";
   const name =
@@ -368,11 +374,12 @@ export default function Header({
             aria-haspopup="true"
             className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white transition cursor-pointer group"
           >
-            {activeUser?.avatar_url && !imgError ? (
+            {avatarUrl && !imgError ? (
               <img
-                src={activeUser.avatar_url}
+                src={avatarUrl}
                 alt={name}
                 onError={() => setImgError(true)}
+                referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-full object-cover shadow-sm ring-1 ring-[#577877]/20"
               />
             ) : (

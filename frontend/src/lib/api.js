@@ -13,6 +13,16 @@ export const API_BASE_URL =
   sanitizeApiUrl(import.meta.env.VITE_API_URL) ||
   "http://localhost:8000";
 
+export function resolveAvatarUrl(rawUrl) {
+  if (!rawUrl) return "";
+  const url = String(rawUrl).trim();
+  if (!url) return "";
+  // Skip disabled Cloudinary cloud URLs so browsers do not issue guaranteed 401 requests.
+  if (/^https?:\/\/res\.cloudinary\.com\/dujdjt4l7\//i.test(url)) return "";
+  if (url.startsWith("/")) return `${API_BASE_URL}${url}`;
+  return url;
+}
+
 export async function apiRequest(path, options = {}) {
   const headers =
     options.body instanceof FormData

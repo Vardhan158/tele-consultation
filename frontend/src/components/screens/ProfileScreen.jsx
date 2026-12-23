@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { patientApi, abdmApi } from "../../lib/api";
+import { patientApi, abdmApi, resolveAvatarUrl } from "../../lib/api";
 
 // Shared validator is intentionally exported for form tests and validation reuse.
 // eslint-disable-next-line react-refresh/only-export-components
@@ -134,6 +134,11 @@ export default function ProfileScreen({
 }) {
   const [profile, setProfile] = useState({});
   const [avatarError, setAvatarError] = useState(false);
+  const resolvedAvatarUrl = resolveAvatarUrl(profile.avatar_url);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [resolvedAvatarUrl]);
   const [activeTab, setActiveTab] = useState(initialSection); // 'personal' | 'health' | 'emergency' | 'consent'
   const [isSaved, setIsSaved] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
@@ -658,11 +663,12 @@ export default function ProfileScreen({
               {/* Profile Card */}
               <div className="care-card p-8 text-center space-y-4">
                 {/* Large Avatar Badge */}
-                {profile.avatar_url && !avatarError ? (
+                {resolvedAvatarUrl && !avatarError ? (
                   <img
-                    src={profile.avatar_url}
+                    src={resolvedAvatarUrl}
                     alt={profile.full_name || "Profile avatar"}
                     onError={() => setAvatarError(true)}
+                    referrerPolicy="no-referrer"
                     className="w-24 h-24 rounded-full object-cover mx-auto ring-4 ring-[#F0F5F7] shadow-sm"
                   />
                 ) : (

@@ -6,6 +6,7 @@ import {
   patientApi,
   notificationApi,
   adminNotificationApi,
+  resolveAvatarUrl,
 } from "../../lib/api";
 
 const PUBLIC_NAV_LINKS = [
@@ -27,7 +28,13 @@ export default function Navbar() {
   const [currentUser, setCurrentUser] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const dropdownRef = useRef(null);
+  const avatarUrl = resolveAvatarUrl(currentUser?.avatar_url);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [avatarUrl]);
 
   // Sync authentication state across page navigations
   useEffect(() => {
@@ -373,10 +380,12 @@ export default function Navbar() {
                   aria-haspopup="true"
                   className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-white transition cursor-pointer group"
                 >
-                  {currentUser.avatar_url ? (
+                  {avatarUrl && !imgError ? (
                     <img
-                      src={currentUser.avatar_url}
+                      src={avatarUrl}
                       alt={userName}
+                      onError={() => setImgError(true)}
+                      referrerPolicy="no-referrer"
                       className="w-8 h-8 rounded-full object-cover shadow-sm ring-1 ring-[#577877]/20"
                     />
                   ) : (
@@ -537,10 +546,12 @@ export default function Navbar() {
               {currentUser ? (
                 <>
                   <div className="flex items-center gap-3 p-2 rounded-xl bg-white/80">
-                    {currentUser.avatar_url ? (
+                    {avatarUrl && !imgError ? (
                       <img
-                        src={currentUser.avatar_url}
+                        src={avatarUrl}
                         alt={userName}
+                        onError={() => setImgError(true)}
+                        referrerPolicy="no-referrer"
                         className="w-10 h-10 rounded-full object-cover shadow-sm ring-1 ring-zinc-300"
                       />
                     ) : (

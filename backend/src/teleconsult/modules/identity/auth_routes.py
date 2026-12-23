@@ -18,6 +18,7 @@ from teleconsult.adapters.email.templates import (
 )
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.modules.patient_portal.avatar_storage import sanitize_avatar_url
 from teleconsult.modules.identity.schemas import (
     ChangePasswordRequest,
     LoginRequest,
@@ -567,17 +568,17 @@ async def get_me(request: Request) -> dict[str, object]:
     patient_doc = None
     if user.get("role") == "doctor":
         if doc and doc.get("avatar_url"):
-            avatar_url = doc.get("avatar_url")
+            avatar_url = sanitize_avatar_url(doc.get("avatar_url"))
     else:
         patient_doc = await database["patients"].find_one({
             "tenant_id": user_tenant_id,
             "$or": [{"user_id": user["id"]}, {"id": user["id"]}],
         })
         if patient_doc and patient_doc.get("avatar_url"):
-            avatar_url = patient_doc.get("avatar_url")
+            avatar_url = sanitize_avatar_url(patient_doc.get("avatar_url"))
 
     if not avatar_url:
-        avatar_url = user.get("avatar_url")
+        avatar_url = sanitize_avatar_url(user.get("avatar_url"))
     elif user.get("avatar_url") != avatar_url:
         try:
             await database["users"].update_one(
