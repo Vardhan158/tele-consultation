@@ -7707,7 +7707,12 @@ async def _is_insurance_test_mode_enabled(db: Any) -> bool:
 async def get_insurance_test_mode_status(
     principal: MongoPrincipal = Depends(clinic_admin_dep),
 ) -> dict[str, Any]:
-    """Retrieve current platform Insurance Test Mode configuration status."""
+    """Retrieve current platform Insurance Test Mode configuration status (Platform Admin ONLY)."""
+    if principal.role != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Platform Admin privileges required to view Insurance Test Mode configuration.",
+        )
     db = mongo_database.database()
     enabled = await _is_insurance_test_mode_enabled(db)
     return {
@@ -7729,6 +7734,9 @@ async def update_insurance_test_mode_status(
             detail="Platform Admin privileges required to toggle Insurance Test Mode configuration.",
         )
     db = mongo_database.database()
+    prev_setting = await db["system_settings"].find_one({"key": "insurance_test_mode_enabled"})
+    prev_value = bool(prev_setting.get("value") or prev_setting.get("enabled", False)) if prev_setting else False
+
     enabled = bool(payload.get("enabled", False))
     now = datetime.now(UTC).isoformat()
 
@@ -7751,12 +7759,17 @@ async def update_insurance_test_mode_status(
         "action": "platform_setting.insurance_test_mode_updated",
         "resource_type": "system_setting",
         "resource_id": "insurance_test_mode_enabled",
-        "metadata": {"enabled": enabled},
+        "metadata": {
+            "previous_value": prev_value,
+            "new_value": enabled,
+            "updated_by": principal.user_id,
+        },
         "created_at": now,
     })
 
     return {
         "insurance_test_mode_enabled": enabled,
+        "previous_value": prev_value,
         "status": "enabled" if enabled else "disabled",
         "message": f"Insurance Test Mode has been {'enabled' if enabled else 'disabled'}.",
     }
@@ -7845,17 +7858,23 @@ async def simulate_claim_lifecycle_transition(
             detail=f"Invalid status transition: Completed '{current_status}' claim cannot revert back to '{target_status}'."
         )
 
-    # Rule 4A: Reimbursement amount limit check
+    # Rule 4A: Reimbursement amount limit check (non-positive, zero, and exceeding limit validation)
     raw_reimb_amt = payload.get("reimbursed_amount") or payload.get("approved_amount")
-    if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"} and raw_reimb_amt is not None:
+    if raw_reimb_amt is not None:
         try:
             reimb_float = float(raw_reimb_amt)
-            approved_float = float(claim.get("approved_amount") or (claim.get("fee_paise", 0) / 100.0))
-            if reimb_float > approved_float and approved_float > 0:
+            if reimb_float <= 0:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Reimbursement amount (₹{reimb_float:.2f}) exceeds approved claim amount (₹{approved_float:.2f})."
+                    detail="Invalid reimbursement amount. Amount must be greater than zero."
                 )
+            if target_status in {"partially_reimbursed", "fully_reimbursed", "reimbursed"}:
+                approved_float = float(claim.get("approved_amount") or (claim.get("fee_paise", 0) / 100.0))
+                if reimb_float > approved_float and approved_float > 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Reimbursement amount (₹{reimb_float:.2f}) exceeds approved claim amount (₹{approved_float:.2f})."
+                    )
         except ValueError:
             pass
 
