@@ -301,11 +301,14 @@ def _overall(per_role: dict[str, dict[str, Any]]) -> dict[str, Any]:
 def build_diagnostics(
     session: dict[str, Any] | None,
     events: list[dict[str, Any]],
-    telemetry_samples: list[dict[str, Any]] | None = None,
+    telemetry_samples: list[dict[str, Any]] | datetime | None = None,
     now: datetime | None = None,
     thresholds: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Build the evidence-based diagnostics block including real WebRTC telemetry."""
+    if isinstance(telemetry_samples, datetime):
+        now = telemetry_samples
+        telemetry_samples = None
     now = now or datetime.now(UTC)
     if session is None:
         empty = {role: no_evidence("no_data", "No video session has been recorded") for role in PARTICIPANT_ROLES}

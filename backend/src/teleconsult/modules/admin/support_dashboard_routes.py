@@ -445,7 +445,8 @@ def get_sla_info(
         "sla_due_at": due_at_val,
         "resolution_due_at": due_at_val,
     }
-    res = support_sla.calculate_ticket_sla_info(ticket_mock)
+    config = {**support_sla.DEFAULT_SLA_CONFIG, "is_configured": True}
+    res = support_sla.calculate_ticket_sla_info(ticket_mock, config=config)
     if res["status"] == "within_sla":
         res["status"] = "on_track"
     elif res["status"] == "completed":
