@@ -406,6 +406,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       // Only set to true if an active valid consent was already explicitly recorded and does not require renewal
       setConsentChecked(Boolean(res?.is_granted && !res?.requires_renewal));
     } catch (err) {
+      setClaimConsent(null);
+      setConsentChecked(false);
       setConsentError(
         err.message || "Failed to load claim data sharing consent status.",
       );
@@ -432,6 +434,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       setToastMessage("Insurance data sharing consent granted successfully!");
       await loadClaimConsent(selectedCompletedApt.id, selectedPolicyId);
     } catch (err) {
+      setClaimConsent((prev) => (prev ? { ...prev, is_granted: false, status: "not_granted" } : null));
+      setConsentChecked(false);
       setConsentActionError(
         err.message || "Failed to record data sharing consent.",
       );
