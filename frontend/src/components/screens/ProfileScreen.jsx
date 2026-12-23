@@ -133,6 +133,7 @@ export default function ProfileScreen({
   initialSection = "personal",
 }) {
   const [profile, setProfile] = useState({});
+  const [avatarError, setAvatarError] = useState(false);
   const [activeTab, setActiveTab] = useState(initialSection); // 'personal' | 'health' | 'emergency' | 'consent'
   const [isSaved, setIsSaved] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
@@ -657,10 +658,11 @@ export default function ProfileScreen({
               {/* Profile Card */}
               <div className="care-card p-8 text-center space-y-4">
                 {/* Large Avatar Badge */}
-                {profile.avatar_url ? (
+                {profile.avatar_url && !avatarError ? (
                   <img
                     src={profile.avatar_url}
                     alt={profile.full_name || "Profile avatar"}
+                    onError={() => setAvatarError(true)}
                     className="w-24 h-24 rounded-full object-cover mx-auto ring-4 ring-[#F0F5F7] shadow-sm"
                   />
                 ) : (

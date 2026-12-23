@@ -540,10 +540,10 @@ export default function DoctorManagementTab() {
                   </span>
                 </div>
 
-                {selectedDoctor.documents &&
+                {selectedDoctor?.documents &&
                 selectedDoctor.documents.length > 0 ? (
                   <div className="space-y-2">
-                    {selectedDoctor.documents.map((doc, dIdx) => (
+                    {(selectedDoctor.documents || []).map((doc, dIdx) => (
                       <div
                         key={doc.id || dIdx}
                         className="rounded-xl bg-[#EEF6F3] p-3 text-[11px] text-[#577877] space-y-1.5"
