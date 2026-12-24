@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { notificationApi } from "../../lib/api";
+import { formatNotificationTimestamp } from "../../lib/formatters";
 
 export default function NotificationsScreen({ onNavigate }) {
   const [notifications, setNotifications] = useState([]);
@@ -96,12 +97,8 @@ export default function NotificationsScreen({ onNavigate }) {
                 isUnread,
                 icon,
                 title: n.subject || "Care notification",
-                timestamp: n.created_at
-                  ? new Date(n.created_at).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                    })
-                  : "Today",
+                timestamp:
+                  formatNotificationTimestamp(n.created_at) || "Just now",
                 message: n.body,
                 linkText,
                 targetTab,

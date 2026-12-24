@@ -1,0 +1,69 @@
+const NOTIFICATION_EVENT_LABELS = {
+  SUPPORT_TICKET_CREATED: "Support Ticket Created",
+  PAYMENT_SUCCESS: "Payment Successful",
+  CLAIM_VERIFICATION_COMPLETED: "Claim Verification Completed",
+  APPOINTMENT_CONFIRMED: "Appointment Confirmed",
+  APPOINTMENT_RESCHEDULED: "Appointment Rescheduled",
+  APPOINTMENT_CANCELLED: "Appointment Cancelled",
+  APPOINTMENT_REMINDER: "Appointment Reminder",
+  INSURANCE_CLAIM_SUBMITTED: "Insurance Claim Submitted",
+  CLAIM_CORRECTION_REQUIRED: "Claim Correction Required",
+  CLAIM_SUBMITTED_TO_INSURER: "Claim Submitted to Insurer",
+  ADDITIONAL_DOCUMENTS_REQUESTED: "Additional Documents Requested",
+  FULL_REIMBURSEMENT_RECORDED: "Full Reimbursement Recorded",
+  PARTIAL_REIMBURSEMENT_RECORDED: "Partial Reimbursement Recorded",
+  INSURANCE_POLICY_EXPIRING: "Insurance Policy Expiring",
+  DOCTOR_REASSIGNED: "Doctor Reassigned",
+  CONSULTATION: "Consultation",
+  PRESCRIPTION: "Prescription",
+  SUMMARY: "Consultation Summary",
+  RECORD: "Medical Record",
+};
+
+const UPPERCASE_ACRONYMS = new Set(["ABDM", "ID", "IST", "OTP", "PDF", "SLA", "SMS", "TPA"]);
+
+export function formatNotificationEventLabel(rawType) {
+  if (!rawType) return "Care Update";
+  const normalized = String(rawType)
+    .trim()
+    .replace(/[\s-]+/g, "_")
+    .toUpperCase();
+  if (!normalized) return "Care Update";
+  if (NOTIFICATION_EVENT_LABELS[normalized]) {
+    return NOTIFICATION_EVENT_LABELS[normalized];
+  }
+  return normalized
+    .split("_")
+    .filter(Boolean)
+    .map((word) =>
+      UPPERCASE_ACRONYMS.has(word)
+        ? word
+        : word.charAt(0) + word.slice(1).toLowerCase(),
+    )
+    .join(" ");
+}
+
+export function formatNotificationTimestamp(dateInput) {
+  if (!dateInput) return "";
+  const dt = new Date(dateInput);
+  if (Number.isNaN(dt.getTime())) return "";
+  const datePart = dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  const timePart = dt.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${datePart} · ${timePart}`;
+}
+
+export function formatFileSize(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return "0 KB";
+  if (value >= 1024 * 1024) {
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(value / 1024))} KB`;
+}
