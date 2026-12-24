@@ -67,3 +67,55 @@ export function formatFileSize(bytes) {
   }
   return `${Math.max(1, Math.round(value / 1024))} KB`;
 }
+
+function capitalizeSegment(segment) {
+  if (!segment) return "";
+  return segment.charAt(0).toUpperCase() + segment.slice(1).toLowerCase();
+}
+
+function toTitleCaseWord(word) {
+  return word.replace(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g, (part) => capitalizeSegment(part));
+}
+
+export function formatDoctorName(rawName) {
+  if (!rawName) return "";
+  const collapsed = String(rawName).trim().replace(/\s+/g, " ");
+  if (!collapsed) return "";
+  const withoutPrefix = collapsed.replace(/^(dr\.?\s*)+/i, "").trim();
+  if (!withoutPrefix) return "";
+  const formatted = withoutPrefix
+    .split(" ")
+    .map(toTitleCaseWord)
+    .join(" ");
+  return `Dr. ${formatted}`;
+}
+
+export function formatLanguageName(rawLanguage) {
+  if (!rawLanguage) return "";
+  const collapsed = String(rawLanguage).trim().replace(/\s+/g, " ");
+  if (!collapsed) return "";
+  return collapsed
+    .split(" ")
+    .map(toTitleCaseWord)
+    .join(" ");
+}
+
+export function formatLanguageList(languages) {
+  const list = Array.isArray(languages)
+    ? languages
+    : typeof languages === "string"
+      ? languages.split(",")
+      : [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    const formatted = formatLanguageName(item);
+    if (!formatted) continue;
+    const key = formatted.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(formatted);
+    }
+  }
+  return result;
+}

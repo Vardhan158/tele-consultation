@@ -64,6 +64,10 @@ class DoctorResponse(BaseModel):
     timezone: str = "Asia/Kolkata"
     supported_languages: list[str]
     registration_number: str | None
+    qualifications: list[str] = Field(default_factory=list)
+    experience_years: int | None = None
+    approved_for_consultation: bool = False
+    bio: str | None = None
 
 
 class AvailabilityResponse(BaseModel):

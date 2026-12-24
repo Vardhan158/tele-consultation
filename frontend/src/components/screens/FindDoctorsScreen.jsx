@@ -1,6 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { patientApi } from "../../lib/api";
+import {
+  formatDoctorName,
+  formatLanguageList,
+} from "../../lib/formatters";
 import { SkeletonCard } from "../common/LoadingSystem";
 import PublicNavbar from "../public/PublicNavbar";
 
@@ -63,6 +67,14 @@ function slotDateKeyInZone(value, timeZone) {
   return `${fields.year}-${fields.month}-${fields.day}`;
 }
 
+function isWeekendSlotInZone(value, timeZone) {
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    timeZone: timeZone || "Asia/Kolkata",
+    weekday: "short",
+  }).format(new Date(value));
+  return weekday === "Sat" || weekday === "Sun";
+}
+
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
     if (window.Razorpay) {
@@ -118,32 +130,42 @@ export default function FindDoctorsScreen({
             const nextSlot = futureSlots.length ? futureSlots[0] : null;
 
             const qualList = Array.isArray(doctor.qualifications)
-              ? doctor.qualifications.join(", ")
-              : doctor.qualifications || "MBBS, MD";
+              ? doctor.qualifications.filter(Boolean).join(", ")
+              : typeof doctor.qualifications === "string"
+                ? doctor.qualifications.trim()
+                : "";
 
             const isVerified = Boolean(
               doctor.approved_for_consultation ||
               doctor.approval_status === "approved",
             );
 
+            const formattedName = formatDoctorName(doctor.full_name);
+            const normalizedLanguages = formatLanguageList(
+              doctor.supported_languages || doctor.languages,
+            );
+            const docTimezone = doctor.timezone || "Asia/Kolkata";
+            const weekEndMs = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+            const experienceYears =
+              doctor.experience_years != null &&
+              Number.isFinite(Number(doctor.experience_years))
+                ? Number(doctor.experience_years)
+                : null;
+
             return {
               ...doctor,
-              name: doctor.full_name,
-              fullName: doctor.full_name,
+              name: formattedName,
+              fullName: formattedName,
               clinic: doctor.clinic_name,
               isVerified,
               qualificationsDisplay: qualList,
-              experienceYears: doctor.experience_years ?? 5,
+              experienceYears,
               registrationNumber:
                 doctor.registration_number ||
                 doctor.registrationNo ||
                 "Registration on File",
-              bio:
-                doctor.bio ||
-                doctor.about ||
-                `Qualified ${doctor.specialty || "medical"} specialist providing high-quality teleconsultations, clinical evaluations, and treatment guidance.`,
-              languages: doctor.supported_languages ||
-                doctor.languages || ["English"],
+              bio: String(doctor.bio || doctor.about || "").trim(),
+              languages: normalizedLanguages,
               fee:
                 (doctor.total_payable_paise ?? doctor.fee_paise) == null
                   ? null
@@ -157,19 +179,23 @@ export default function FindDoctorsScreen({
                   ? "Fee calculated at booking"
                   : `${doctor.currency === "USD" ? "$" : doctor.currency === "INR" ? "₹" : (doctor.currency || "INR") + " "} ${((doctor.total_payable_paise ?? doctor.fee_paise) / 100).toFixed(2)} per video visit`,
               availability: futureSlots,
-              timezone: doctor.timezone || "Asia/Kolkata",
-              availableToday: Boolean(
-                nextSlot &&
-                slotDateKeyInZone(
-                  nextSlot.starts_at,
-                  doctor.timezone || "Asia/Kolkata",
-                ) ===
-                  slotDateKeyInZone(now, doctor.timezone || "Asia/Kolkata"),
+              timezone: docTimezone,
+              availableToday: futureSlots.some(
+                (slot) =>
+                  slotDateKeyInZone(slot.starts_at, docTimezone) ===
+                  slotDateKeyInZone(now, docTimezone),
+              ),
+              availableThisWeek: futureSlots.some((slot) => {
+                const ts = new Date(slot.starts_at).getTime();
+                return ts > now.getTime() && ts <= weekEndMs;
+              }),
+              availableWeekend: futureSlots.some((slot) =>
+                isWeekendSlotInZone(slot.starts_at, docTimezone),
               ),
               nextSlot,
               nextSlotLabel: nextSlot
                 ? new Date(nextSlot.starts_at).toLocaleString([], {
-                    timeZone: doctor.timezone || "Asia/Kolkata",
+                    timeZone: docTimezone,
                     weekday: "short",
                     month: "short",
                     day: "numeric",
@@ -451,7 +477,13 @@ export default function FindDoctorsScreen({
       }
       if (
         appliedFilters.availability === "Available this week" &&
-        (!doc.availability || doc.availability.length === 0)
+        !doc.availableThisWeek
+      ) {
+        return false;
+      }
+      if (
+        appliedFilters.availability === "Weekend availability" &&
+        !doc.availableWeekend
       ) {
         return false;
       }
@@ -465,7 +497,9 @@ export default function FindDoctorsScreen({
       // Search
       if (appliedFilters.search) {
         const q = appliedFilters.search.toLowerCase();
-        const matchName = (doc.fullName || "").toLowerCase().includes(q);
+        const matchName =
+          (doc.fullName || "").toLowerCase().includes(q) ||
+          (doc.full_name || "").toLowerCase().includes(q);
         const matchSpec = (doc.specialty || "").toLowerCase().includes(q);
         const matchClinic = (doc.clinic || "").toLowerCase().includes(q);
         return matchName || matchSpec || matchClinic;
@@ -478,9 +512,19 @@ export default function FindDoctorsScreen({
   const sortedDoctors = useMemo(() => {
     const list = [...filteredDoctors];
     if (appliedFilters.sort === "Fee: Low to High") {
-      list.sort((a, b) => (a.fee || 0) - (b.fee || 0));
+      list.sort((a, b) => {
+        if (a.fee == null && b.fee == null) return 0;
+        if (a.fee == null) return 1;
+        if (b.fee == null) return -1;
+        return a.fee - b.fee;
+      });
     } else if (appliedFilters.sort === "Fee: High to Low") {
-      list.sort((a, b) => (b.fee || 0) - (a.fee || 0));
+      list.sort((a, b) => {
+        if (a.fee == null && b.fee == null) return 0;
+        if (a.fee == null) return 1;
+        if (b.fee == null) return -1;
+        return b.fee - a.fee;
+      });
     }
     return list;
   }, [filteredDoctors, appliedFilters.sort]);
@@ -644,7 +688,7 @@ export default function FindDoctorsScreen({
         amount: orderRes.amount_paise,
         currency: "INR",
         name: "Kaizen Care Telehealth",
-        description: `${bookingDoctor.full_name} · ${appointmentType}`,
+        description: `${bookingDoctor.fullName || formatDoctorName(bookingDoctor.full_name)} · ${appointmentType}`,
         order_id: orderRes.order_id,
         handler: async function (response) {
           try {
@@ -961,11 +1005,14 @@ export default function FindDoctorsScreen({
               <span className="font-bold text-zinc-800">
                 {sortedDoctors.length}
               </span>{" "}
-              available doctor{sortedDoctors.length === 1 ? "" : "s"}
+              doctor{sortedDoctors.length === 1 ? "" : "s"}
               {appliedFilters.specialty !== "all" && (
-                <span className="ml-1 text-[#1A7D67] font-semibold">
-                  in {appliedFilters.specialty}
-                </span>
+                <>
+                  {" "}
+                  <span className="text-[#1A7D67] font-semibold">
+                    in {appliedFilters.specialty}
+                  </span>
+                </>
               )}
             </div>
 
@@ -1031,12 +1078,14 @@ export default function FindDoctorsScreen({
           ) : (
             <>
               {/* Redesigned Doctor Cards: Square / Grid layout with 3D Tilt */}
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-5">
                 {paginatedDoctors.map((doc) => {
                   const hasSlots =
                     Array.isArray(doc.availability) &&
                     doc.availability.length > 0;
-                  const initials = (doc.fullName || "MD")
+                  const initials = ((doc.fullName || "")
+                    .replace(/^Dr\.\s*/i, "")
+                    .trim() || "MD")
                     .split(/\s+/)
                     .filter(Boolean)
                     .map((n) => n[0])
@@ -1051,17 +1100,17 @@ export default function FindDoctorsScreen({
                     >
                       {/* Top Section: Avatar & Header */}
                       <div className="space-y-4">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-14 h-14 rounded-none bg-[#EEF6F3] text-[#1A7D67] group-hover:bg-[#1A7D67] group-hover:text-white flex items-center justify-center text-lg font-bold transition-colors duration-300 shadow-xs shrink-0 select-none">
+                        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                          <div className="flex items-center gap-3 min-w-[180px] flex-1">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-none bg-[#EEF6F3] text-[#1A7D67] group-hover:bg-[#1A7D67] group-hover:text-white flex items-center justify-center text-lg font-bold transition-colors duration-300 shadow-xs shrink-0 select-none">
                               {initials}
                             </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 truncate">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <button
                                   type="button"
                                   onClick={() => setSelectedProfileDoctor(doc)}
-                                  className="text-base font-bold text-zinc-800 group-hover:text-[#1A7D67] transition-colors truncate text-left cursor-pointer"
+                                  className="text-base font-bold text-zinc-800 group-hover:text-[#1A7D67] transition-colors truncate text-left cursor-pointer min-w-0"
                                 >
                                   {doc.fullName}
                                 </button>
@@ -1081,7 +1130,7 @@ export default function FindDoctorsScreen({
                           </div>
 
                           <div className="text-right shrink-0">
-                            <span className="text-sm font-bold text-[#1A7D67]">
+                            <span className="text-sm font-bold text-[#1A7D67] whitespace-nowrap">
                               {doc.feeDisplay || "—"}
                             </span>
                           </div>
@@ -1089,11 +1138,11 @@ export default function FindDoctorsScreen({
 
                         {/* Badges / Experience */}
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                          <span className="inline-block px-2.5 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60">
-                            {doc.experienceYears
-                              ? `${doc.experienceYears} Yrs Exp`
-                              : "5+ Yrs Exp"}
-                          </span>
+                          {doc.experienceYears != null && (
+                            <span className="inline-block px-2.5 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/60">
+                              {`${doc.experienceYears} Yrs Exp`}
+                            </span>
+                          )}
                           {doc.qualificationsDisplay && (
                             <span
                               className="inline-block px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-200/60 truncate max-w-[140px]"
@@ -1131,7 +1180,7 @@ export default function FindDoctorsScreen({
                             <span className="truncate">
                               {doc.languages && doc.languages.length > 0
                                 ? doc.languages.join(", ")
-                                : "English"}
+                                : "Not specified"}
                             </span>
                           </p>
                           <p className="flex items-center gap-1.5 text-[11px] text-zinc-500 truncate">
@@ -1230,7 +1279,9 @@ export default function FindDoctorsScreen({
             <div className="flex items-start justify-between border-b border-[#577877]/15 pb-4">
               <div className="flex items-start gap-4">
                 <div className="w-16 h-16 rounded-none bg-[#185A4D] text-white flex items-center justify-center text-xl font-bold shadow-xs shrink-0 select-none">
-                  {(selectedProfileDoctor.fullName || "MD")
+                  {((selectedProfileDoctor.fullName || "")
+                    .replace(/^Dr\.\s*/i, "")
+                    .trim() || "MD")
                     .split(/\s+/)
                     .filter(Boolean)
                     .map((n) => n[0])
@@ -1283,7 +1334,8 @@ export default function FindDoctorsScreen({
                   className="text-xs font-bold text-[#162623] mt-0.5 truncate"
                   title={selectedProfileDoctor.qualificationsDisplay}
                 >
-                  {selectedProfileDoctor.qualificationsDisplay || "MBBS"}
+                  {selectedProfileDoctor.qualificationsDisplay ||
+                    "Not specified"}
                 </div>
               </div>
               <div>
@@ -1291,9 +1343,9 @@ export default function FindDoctorsScreen({
                   Experience
                 </div>
                 <div className="text-xs font-bold text-[#162623] mt-0.5">
-                  {selectedProfileDoctor.experienceYears
+                  {selectedProfileDoctor.experienceYears != null
                     ? `${selectedProfileDoctor.experienceYears} Years`
-                    : "5+ Years"}
+                    : "Not specified"}
                 </div>
               </div>
               <div>
@@ -1326,10 +1378,16 @@ export default function FindDoctorsScreen({
                 </span>
                 Clinical Specialization & Scope of Practice
               </h3>
-              <p className="text-xs text-[#162623] leading-relaxed bg-white p-3.5 rounded-xl border border-[#577877]/15">
-                {selectedProfileDoctor.bio ||
-                  `Qualified ${selectedProfileDoctor.specialty || "medical"} specialist providing high-quality teleconsultations, clinical evaluations, and treatment guidance.`}
-              </p>
+              {selectedProfileDoctor.bio ? (
+                <p className="text-xs text-[#162623] leading-relaxed bg-white p-3.5 rounded-xl border border-[#577877]/15">
+                  {selectedProfileDoctor.bio}
+                </p>
+              ) : (
+                <p className="text-xs text-[#577877] italic leading-relaxed bg-white p-3.5 rounded-xl border border-[#577877]/15">
+                  No clinical description has been provided for this doctor&apos;s
+                  profile yet.
+                </p>
+              )}
             </div>
 
             {/* Languages & Location */}
@@ -1342,7 +1400,7 @@ export default function FindDoctorsScreen({
                   {Array.isArray(selectedProfileDoctor.languages) &&
                   selectedProfileDoctor.languages.length > 0
                     ? selectedProfileDoctor.languages.join(", ")
-                    : "English"}
+                    : "Not specified"}
                 </span>
               </div>
               <div className="space-y-1">
@@ -1374,6 +1432,8 @@ export default function FindDoctorsScreen({
                     >
                       <span className="font-semibold text-[#162623]">
                         {new Date(slot.starts_at).toLocaleString([], {
+                          timeZone:
+                            selectedProfileDoctor.timezone || "Asia/Kolkata",
                           weekday: "short",
                           month: "short",
                           day: "numeric",
@@ -1815,8 +1875,10 @@ export default function FindDoctorsScreen({
               <div className="flex justify-between">
                 <span className="text-[#577877]">Attending Doctor:</span>
                 <span className="font-bold text-[#25836F]">
-                  {paymentConfirmationData.doctor?.full_name ||
-                    paymentConfirmationData.doctor?.fullName}{" "}
+                  {formatDoctorName(
+                    paymentConfirmationData.doctor?.full_name ||
+                      paymentConfirmationData.doctor?.fullName,
+                  )}{" "}
                   ({paymentConfirmationData.doctor?.specialty})
                 </span>
               </div>

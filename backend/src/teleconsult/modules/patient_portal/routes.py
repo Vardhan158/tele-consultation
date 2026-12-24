@@ -253,6 +253,19 @@ async def public_list_doctors(
             total_payable_paise = pricing["total_payable_paise"]
             currency = pricing["currency"]
 
+            raw_quals = document.get("qualifications")
+            if isinstance(raw_quals, list):
+                quals = [str(q).strip() for q in raw_quals if str(q).strip()]
+            elif isinstance(raw_quals, str) and raw_quals.strip():
+                quals = [q.strip() for q in raw_quals.split(",") if q.strip()]
+            else:
+                quals = []
+            raw_exp = document.get("experience_years")
+            try:
+                exp_years = int(raw_exp) if raw_exp is not None and raw_exp != "" else None
+            except (TypeError, ValueError):
+                exp_years = None
+
             responses.append(DoctorResponse(
                 id=UUID(doctor_id), full_name=document.get("full_name", ""),
                 specialty=document.get("specialty", ""), clinic_name=document.get("clinic_name", ""),
@@ -262,6 +275,13 @@ async def public_list_doctors(
                 timezone=document.get("timezone") or clinic_timezone,
                 supported_languages=document.get("supported_languages", []),
                 registration_number=document.get("registration_number"),
+                qualifications=quals,
+                experience_years=exp_years,
+                approved_for_consultation=bool(
+                    document.get("approved_for_consultation")
+                    or document.get("approval_status") == "approved"
+                ),
+                bio=(str(document.get("bio") or document.get("about") or "").strip() or None),
             ))
         return responses
     return []
@@ -1680,14 +1700,36 @@ async def list_doctors(
         if language:
             query["supported_languages"] = {"$elemMatch": {"$regex": f"^{language[:32]}$", "$options": "i"}}
         documents = db["doctors"].find(query).sort("full_name", 1).skip(offset).limit(limit)
-        return [DoctorResponse(
-            id=UUID(document.get("id", document["user_id"])), full_name=document.get("full_name", ""),
-            specialty=document.get("specialty", ""), clinic_name=document.get("clinic_name", ""),
-            fee_paise=int(document["fee_paise"]) if document.get("fee_paise") is not None else None,
-            currency=document.get("currency"), timezone=document.get("timezone") or clinic_timezone,
-            supported_languages=document.get("supported_languages", []),
-            registration_number=document.get("registration_number"),
-        ) async for document in documents]
+        responses = []
+        async for document in documents:
+            raw_quals = document.get("qualifications")
+            if isinstance(raw_quals, list):
+                quals = [str(q).strip() for q in raw_quals if str(q).strip()]
+            elif isinstance(raw_quals, str) and raw_quals.strip():
+                quals = [q.strip() for q in raw_quals.split(",") if q.strip()]
+            else:
+                quals = []
+            raw_exp = document.get("experience_years")
+            try:
+                exp_years = int(raw_exp) if raw_exp is not None and raw_exp != "" else None
+            except (TypeError, ValueError):
+                exp_years = None
+            responses.append(DoctorResponse(
+                id=UUID(document.get("id", document["user_id"])), full_name=document.get("full_name", ""),
+                specialty=document.get("specialty", ""), clinic_name=document.get("clinic_name", ""),
+                fee_paise=int(document["fee_paise"]) if document.get("fee_paise") is not None else None,
+                currency=document.get("currency"), timezone=document.get("timezone") or clinic_timezone,
+                supported_languages=document.get("supported_languages", []),
+                registration_number=document.get("registration_number"),
+                qualifications=quals,
+                experience_years=exp_years,
+                approved_for_consultation=bool(
+                    document.get("approved_for_consultation")
+                    or document.get("approval_status") == "approved"
+                ),
+                bio=(str(document.get("bio") or document.get("about") or "").strip() or None),
+            ))
+        return responses
     return []
 
 

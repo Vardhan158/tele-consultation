@@ -9,6 +9,7 @@ import {
 } from "../../lib/api";
 import { appointmentCategory } from "../../lib/appointmentRules";
 import {
+  formatDoctorName,
   formatFileSize,
   formatNotificationEventLabel,
   formatNotificationTimestamp,
@@ -205,14 +206,6 @@ export default function DashboardScreen({ onNavigate }) {
       map[s] ||
       rawStr.charAt(0).toUpperCase() + rawStr.slice(1).replace(/_/g, " ")
     );
-  };
-
-  // Doctor name formatting helper (PD-04)
-  const formatDoctorName = (rawName) => {
-    if (!rawName) return "";
-    let clean = String(rawName).trim();
-    clean = clean.replace(/^(Dr\.?\s*)+/i, "Dr. ").trim();
-    return clean.startsWith("Dr. ") ? clean : `Dr. ${clean}`;
   };
 
   // Filter active upcoming visits using unified appointmentCategory rule (PD-01, PD-05)

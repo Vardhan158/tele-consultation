@@ -10,6 +10,7 @@ import {
   appointmentCategory,
   canJoinAppointment,
 } from "../../lib/appointmentRules";
+import { formatDoctorName } from "../../lib/formatters";
 import { ButtonLoader, ModalLoader, SkeletonCard, SkeletonList } from "../common/LoadingSystem";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 
@@ -77,9 +78,7 @@ function formatDbAppointment(apt) {
   }
 
   if (docName) {
-    let cleanName = docName.trim();
-    cleanName = cleanName.replace(/^(Dr\.?\s*)+/i, "Dr. ").trim();
-    docName = cleanName.startsWith("Dr. ") ? cleanName : `Dr. ${cleanName}`;
+    docName = formatDoctorName(docName);
   }
 
   const docInitials = docName
