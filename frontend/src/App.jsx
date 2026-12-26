@@ -335,7 +335,12 @@ function AppContent() {
     if (isDoctor) {
       switch (routedTab) {
         case "doctor-dashboard":
-          return <DoctorDashboardScreen onNavigate={handleNavigate} />;
+          return (
+            <DoctorDashboardScreen
+              user={patient}
+              onNavigate={handleNavigate}
+            />
+          );
         case "notifications":
           return <DoctorNotificationsScreen onNavigate={handleNavigate} />;
         case "doctor-appointments":

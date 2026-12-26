@@ -90,7 +90,7 @@ def portal(monkeypatch):
         "patients": [],
         "users": [dict(id=PATIENT, tenant_id="1")],
         "doctors": [dict(id=DOCTOR, tenant_id="1", full_name="Test Doctor", active=True,
-                         approval_status="approved")],
+                         approval_status="approved", approved_for_consultation=True)],
         "payments": [], "clinic_settings": [],
     }
     db = {key: Collection(value) for key, value in rows.items()}
@@ -351,4 +351,6 @@ async def test_eligible_join_uses_existing_booking_without_payment_changes(porta
     assert result.room_id == "teleconsult-apt-45bde4b19136"
     videos.insert_one.assert_awaited_once()
     before["appointments"][0]["status"] = "checked_in"
+    assert rows["appointments"][0].get("checked_in_at")
+    before["appointments"][0]["checked_in_at"] = rows["appointments"][0]["checked_in_at"]
     assert rows == before

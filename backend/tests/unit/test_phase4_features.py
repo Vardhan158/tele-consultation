@@ -139,6 +139,8 @@ async def test_3d_pain_map_intake_and_doctor_annotation(test_setup):
         "tenant_id": tenant_id,
         "full_name": "Dr. Orthopedic Specialist",
         "specialty": "Orthopedics",
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
     })
 
@@ -255,6 +257,8 @@ async def test_in_call_collaborative_teleconsent_workflow(test_setup):
         "tenant_id": tenant_id,
         "full_name": "Dr. Priya Deshmukh",
         "specialty": "General Medicine",
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
     })
 

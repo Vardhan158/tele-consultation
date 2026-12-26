@@ -7,16 +7,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from teleconsult.config.settings import get_settings
-from teleconsult.modules.patient_portal.avatar_storage import (
-    PHOTO_ID_PATTERN,
-    is_disabled_cloudinary_cloud,
-    sanitize_avatar_url,
-    store_avatar_in_mongo,
-)
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.timezone import (
@@ -29,6 +33,12 @@ from teleconsult.modules.patient_portal.appointment_access import (
     expire_pending_payment,
     latest_payment,
     patient_identity_ids,
+)
+from teleconsult.modules.patient_portal.avatar_storage import (
+    PHOTO_ID_PATTERN,
+    is_disabled_cloudinary_cloud,
+    sanitize_avatar_url,
+    store_avatar_in_mongo,
 )
 from teleconsult.modules.patient_portal.schemas import (
     AppointmentCancelRequest,
@@ -229,7 +239,9 @@ async def public_list_doctors(
         query: dict = {
             "tenant_id": str(tenant_id),
             "active": True,
+            "approval_status": "approved",
             "approved_for_consultation": True,
+            "suspended": {"$ne": True},
         }
         if specialty:
             query["specialty"] = {"$regex": specialty[:80], "$options": "i"}
@@ -278,8 +290,10 @@ async def public_list_doctors(
                 qualifications=quals,
                 experience_years=exp_years,
                 approved_for_consultation=bool(
-                    document.get("approved_for_consultation")
-                    or document.get("approval_status") == "approved"
+                    document.get("approved_for_consultation") is True
+                    and document.get("approval_status") == "approved"
+                    and bool(document.get("active", False))
+                    and not bool(document.get("suspended", False))
                 ),
                 bio=(str(document.get("bio") or document.get("about") or "").strip() or None),
             ))
@@ -320,7 +334,9 @@ async def public_doctor_availability(
             "tenant_id": str(tenant_id),
             "id": str(doctor_id),
             "active": True,
+            "approval_status": "approved",
             "approved_for_consultation": True,
+            "suspended": {"$ne": True},
         })
         if doctor is None:
             raise HTTPException(status_code=404, detail="Doctor not found")
@@ -1678,8 +1694,11 @@ async def list_doctors(
         clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
         clinic_timezone = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
         query: dict = {
-            "tenant_id": principal.tenant_id, "active": True,
+            "tenant_id": principal.tenant_id,
+            "active": True,
+            "approval_status": "approved",
             "approved_for_consultation": True,
+            "suspended": {"$ne": True},
         }
         if specialty:
             query["specialty"] = {"$regex": specialty[:80], "$options": "i"}
@@ -1724,8 +1743,10 @@ async def list_doctors(
                 qualifications=quals,
                 experience_years=exp_years,
                 approved_for_consultation=bool(
-                    document.get("approved_for_consultation")
-                    or document.get("approval_status") == "approved"
+                    document.get("approved_for_consultation") is True
+                    and document.get("approval_status") == "approved"
+                    and bool(document.get("active", False))
+                    and not bool(document.get("suspended", False))
                 ),
                 bio=(str(document.get("bio") or document.get("about") or "").strip() or None),
             ))
@@ -1741,7 +1762,16 @@ async def doctor_availability(
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
         clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        doctor = await db["doctors"].find_one({"tenant_id": str(principal.tenant_id), "id": str(doctor_id)})
+        doctor = await db["doctors"].find_one({
+            "tenant_id": str(principal.tenant_id),
+            "id": str(doctor_id),
+            "active": True,
+            "approval_status": "approved",
+            "approved_for_consultation": True,
+            "suspended": {"$ne": True},
+        })
+        if doctor is None:
+            raise HTTPException(status_code=404, detail="Doctor not found")
         clinic_timezone = (clinic_settings or {}).get("timezone") or (doctor or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
         clinic_zone = get_safe_timezone(clinic_timezone)
         blocked_date_set: set[str] = set()
@@ -1795,7 +1825,14 @@ async def book_appointment(
         else:
             effective_idempotency_key = f"apt-idemp-{uuid4()}"
 
-        doctor = await db["doctors"].find_one({"tenant_id": principal.tenant_id, "id": str(payload.doctor_id), "active": True, "approved_for_consultation": True})
+        doctor = await db["doctors"].find_one({
+            "tenant_id": principal.tenant_id,
+            "id": str(payload.doctor_id),
+            "active": True,
+            "approval_status": "approved",
+            "approved_for_consultation": True,
+            "suspended": {"$ne": True},
+        })
         if doctor is None:
             raise HTTPException(status_code=404, detail="Doctor not found")
         clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
@@ -2444,8 +2481,22 @@ async def get_urgent_care_status(
         "status": {"$in": ["waiting", "claimed"]},
     }, sort=[("created_at", -1)])
 
+    on_duty_count = await db["doctors"].count_documents({
+        "tenant_id": str(principal.tenant_id),
+        "active": True,
+        "approval_status": "approved",
+        "approved_for_consultation": True,
+        "suspended": {"$ne": True},
+        "urgent_care_duty": True,
+    })
+
     if not ticket:
-        return {"has_active_request": False, "status": "none"}
+        return {
+            "has_active_request": False,
+            "status": "none",
+            "on_duty_doctors_count": on_duty_count,
+            "doctors_available": on_duty_count > 0,
+        }
 
     waiting_count = 0
     if ticket["status"] == "waiting":
@@ -2467,6 +2518,8 @@ async def get_urgent_care_status(
         "appointment_id": ticket.get("appointment_id"),
         "created_at": ticket.get("created_at"),
         "claimed_at": ticket.get("claimed_at"),
+        "on_duty_doctors_count": on_duty_count,
+        "doctors_available": on_duty_count > 0,
     }
 
 

@@ -271,6 +271,7 @@ async def test_urgent_care_queue_lifecycle(monkeypatch):
         "tenant_id": tenant_id,
         "full_name": "Dr. Sunita Sen",
         "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
         "urgent_care_duty": False,
     })

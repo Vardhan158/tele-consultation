@@ -8,6 +8,7 @@ import {
 } from "../../lib/api";
 import EmergencyModal from "../common/EmergencyModal";
 import { useTranslation } from "../../i18n/I18nContext";
+import { formatDoctorName, getPersonInitials } from "../../lib/formatters";
 
 export default function Header({
   onOpenMobile,
@@ -83,22 +84,22 @@ export default function Header({
   }, [avatarUrl]);
   const isAdmin = activeUser?.role === "clinic_admin";
   const isDoctor = activeUser?.role === "doctor";
-  const name =
+  const rawName =
     activeUser?.full_name ||
     (isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
+  const name =
+    isDoctor && activeUser?.full_name
+      ? formatDoctorName(activeUser.full_name) || rawName
+      : rawName;
   const roleLabel = isAdmin
     ? "Clinic Administrator"
     : isDoctor
       ? "Doctor"
       : "Patient";
-  const initials =
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part[0])
-      .join("")
-      .toUpperCase() || "A";
+  const initials = getPersonInitials(name, {
+    stripDoctorPrefix: isDoctor,
+    fallback: isDoctor ? "D" : "A",
+  });
 
   const fetchUnreadCount = useCallback(async () => {
     if (!activeUser) return;

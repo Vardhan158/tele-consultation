@@ -119,3 +119,74 @@ export function formatLanguageList(languages) {
   }
   return result;
 }
+
+export function getPersonInitials(
+  rawName,
+  { stripDoctorPrefix = false, fallback = "A" } = {},
+) {
+  if (!rawName) return fallback;
+  const collapsed = String(rawName).trim().replace(/\s+/g, " ");
+  if (!collapsed) return fallback;
+  const cleaned = stripDoctorPrefix
+    ? collapsed.replace(/^(dr\.?\s*)+/i, "").trim()
+    : collapsed;
+  const source = cleaned || collapsed;
+  const initials = source
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+  return initials || fallback;
+}
+
+const APPOINTMENT_STATUS_LABELS = {
+  confirmed: "Confirmed",
+  checked_in: "Checked In",
+  in_progress: "In Progress",
+  completed: "Completed",
+  pending: "Pending",
+  pending_payment: "Pending Payment",
+  requested: "Pending",
+  rescheduled: "Rescheduled",
+  cancelled: "Cancelled",
+  expired: "Expired",
+  no_show: "No Show",
+  payment_failed: "Payment Failed",
+};
+
+export function formatAppointmentStatusLabel(
+  rawStatus,
+  { isSessionEnded = false } = {},
+) {
+  const key = String(rawStatus || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (!key) return "Unknown";
+  if (key === "checked_in" && isSessionEnded) {
+    return "Checked In · Ended";
+  }
+  if (APPOINTMENT_STATUS_LABELS[key]) {
+    return APPOINTMENT_STATUS_LABELS[key];
+  }
+  return key
+    .split("_")
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+export function formatPaymentStatusLabel(rawStatus) {
+  const p = String(rawStatus || "")
+    .trim()
+    .toLowerCase();
+  if (p === "captured" || p === "success" || p === "paid") return "Paid";
+  if (p === "not_required" || p === "no_payment_required" || p === "not_needed")
+    return "No Payment Required";
+  if (p === "failed" || p === "payment failed") return "Payment Failed";
+  if (p === "expired" || p === "payment expired") return "Payment Expired";
+  if (p === "refunded") return "Refunded";
+  return "Payment Pending";
+}

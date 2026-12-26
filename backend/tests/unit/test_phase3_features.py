@@ -275,6 +275,8 @@ async def test_doctor_performance_linked_payout_tier(test_setup):
         "tenant_id": tenant_id,
         "full_name": "Dr. Sarah Punctual",
         "specialty": "Cardiology",
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
         "punctuality_rate": 0.98,
         "avg_rating": 4.95,
@@ -347,6 +349,8 @@ async def test_specialty_multidisciplinary_virtual_board(test_setup):
         "tenant_id": tenant_id,
         "full_name": "Dr. Primary Physician",
         "specialty": "Internal Medicine",
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
     })
 
@@ -356,6 +360,8 @@ async def test_specialty_multidisciplinary_virtual_board(test_setup):
         "tenant_id": tenant_id,
         "full_name": "Dr. Consultant Oncologist",
         "specialty": "Medical Oncology",
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
     })
 

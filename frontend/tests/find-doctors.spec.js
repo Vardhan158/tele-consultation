@@ -10,29 +10,11 @@ const MOCK_USER = {
   avatar_url: null,
 };
 
-function makeIsoPlusMinutes(minutesFromNow) {
-  return new Date(Date.now() + minutesFromNow * 60_000).toISOString();
-}
-
-function makeNextWeekendIso() {
-  const dt = new Date();
-  const daysToSaturday = (6 - dt.getUTCDay() + 7) % 7 || 7;
-  // Ensure it's also strictly beyond 7 days if we want to distinguish from "this week"
-  const offset = daysToSaturday <= 7 ? daysToSaturday + 7 : daysToSaturday;
-  dt.setUTCDate(dt.getUTCDate() + offset);
-  dt.setUTCHours(6, 0, 0, 0); // 11:30 AM IST on Saturday
-  return dt.toISOString();
-}
-
-function makeFutureWeekdayIso(daysAhead) {
-  const dt = new Date();
-  dt.setUTCDate(dt.getUTCDate() + daysAhead);
-  const dow = dt.getUTCDay();
-  if (dow === 6) dt.setUTCDate(dt.getUTCDate() + 2);
-  if (dow === 0) dt.setUTCDate(dt.getUTCDate() + 1);
-  dt.setUTCHours(5, 0, 0, 0); // 10:30 AM IST on a weekday
-  return dt.toISOString();
-}
+// Deterministic clock instants for availability filter verification
+const WEDNESDAY_IST_MORNING_UTC = "2026-12-23T04:00:00.000Z"; // Wed 09:30 AM IST
+const SATURDAY_IST_MORNING_UTC = "2026-12-26T04:00:00.000Z"; // Sat 09:30 AM IST
+const SUNDAY_IST_MORNING_UTC = "2026-12-27T04:00:00.000Z"; // Sun 09:30 AM IST
+const TZ_BOUNDARY_FRI_UTC = "2026-12-25T20:00:00.000Z"; // Fri 20:00 UTC | Sat 01:30 IST | Fri 15:00 EST
 
 async function mockFindDoctorsApis(page, doctors, slotsByDoctorId = {}) {
   await page.route("http://localhost:8000/**", async (route) => {
@@ -182,10 +164,12 @@ test.describe("Find Doctors end-to-end verification", () => {
   test("renders actual doctor profile fields from API and preserves formatting across listing, profile modal, and booking modal", async ({
     page,
   }) => {
+    await page.clock.install({ time: new Date(WEDNESDAY_IST_MORNING_UTC) });
     const docId = "22222222-2222-2222-2222-222222222222";
     const profileBio =
       "Senior consultant specializing in preventive cardiology and hypertension.";
-    const slotStart = makeIsoPlusMinutes(120);
+    const slotStart = "2026-12-23T06:00:00.000Z";
+    const slotEnd = "2026-12-23T06:30:00.000Z";
 
     await mockFindDoctorsApis(
       page,
@@ -215,7 +199,7 @@ test.describe("Find Doctors end-to-end verification", () => {
             id: "slot-1",
             doctor_id: docId,
             starts_at: slotStart,
-            ends_at: makeIsoPlusMinutes(150),
+            ends_at: slotEnd,
             timezone: "Asia/Kolkata",
           },
         ],
@@ -255,17 +239,20 @@ test.describe("Find Doctors end-to-end verification", () => {
     ).toBeVisible();
   });
 
-  test("supports search, specialty, language, availability filters, sorting, and reset", async ({
+  test("supports search, specialty, language, availability filters, sorting, and reset on a deterministic weekday", async ({
     page,
   }) => {
+    await page.clock.install({ time: new Date(WEDNESDAY_IST_MORNING_UTC) });
+
     const todayDocId = "33333333-3333-3333-3333-333333333331";
     const weekDocId = "33333333-3333-3333-3333-333333333332";
     const weekendDocId = "33333333-3333-3333-3333-333333333333";
     const noFeeDocId = "33333333-3333-3333-3333-333333333334";
 
-    const todaySlot = makeIsoPlusMinutes(60);
-    const weekdaySlot = makeFutureWeekdayIso(3);
-    const weekendSlot = makeNextWeekendIso();
+    const todaySlot = "2026-12-23T05:00:00.000Z"; // Wed 10:30 AM IST (today + this week, NOT weekend)
+    const todayEnd = "2026-12-23T05:30:00.000Z";
+    const weekdaySlot = "2026-12-25T05:00:00.000Z"; // Fri 10:30 AM IST (this week only)
+    const weekendSlot = "2027-01-02T06:00:00.000Z"; // Sat 11:30 AM IST, 10 days ahead (weekend only)
 
     await mockFindDoctorsApis(
       page,
@@ -341,7 +328,7 @@ test.describe("Find Doctors end-to-end verification", () => {
             id: "s-today",
             doctor_id: todayDocId,
             starts_at: todaySlot,
-            ends_at: makeIsoPlusMinutes(90),
+            ends_at: todayEnd,
             timezone: "Asia/Kolkata",
           },
         ],
@@ -491,5 +478,288 @@ test.describe("Find Doctors end-to-end verification", () => {
       "Dr. Rohan Verma",
       "Dr. Vikram Desai",
     ]);
+  });
+
+  test("Saturday clock classifies same-day Saturday slot as Today, This Week, and Weekend", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date(SATURDAY_IST_MORNING_UTC) });
+    const satDocId = "44444444-4444-4444-4444-444444444441";
+    const monDocId = "44444444-4444-4444-4444-444444444442";
+
+    await mockFindDoctorsApis(
+      page,
+      [
+        {
+          id: satDocId,
+          full_name: "Dr. Saturday Care",
+          specialty: "General Medicine",
+          clinic_name: "Weekend Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "INR",
+          timezone: "Asia/Kolkata",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+        {
+          id: monDocId,
+          full_name: "Dr. Monday Care",
+          specialty: "General Medicine",
+          clinic_name: "Weekday Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "INR",
+          timezone: "Asia/Kolkata",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+      ],
+      {
+        [satDocId]: [
+          {
+            id: "sat-slot",
+            doctor_id: satDocId,
+            starts_at: "2026-12-26T06:00:00.000Z", // Sat 11:30 AM IST
+            ends_at: "2026-12-26T06:30:00.000Z",
+            timezone: "Asia/Kolkata",
+          },
+        ],
+        [monDocId]: [
+          {
+            id: "mon-slot",
+            doctor_id: monDocId,
+            starts_at: "2026-12-28T05:00:00.000Z", // Mon 10:30 AM IST
+            ends_at: "2026-12-28T05:30:00.000Z",
+            timezone: "Asia/Kolkata",
+          },
+        ],
+      },
+    );
+
+    await page.goto("/find-doctors");
+    const listing = page.getByRole("region", {
+      name: "Available Doctors Listing",
+    });
+    const applyBtn = page.getByRole("button", { name: /Apply Filters/i });
+
+    await filterSelect(page, "Availability").selectOption("Available today");
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 1 doctor")).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. Saturday Care" }),
+    ).toBeVisible();
+
+    await filterSelect(page, "Availability").selectOption(
+      "Weekend availability",
+    );
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 1 doctor")).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. Saturday Care" }),
+    ).toBeVisible();
+
+    await filterSelect(page, "Availability").selectOption(
+      "Available this week",
+    );
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 2 doctors")).toBeVisible();
+  });
+
+  test("Sunday clock classifies same-day Sunday slot as Today, This Week, and Weekend", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date(SUNDAY_IST_MORNING_UTC) });
+    const sunDocId = "55555555-5555-5555-5555-555555555551";
+    const tueDocId = "55555555-5555-5555-5555-555555555552";
+
+    await mockFindDoctorsApis(
+      page,
+      [
+        {
+          id: sunDocId,
+          full_name: "Dr. Sunday Care",
+          specialty: "General Medicine",
+          clinic_name: "Sunday Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "INR",
+          timezone: "Asia/Kolkata",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+        {
+          id: tueDocId,
+          full_name: "Dr. Tuesday Care",
+          specialty: "General Medicine",
+          clinic_name: "Weekday Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "INR",
+          timezone: "Asia/Kolkata",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+      ],
+      {
+        [sunDocId]: [
+          {
+            id: "sun-slot",
+            doctor_id: sunDocId,
+            starts_at: "2026-12-27T06:00:00.000Z", // Sun 11:30 AM IST
+            ends_at: "2026-12-27T06:30:00.000Z",
+            timezone: "Asia/Kolkata",
+          },
+        ],
+        [tueDocId]: [
+          {
+            id: "tue-slot",
+            doctor_id: tueDocId,
+            starts_at: "2026-12-29T05:00:00.000Z", // Tue 10:30 AM IST
+            ends_at: "2026-12-29T05:30:00.000Z",
+            timezone: "Asia/Kolkata",
+          },
+        ],
+      },
+    );
+
+    await page.goto("/find-doctors");
+    const listing = page.getByRole("region", {
+      name: "Available Doctors Listing",
+    });
+    const applyBtn = page.getByRole("button", { name: /Apply Filters/i });
+
+    await filterSelect(page, "Availability").selectOption("Available today");
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 1 doctor")).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. Sunday Care" }),
+    ).toBeVisible();
+
+    await filterSelect(page, "Availability").selectOption(
+      "Weekend availability",
+    );
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 1 doctor")).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. Sunday Care" }),
+    ).toBeVisible();
+
+    await filterSelect(page, "Availability").selectOption(
+      "Available this week",
+    );
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 2 doctors")).toBeVisible();
+  });
+
+  test("Timezone boundary evaluates Today and Weekend in each doctor's configured timezone", async ({
+    page,
+  }) => {
+    // Friday 20:00 UTC == Saturday 01:30 IST (Asia/Kolkata) == Friday 15:00 EST (America/New_York)
+    await page.clock.install({ time: new Date(TZ_BOUNDARY_FRI_UTC) });
+    const istDocId = "66666666-6666-6666-6666-666666666661";
+    const estDocId = "66666666-6666-6666-6666-666666666662";
+    const estSatDocId = "66666666-6666-6666-6666-666666666663";
+
+    await mockFindDoctorsApis(
+      page,
+      [
+        {
+          id: istDocId,
+          full_name: "Dr. India Zone",
+          specialty: "Cardiology",
+          clinic_name: "Bengaluru Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "INR",
+          timezone: "Asia/Kolkata",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+        {
+          id: estDocId,
+          full_name: "Dr. Newyork Friday",
+          specialty: "Cardiology",
+          clinic_name: "NYC Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "USD",
+          timezone: "America/New_York",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+        {
+          id: estSatDocId,
+          full_name: "Dr. Newyork Saturday",
+          specialty: "Cardiology",
+          clinic_name: "Brooklyn Clinic",
+          fee_paise: 50000,
+          total_payable_paise: 50000,
+          currency: "USD",
+          timezone: "America/New_York",
+          supported_languages: ["English"],
+          approved_for_consultation: true,
+        },
+      ],
+      {
+        [istDocId]: [
+          {
+            id: "tz-ist-sat",
+            doctor_id: istDocId,
+            starts_at: "2026-12-25T21:00:00.000Z", // Sat 02:30 AM IST -> Today + Weekend + This Week
+            ends_at: "2026-12-25T21:30:00.000Z",
+            timezone: "Asia/Kolkata",
+          },
+        ],
+        [estDocId]: [
+          {
+            id: "tz-est-fri",
+            doctor_id: estDocId,
+            starts_at: "2026-12-25T21:00:00.000Z", // Fri 04:00 PM EST -> Today + This Week, NOT Weekend
+            ends_at: "2026-12-25T21:30:00.000Z",
+            timezone: "America/New_York",
+          },
+        ],
+        [estSatDocId]: [
+          {
+            id: "tz-est-sat",
+            doctor_id: estSatDocId,
+            starts_at: "2026-12-26T06:00:00.000Z", // Sat 01:00 AM EST -> Weekend + This Week, NOT Today
+            ends_at: "2026-12-26T06:30:00.000Z",
+            timezone: "America/New_York",
+          },
+        ],
+      },
+    );
+
+    await page.goto("/find-doctors");
+    const listing = page.getByRole("region", {
+      name: "Available Doctors Listing",
+    });
+    const applyBtn = page.getByRole("button", { name: /Apply Filters/i });
+
+    // Available today: IST Sat doc + EST Fri doc (excludes EST Sat doc because it's tomorrow in NYC)
+    await filterSelect(page, "Availability").selectOption("Available today");
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 2 doctors")).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. India Zone" }),
+    ).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. Newyork Friday" }),
+    ).toBeVisible();
+
+    // Weekend availability: IST Sat doc + EST Sat doc (excludes EST Fri doc even though UTC instant is same as IST Sat!)
+    await filterSelect(page, "Availability").selectOption(
+      "Weekend availability",
+    );
+    await applyBtn.click();
+    await expect(listing.getByText("Showing 2 doctors")).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. India Zone" }),
+    ).toBeVisible();
+    await expect(
+      listing.getByRole("button", { name: "Dr. Newyork Saturday" }),
+    ).toBeVisible();
   });
 });

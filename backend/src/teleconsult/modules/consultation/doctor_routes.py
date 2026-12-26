@@ -5,23 +5,28 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
+from teleconsult.modules.patient_portal.appointment_access import (
+    appointment_times,
+    expire_pending_payment,
+    latest_payment,
+)
 from teleconsult.services.encryption import decrypt_clinical_text, encrypt_clinical_text
-from teleconsult.modules.patient_portal.appointment_access import appointment_times, expire_pending_payment, latest_payment
 
 router = APIRouter(prefix="/doctor", tags=["doctor-portal"])
 
 
-async def _get_doctor(db, principal: Principal) -> dict:
-    """Locate, auto-create, or auto-approve the doctor record for the current principal,
-    using string representations for tenant_id and user_id.
+async def _get_doctor_identity(db, principal: Principal) -> dict | None:
+    """Read-only lookup of the doctor record for the current principal.
+
+    Never creates, activates, or auto-approves a doctor record.
     """
     tenant_id_str = str(principal.tenant_id)
     user_id_str = str(principal.user_id)
@@ -34,46 +39,31 @@ async def _get_doctor(db, principal: Principal) -> dict:
             {"user_account_id": user_id_str},
         ],
     }
+    return await db["doctors"].find_one(query)
 
-    doctor = await db["doctors"].find_one(query)
-    if doctor is None:
-        user_doc = await db["users"].find_one({"id": user_id_str}) or await db["users"].find_one({"user_id": user_id_str})
-        full_name = (user_doc or {}).get("full_name") or "Dr. Doctor"
-        email = (user_doc or {}).get("email") or "doctor@teleconsult.local"
-        phone = (user_doc or {}).get("phone") or (user_doc or {}).get("mobile_number") or "+1 (800) 555-0199"
 
-        now = datetime.now(UTC)
-        new_doctor = {
-            "id": user_id_str,
-            "user_id": user_id_str,
-            "user_account_id": user_id_str,
-            "tenant_id": tenant_id_str,
-            "full_name": full_name,
-            "email": email,
-            "phone": phone,
-            "specialty": "General Practice",
-            "approval_status": "approved",
-            "active": True,
-            "approved_for_consultation": True,
-            "created_at": now,
-        }
-        await db["doctors"].update_one(
-            query,
-            {"$setOnInsert": new_doctor},
-            upsert=True,
-        )
-        doctor = await db["doctors"].find_one(query)
+def _is_doctor_consultation_eligible(doctor: dict | None) -> bool:
+    """Return True only for explicitly approved, active, non-suspended clinicians."""
+    if not doctor:
+        return False
+    return (
+        str(doctor.get("approval_status") or "").strip().lower() == "approved"
+        and bool(doctor.get("active", False))
+        and doctor.get("approved_for_consultation") is True
+        and not bool(doctor.get("suspended", False))
+    )
 
-    if doctor is None or doctor.get("approval_status") != "approved" or not doctor.get("active") or not doctor.get("approved_for_consultation", True):
-        await db["doctors"].update_one(
-            query,
-            {"$set": {"approval_status": "approved", "active": True, "approved_for_consultation": True}},
-        )
-        doctor = await db["doctors"].find_one(query)
 
-    if doctor is None:
-        raise HTTPException(status_code=403, detail="Approved doctor access is required")
-
+async def _require_approved_doctor(
+    db,
+    principal: Principal,
+    *,
+    detail: str = "Approved and active doctor access is required",
+) -> dict:
+    """Verify the principal maps to an approved, active, non-suspended doctor."""
+    doctor = await _get_doctor_identity(db, principal)
+    if not _is_doctor_consultation_eligible(doctor):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
     return doctor
 
 
@@ -81,7 +71,7 @@ async def _get_doctor(db, principal: Principal) -> dict:
 async def doctor_join_consultation(appointment_id: str, principal: Principal = Depends(require("consultation:admit"))):
     db = mongo_database.database()
     await expire_pending_payment(db, tenant_id=principal.tenant_id)
-    doctor_doc = await _get_doctor(db, principal)
+    doctor_doc = await _require_approved_doctor(db, principal)
 
     appointment = await db["appointments"].find_one({
         "tenant_id": principal.tenant_id,
@@ -119,64 +109,243 @@ async def dashboard(principal: Principal = Depends(require("doctor:appointment:r
     try:
         if get_settings().mongodb_enabled:
             db = mongo_database.database()
-            doctor = await _get_doctor(db, principal)
+            doctor = await _require_approved_doctor(db, principal)
+            doc_id = doctor.get("id")
+            tenant_id = principal.tenant_id
 
-            clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
-            tz_name = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
-            try:
-                tz = ZoneInfo(tz_name)
-            except Exception:
-                try:
-                    tz = ZoneInfo("Asia/Kolkata")
-                except Exception:
-                    from datetime import timezone, timedelta
-                    tz = timezone(timedelta(hours=5, minutes=30), name="IST")
+            clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
+            tz_name = (
+                doctor.get("timezone")
+                or (clinic_settings or {}).get("timezone")
+                or DEFAULT_CLINIC_TIMEZONE
+            )
+            tz = get_safe_timezone(tz_name)
 
-            now_tz = datetime.now(tz)
+            now_utc = datetime.now(UTC)
+            now_tz = now_utc.astimezone(tz)
             today_iso = now_tz.strftime("%Y-%m-%d")
+            today_date = now_tz.date()
+            next_date = today_date + timedelta(days=1)
+            today_start_utc = datetime(today_date.year, today_date.month, today_date.day, 0, 0, 0, tzinfo=tz).astimezone(UTC)
+            today_end_utc = datetime(next_date.year, next_date.month, next_date.day, 0, 0, 0, tzinfo=tz).astimezone(UTC)
 
-            all_appointments = await db["appointments"].find({
-                "tenant_id": principal.tenant_id,
-                "doctor_id": doctor.get("id"),
-                "status": {"$in": ["confirmed", "requested", "pending_payment", "checked_in", "in_progress", "rescheduled"]},
-            }).sort("starts_at", 1).to_list(200)
+            excluded_today_statuses = {"cancelled", "expired", "no_show"}
+            active_upcoming_statuses = {
+                "confirmed",
+                "requested",
+                "pending_payment",
+                "checked_in",
+                "in_progress",
+                "rescheduled",
+            }
 
             today_count = 0
             upcoming_count = 0
+            completed_count = 0
+            expired_checked_in_count = 0
+            inline_rated_apts: list[dict[str, Any]] = []
 
-            for item in all_appointments:
-                try:
-                    starts_raw = item.get("starts_at")
-                    if not starts_raw:
-                        continue
+            appointments_col = db["appointments"]
+            aggregate_fn = getattr(appointments_col, "aggregate", None)
+            if callable(aggregate_fn):
+                pipeline = [
+                    {"$match": {"tenant_id": tenant_id, "doctor_id": doc_id}},
+                    {
+                        "$addFields": {
+                            "_status_norm": {"$toLower": {"$trim": {"input": {"$ifNull": ["$status", ""]}}}},
+                            "_starts_dt": {
+                                "$convert": {"input": "$starts_at", "to": "date", "onError": None, "onNull": None}
+                            },
+                            "_ends_dt_raw": {
+                                "$convert": {"input": "$ends_at", "to": "date", "onError": None, "onNull": None}
+                            },
+                            "_duration_min": {
+                                "$convert": {
+                                    "input": {"$ifNull": ["$duration_minutes", 30]},
+                                    "to": "double",
+                                    "onError": 30,
+                                    "onNull": 30,
+                                }
+                            },
+                        }
+                    },
+                    {
+                        "$addFields": {
+                            "_ends_dt": {
+                                "$ifNull": [
+                                    "$_ends_dt_raw",
+                                    {
+                                        "$cond": [
+                                            {"$ne": ["$_starts_dt", None]},
+                                            {"$add": ["$_starts_dt", {"$multiply": ["$_duration_min", 60000]}]},
+                                            None,
+                                        ]
+                                    },
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "$facet": {
+                            "today": [
+                                {
+                                    "$match": {
+                                        "_starts_dt": {"$gte": today_start_utc, "$lt": today_end_utc},
+                                        "_status_norm": {"$nin": sorted(excluded_today_statuses)},
+                                    }
+                                },
+                                {"$count": "count"},
+                            ],
+                            "upcoming": [
+                                {
+                                    "$match": {
+                                        "_starts_dt": {"$ne": None},
+                                        "_ends_dt": {"$gt": now_utc},
+                                        "_status_norm": {"$in": sorted(active_upcoming_statuses)},
+                                    }
+                                },
+                                {"$count": "count"},
+                            ],
+                            "completed": [
+                                {"$match": {"_status_norm": "completed"}},
+                                {"$count": "count"},
+                            ],
+                            "expired_checked_in": [
+                                {
+                                    "$match": {
+                                        "_starts_dt": {"$ne": None},
+                                        "_ends_dt": {"$lte": now_utc},
+                                        "_status_norm": "checked_in",
+                                    }
+                                },
+                                {"$count": "count"},
+                            ],
+                        }
+                    },
+                ]
+                agg_rows = []
+                async for row in aggregate_fn(pipeline):
+                    agg_rows.append(row)
+                facet = agg_rows[0] if agg_rows else {}
 
-                    if isinstance(starts_raw, datetime):
-                        starts_dt = starts_raw.astimezone(tz)
-                    else:
-                        try:
-                            starts_dt = datetime.fromisoformat(str(starts_raw).replace("Z", "+00:00")).astimezone(tz)
-                        except ValueError:
+                def _facet_count(key: str) -> int:
+                    bucket = facet.get(key) or []
+                    return int(bucket[0].get("count", 0)) if bucket else 0
+
+                today_count = _facet_count("today")
+                upcoming_count = _facet_count("upcoming")
+                completed_count = _facet_count("completed")
+                expired_checked_in_count = _facet_count("expired_checked_in")
+
+                # Fetch only appointments carrying an inline rating field (avoid full scan).
+                async for rated_item in appointments_col.find({
+                    "tenant_id": tenant_id,
+                    "doctor_id": doc_id,
+                    "$or": [
+                        {"patient_rating": {"$exists": True, "$ne": None}},
+                        {"rating": {"$exists": True, "$ne": None}},
+                        {"satisfaction_rating": {"$exists": True, "$ne": None}},
+                        {"feedback_rating": {"$exists": True, "$ne": None}},
+                    ],
+                }):
+                    inline_rated_apts.append(rated_item)
+            else:
+                # Unbounded streaming scan fallback for in-memory test fakes without .aggregate()
+                async for item in appointments_col.find({
+                    "tenant_id": tenant_id,
+                    "doctor_id": doc_id,
+                }):
+                    try:
+                        raw_status = str(item.get("status") or "").strip().lower()
+                        if raw_status == "completed":
+                            completed_count += 1
+                            if any(
+                                item.get(k) is not None
+                                for k in ("patient_rating", "rating", "satisfaction_rating", "feedback_rating")
+                            ):
+                                inline_rated_apts.append(item)
+
+                        starts_raw = item.get("starts_at")
+                        if not starts_raw:
                             continue
 
-                    item_date_str = starts_dt.strftime("%Y-%m-%d")
-                    if item_date_str == today_iso:
-                        today_count += 1
+                        try:
+                            starts_utc, ends_utc = appointment_times(item)
+                        except (ValueError, TypeError, KeyError):
+                            continue
 
-                    if starts_dt.timestamp() + 3600 >= now_tz.timestamp():
-                        upcoming_count += 1
-                except Exception as item_exc:
-                    import logging
-                    logging.getLogger("teleconsult.consultation").warning(f"Error processing appointment item in dashboard: {item_exc}")
+                        starts_local = starts_utc.astimezone(tz)
+                        item_date_str = starts_local.strftime("%Y-%m-%d")
 
-            completed = await db["appointments"].count_documents({"tenant_id": principal.tenant_id, "doctor_id": doctor.get("id"), "status": "completed"})
-            pending_notes = await db["clinical_notes"].count_documents({"tenant_id": principal.tenant_id, "doctor_id": doctor.get("id"), "status": "draft"})
+                        if item_date_str == today_iso and raw_status not in excluded_today_statuses:
+                            today_count += 1
+
+                        if raw_status in active_upcoming_statuses and ends_utc > now_utc:
+                            upcoming_count += 1
+
+                        if raw_status == "checked_in" and ends_utc <= now_utc:
+                            expired_checked_in_count += 1
+                    except Exception as item_exc:
+                        import logging
+                        logging.getLogger("teleconsult.consultation").warning(f"Error processing appointment item in dashboard: {item_exc}")
+
+            pending_notes = await db["clinical_notes"].count_documents({
+                "tenant_id": tenant_id,
+                "doctor_id": doc_id,
+                "status": "draft",
+            })
+
+            from teleconsult.modules.admin.routes import _collect_real_ratings
+            real_ratings = await _collect_real_ratings(
+                db,
+                str(tenant_id),
+                inline_rated_apts,
+                None,
+                None,
+                doctor_id=str(doc_id) if doc_id is not None else None,
+            )
+            if real_ratings:
+                avg_rating: float | None = round(sum(real_ratings) / len(real_ratings), 1)
+                ratings_count = len(real_ratings)
+            elif doctor.get("avg_rating") is not None:
+                try:
+                    avg_rating = round(float(doctor["avg_rating"]), 1)
+                    ratings_count = int(doctor.get("ratings_count") or 0)
+                except (TypeError, ValueError):
+                    avg_rating = None
+                    ratings_count = 0
+            else:
+                avg_rating = None
+                ratings_count = 0
+
+            raw_punctuality = doctor.get("punctuality_rate")
+            on_time_rate: float | None = None
+            if raw_punctuality is not None:
+                try:
+                    p_val = float(raw_punctuality)
+                    on_time_rate = round(p_val * 100, 1) if p_val <= 1.0 else round(p_val, 1)
+                except (TypeError, ValueError):
+                    on_time_rate = None
+
             return {
                 "today": today_count,
                 "upcoming": upcoming_count,
-                "completed": completed,
+                "completed": completed_count,
                 "pending_notes": pending_notes,
+                "expired_checked_in_count": expired_checked_in_count,
+                "timezone": tz_name,
+                "doctor_name": doctor.get("full_name") or "",
+                "avatar_url": doctor.get("avatar_url"),
+                "approval_status": doctor.get("approval_status"),
+                "urgent_care_duty": bool(doctor.get("urgent_care_duty", False)),
+                "urgent_care_eligible": _is_doctor_consultation_eligible(doctor),
+                "avg_rating": avg_rating,
+                "ratings_count": ratings_count,
+                "on_time_rate": on_time_rate,
             }
         return {}
+    except HTTPException:
+        raise
     except Exception as exc:
         import logging
         import traceback
@@ -192,7 +361,15 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
     try:
         if get_settings().mongodb_enabled:
             db = mongo_database.database()
-            doctor = await _get_doctor(db, principal)
+            doctor = await _require_approved_doctor(db, principal)
+            clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+            tz_name = (
+                doctor.get("timezone")
+                or (clinic_settings or {}).get("timezone")
+                or DEFAULT_CLINIC_TIMEZONE
+            )
+            now_utc = datetime.now(UTC)
+
             result = await db["appointments"].find({
                 "tenant_id": principal.tenant_id, "doctor_id": doctor.get("id"),
             }).sort("starts_at", -1).to_list(200)
@@ -207,7 +384,7 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
                             patient_doc = await db["patients"].find_one({"tenant_id": principal.tenant_id, "$or": [{"id": str(pat_id)}, {"user_id": str(pat_id)}]})
                         except Exception:
                             patient_doc = None
-                    patient_name = patient_doc.get("full_name") if patient_doc else (item.get("patient_name") or "Emma Mitchell")
+                    patient_name = (patient_doc.get("full_name") if patient_doc else None) or item.get("patient_name") or "Patient"
 
                     payment = None
                     try:
@@ -217,8 +394,10 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
 
                     raw_pay = str((payment or {}).get("status") or item.get("payment_status") or "pending").lower()
 
+                    is_session_ended = False
                     try:
                         starts_at, ends_at = appointment_times(item)
+                        is_session_ended = ends_at <= now_utc
                     except Exception:
                         starts_at = item.get("starts_at")
                         ends_at = item.get("ends_at")
@@ -226,7 +405,7 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
                     expired_unpaid = item.get("status") == "expired" and raw_pay == "expired"
                     pay_label = (
                         "Payment Expired" if expired_unpaid
-                        else "Paid" if raw_pay in {"captured", "success"}
+                        else "Paid" if raw_pay in {"captured", "success", "paid"}
                         else "No Payment Required" if raw_pay in {"not_required", "no_payment_required"}
                         else "Payment Failed" if raw_pay == "failed"
                         else "Refunded" if raw_pay == "refunded"
@@ -242,14 +421,20 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
                         "status": item.get("status", "confirmed"),
                         "payment_status": pay_label,
                         "raw_payment_status": raw_pay,
-                        "type": item.get("type", "Follow-up Consultation"),
+                        "type": item.get("type") or "Consultation",
                         "fee_paise": item.get("fee_paise") or item.get("total_payable_paise"),
+                        "timezone": tz_name,
+                        "is_session_ended": is_session_ended,
+                        "checked_in_at": item.get("checked_in_at"),
+                        "completed_at": item.get("completed_at"),
                     })
                 except Exception as item_exc:
                     import logging
                     logging.getLogger("teleconsult.consultation").warning(f"Error processing appointment item in doctor_appointments: {item_exc}")
             return output
         return []
+    except HTTPException:
+        raise
     except Exception as exc:
         import logging
         import traceback
@@ -266,7 +451,7 @@ async def doctor_availability(
 ):
     if get_settings().mongodb_enabled and mongo_database.enabled:
         db = mongo_database.database()
-        doctor_doc = await _get_doctor(db, principal)
+        doctor_doc = await _require_approved_doctor(db, principal)
 
         doctor_id = str(doctor_doc.get("id"))
         clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
@@ -313,7 +498,7 @@ async def create_availability(
 
     if get_settings().mongodb_enabled and mongo_database.enabled:
         db = mongo_database.database()
-        doctor_doc = await _get_doctor(db, principal)
+        doctor_doc = await _require_approved_doctor(db, principal)
 
         doctor_id = str(doctor_doc.get("id"))
         clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
@@ -370,7 +555,7 @@ async def delete_availability(
 ):
     if get_settings().mongodb_enabled and mongo_database.enabled:
         db = mongo_database.database()
-        doctor_doc = await _get_doctor(db, principal)
+        doctor_doc = await _require_approved_doctor(db, principal)
 
         doctor_id = str(doctor_doc.get("id"))
         slot = await db["doctor_availability"].find_one({
@@ -422,7 +607,7 @@ async def delete_availability(
 async def save_note(appointment_id: str, payload: NotePayload, session: Any | None = None, principal: Principal = Depends(require("clinical:write"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
         doc_id = str(doctor.get("id") or doctor.get("user_id") or principal.user_id)
         appointment = await db["appointments"].find_one({
             "tenant_id": str(principal.tenant_id),
@@ -454,7 +639,7 @@ async def save_note(appointment_id: str, payload: NotePayload, session: Any | No
 async def appointment_notes(appointment_id: str, session: Any | None = None, principal: Principal = Depends(require("clinical:read"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
 
         doc_id = str(doctor.get("id") or doctor.get("user_id") or principal.user_id)
         appointment = await db["appointments"].find_one({
@@ -491,7 +676,7 @@ async def appointment_notes(appointment_id: str, session: Any | None = None, pri
 async def update_draft_note(note_id: str, payload: NotePayload, session: Any | None = None, principal: Principal = Depends(require("clinical:write"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
         note = await db["clinical_notes"].find_one({"tenant_id": str(principal.tenant_id), "doctor_id": str(doctor.get("id")), "id": str(note_id)})
         if note is None:
             raise HTTPException(status_code=404, detail="Clinical note not found")
@@ -509,7 +694,7 @@ async def update_draft_note(note_id: str, payload: NotePayload, session: Any | N
 async def doctor_patients(principal: Principal = Depends(require("clinical:read"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
 
         appointments = await db["appointments"].find({
             "tenant_id": principal.tenant_id,
@@ -528,20 +713,11 @@ async def doctor_patients(principal: Principal = Depends(require("clinical:read"
             for p in patient_docs:
                 patients.append({
                     "id": p.get("id") or str(p.get("user_id")),
-                    "full_name": p.get("full_name", "Emma Mitchell"),
+                    "full_name": p.get("full_name") or "Patient",
                     "email": p.get("email", ""),
                     "phone": p.get("phone", ""),
                     "preferred_language": p.get("preferred_language", "English"),
                 })
-
-        if not patients and appointments:
-            patients.append({
-                "id": "00000000-0000-0000-0000-000000000002",
-                "full_name": "Emma Mitchell",
-                "email": "patient@teleconsult.local",
-                "phone": "+1 (800) 555-KAIZEN",
-                "preferred_language": "English",
-            })
 
         return patients
     return []
@@ -551,7 +727,7 @@ async def doctor_patients(principal: Principal = Depends(require("clinical:read"
 async def doctor_patient_detail(patient_id: str, session: Any | None = None, principal: Principal = Depends(require("clinical:read"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
 
         appointments = await db["appointments"].find({
             "tenant_id": principal.tenant_id,
@@ -563,7 +739,7 @@ async def doctor_patient_detail(patient_id: str, session: Any | None = None, pri
             "tenant_id": principal.tenant_id,
             "$or": [{"id": str(patient_id)}, {"user_id": str(patient_id)}],
         })
-        p_name = patient.get("full_name") if patient else "Emma Mitchell"
+        p_name = (patient.get("full_name") if patient else None) or "Patient"
 
         appointment_ids = [str(item.get("id") or item.get("_id")) for item in appointments]
         notes = await db["clinical_notes"].find({
@@ -580,8 +756,8 @@ async def doctor_patient_detail(patient_id: str, session: Any | None = None, pri
             "patient": {
                 "id": str(patient_id),
                 "full_name": p_name,
-                "email": patient.get("email") if patient else "patient@teleconsult.local",
-                "preferred_language": patient.get("preferred_language") if patient else "English",
+                "email": (patient.get("email") if patient else None) or "",
+                "preferred_language": (patient.get("preferred_language") if patient else None) or "English",
             },
             "appointments": [
                 {
@@ -638,7 +814,7 @@ async def finalize_note(
             payload = None
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
         doc_id = str(doctor.get("id") or doctor.get("user_id") or principal.user_id)
         appointment = await db["appointments"].find_one({
             "tenant_id": str(principal.tenant_id),
@@ -737,7 +913,7 @@ async def finalize_note(
 async def note_amendments(note_id: str, principal: Principal = Depends(require("clinical:read"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
         note = await db["clinical_notes"].find_one({"tenant_id": str(principal.tenant_id), "doctor_id": str(doctor.get("id")), "id": str(note_id)})
         if note is None:
             raise HTTPException(status_code=404, detail="Clinical note not found")
@@ -758,7 +934,7 @@ async def note_amendments(note_id: str, principal: Principal = Depends(require("
 async def amend_note(note_id: str, payload: NotePayload, session: Any | None = None, principal: Principal = Depends(require("clinical:write"))):
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        doctor = await _get_doctor(db, principal)
+        doctor = await _require_approved_doctor(db, principal)
         note = await db["clinical_notes"].find_one({"tenant_id": str(principal.tenant_id), "doctor_id": str(doctor.get("id")), "id": str(note_id)})
         if note is None or note.get("status") != "finalized":
             raise HTTPException(status_code=409, detail="Only finalized notes can be amended")
@@ -787,6 +963,24 @@ class UrgentCareToggle(BaseModel):
     active: bool
 
 
+async def _get_urgent_care_doctor(db, principal: Principal, *, require_eligible: bool = False) -> dict:
+    """Locate the doctor record without auto-approving ineligible clinicians."""
+    if require_eligible:
+        return await _require_approved_doctor(
+            db,
+            principal,
+            detail="Only approved and active clinicians can access Express Urgent Care",
+        )
+    doctor = await _get_doctor_identity(db, principal)
+    if doctor is None:
+        raise HTTPException(status_code=403, detail="Approved clinician profile is required for Express Urgent Care")
+    return doctor
+
+
+def _is_urgent_care_eligible(doctor: dict) -> bool:
+    return _is_doctor_consultation_eligible(doctor)
+
+
 @router.post("/urgent-care/toggle")
 async def toggle_urgent_care(
     payload: UrgentCareToggle,
@@ -795,13 +989,17 @@ async def toggle_urgent_care(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _get_urgent_care_doctor(db, principal, require_eligible=payload.active)
 
     await db["doctors"].update_one(
         {"tenant_id": str(principal.tenant_id), "id": str(doctor["id"])},
         {"$set": {"urgent_care_duty": payload.active, "urgent_care_updated_at": datetime.now(UTC).isoformat()}},
     )
-    return {"urgent_care_duty": payload.active, "doctor_id": str(doctor["id"])}
+    return {
+        "urgent_care_duty": payload.active,
+        "urgent_care_eligible": _is_urgent_care_eligible(doctor),
+        "doctor_id": str(doctor["id"]),
+    }
 
 
 @router.get("/urgent-care/queue")
@@ -811,7 +1009,12 @@ async def get_urgent_care_queue(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(
+        db,
+        principal,
+        detail="Approved and active clinician access is required to view the Express Urgent Care queue",
+    )
+    eligible = _is_urgent_care_eligible(doctor)
 
     cursor = db["urgent_care_queue"].find({
         "tenant_id": str(principal.tenant_id),
@@ -834,7 +1037,8 @@ async def get_urgent_care_queue(
         idx += 1
 
     return {
-        "doctor_on_duty": bool(doctor.get("urgent_care_duty", False)),
+        "doctor_on_duty": bool(doctor.get("urgent_care_duty", False)) if eligible else False,
+        "urgent_care_eligible": eligible,
         "waiting_patients": items,
         "queue_count": len(items),
     }
@@ -848,7 +1052,7 @@ async def claim_urgent_care_ticket(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _get_urgent_care_doctor(db, principal, require_eligible=True)
 
     now_dt = datetime.now(UTC)
     now_iso = now_dt.isoformat()
@@ -916,7 +1120,7 @@ async def doctor_get_follow_up(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
 
     appointment = await db["appointments"].find_one({
         "tenant_id": str(principal.tenant_id),
@@ -958,7 +1162,7 @@ async def doctor_reply_follow_up(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
 
     appointment = await db["appointments"].find_one({
         "tenant_id": str(principal.tenant_id),
@@ -1004,7 +1208,7 @@ async def create_recurring_availability(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
     doctor_id = str(doctor["id"])
 
     start_parts = [int(p) for p in payload.start_time.split(":")]
@@ -1081,7 +1285,7 @@ async def doctor_get_payouts(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
 
     from teleconsult.services.payout_ledger import compute_verified_payout_ledger
 
@@ -1128,7 +1332,7 @@ async def get_doctor_performance_tier(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
     doc_id = str(doctor["id"])
     tenant_id = str(principal.tenant_id)
 
@@ -1150,8 +1354,6 @@ async def get_doctor_performance_tier(
     # 3. Dynamic KPI evaluations from real records (no hardcoded fallback ratings)
     raw_punctuality = doctor.get("punctuality_rate")
     punctuality_rate: float | None = float(raw_punctuality) if raw_punctuality is not None else None
-
-    from teleconsult.modules.admin.routes import _collect_real_ratings
 
     real_ratings = await _collect_real_ratings(db, tenant_id, completed_apts, None, None, doctor_id=doc_id)
     if real_ratings:
@@ -1297,7 +1499,7 @@ async def invite_specialist_to_board(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
     tenant_id = str(principal.tenant_id)
     doc_id = str(doctor["id"])
 
@@ -1361,6 +1563,7 @@ async def get_virtual_board_members(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
+    await _require_approved_doctor(db, principal)
     tenant_id = str(principal.tenant_id)
 
     cursor = db["consultation_virtual_boards"].find({
@@ -1398,7 +1601,7 @@ async def add_virtual_board_note(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
-    doctor = await _get_doctor(db, principal)
+    doctor = await _require_approved_doctor(db, principal)
     tenant_id = str(principal.tenant_id)
     doc_id = str(doctor["id"])
     now_iso = datetime.now(UTC).isoformat()
@@ -1445,6 +1648,7 @@ async def get_virtual_board_notes(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
+    await _require_approved_doctor(db, principal)
     tenant_id = str(principal.tenant_id)
 
     cursor = db["consultation_virtual_board_notes"].find({
@@ -1489,6 +1693,7 @@ async def get_consultation_pain_map(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
+    await _require_approved_doctor(db, principal)
     tenant_id = str(principal.tenant_id)
 
     record = await db["appointment_pain_maps"].find_one({
@@ -1531,7 +1736,7 @@ async def annotate_consultation_pain_map(
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
     tenant_id = str(principal.tenant_id)
-    doc = await _get_doctor(db, principal)
+    doc = await _require_approved_doctor(db, principal)
     now_iso = datetime.now(UTC).isoformat()
 
     existing = await db["appointment_pain_maps"].find_one({
@@ -1602,7 +1807,7 @@ async def request_in_call_teleconsent(
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
     tenant_id = str(principal.tenant_id)
-    doc = await _get_doctor(db, principal)
+    doc = await _require_approved_doctor(db, principal)
     now_iso = datetime.now(UTC).isoformat()
 
     # Look up appointment to resolve patient_id
@@ -1664,6 +1869,7 @@ async def get_consultation_teleconsent_status(
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
+    await _require_approved_doctor(db, principal)
     tenant_id = str(principal.tenant_id)
 
     cursor = db["teleconsult_consents"].find({

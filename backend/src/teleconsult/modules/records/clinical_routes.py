@@ -393,8 +393,14 @@ async def publish_summary(payload: ClinicalPublication, principal: Principal = D
         "tenant_id": str(principal.tenant_id),
         "$or": [{"id": str(principal.user_id)}, {"user_id": str(principal.user_id)}, {"user_account_id": str(principal.user_id)}],
     })
-    if doctor is None or doctor.get("approval_status") != "approved" or not doctor.get("active"):
-        raise HTTPException(status_code=403, detail="Approved doctor access is required")
+    if (
+        doctor is None
+        or str(doctor.get("approval_status") or "").strip().lower() != "approved"
+        or not bool(doctor.get("active", False))
+        or doctor.get("approved_for_consultation") is not True
+        or bool(doctor.get("suspended", False))
+    ):
+        raise HTTPException(status_code=403, detail="Approved and active doctor access is required")
     appointment = await db["appointments"].find_one({
         "tenant_id": str(principal.tenant_id),
         "$or": [
@@ -431,8 +437,14 @@ async def publish_prescription(payload: ClinicalPublication, principal: Principa
         "tenant_id": str(principal.tenant_id),
         "$or": [{"id": str(principal.user_id)}, {"user_id": str(principal.user_id)}, {"user_account_id": str(principal.user_id)}],
     })
-    if doctor is None or doctor.get("approval_status") != "approved" or not doctor.get("active"):
-        raise HTTPException(status_code=403, detail="Approved doctor access is required")
+    if (
+        doctor is None
+        or str(doctor.get("approval_status") or "").strip().lower() != "approved"
+        or not bool(doctor.get("active", False))
+        or doctor.get("approved_for_consultation") is not True
+        or bool(doctor.get("suspended", False))
+    ):
+        raise HTTPException(status_code=403, detail="Approved and active doctor access is required")
     appointment = await db["appointments"].find_one({
         "tenant_id": str(principal.tenant_id),
         "$or": [

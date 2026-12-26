@@ -265,6 +265,8 @@ async def test_payout_ledger_reconciliation_exclusions_pending_tds_and_csv_parit
         "full_name": "Dr. Ananya Rao",
         "pan_number": "ABCDE1234F",
         "pan_verified": True,
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
     })
     # Doctor 2: Missing PAN, 0% commission contract
@@ -275,6 +277,8 @@ async def test_payout_ledger_reconciliation_exclusions_pending_tds_and_csv_parit
         "full_name": "Dr. Vikram Mehta",
         "pan_number": None,
         "commission_rate": 0.0,
+        "approval_status": "approved",
+        "approved_for_consultation": True,
         "active": True,
     })
 
