@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { authApi, patientApi } from "./lib/api";
 import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
@@ -123,7 +123,10 @@ function AppContent() {
   const [patient, setPatient] = useState(null);
   const [registeredDoctorEmail, setRegisteredDoctorEmail] = useState("");
 
-  const refreshUser = async () => {
+  const authCheckInFlightRef = useRef(false);
+  const lastForbiddenRefreshRef = useRef(0);
+
+  const refreshUser = useCallback(async () => {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
@@ -162,11 +165,69 @@ function AppContent() {
     } finally {
       setCheckingAuth(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     refreshUser();
-  }, []);
+  }, [refreshUser]);
+
+  useEffect(() => {
+    if (!authenticated) return undefined;
+
+    const handleUnauthorized = () => {
+      if (authCheckInFlightRef.current) return;
+      authCheckInFlightRef.current = true;
+      refreshUser()
+        .then((user) => {
+          if (!user?.authenticated) {
+            navigate("/login", { replace: true });
+          }
+        })
+        .finally(() => {
+          authCheckInFlightRef.current = false;
+        });
+    };
+
+    const handleForbidden = (event) => {
+      const path = String(event?.detail?.path || "");
+      // Re-sync session role once if a patient endpoint rejects with 403
+      // (e.g. session cookie switched to a non-patient account in another tab).
+      if (!path.startsWith("/patient/") || patient?.role !== "patient") return;
+      const now = Date.now();
+      if (authCheckInFlightRef.current || now - lastForbiddenRefreshRef.current < 10000) {
+        return;
+      }
+      lastForbiddenRefreshRef.current = now;
+      authCheckInFlightRef.current = true;
+      refreshUser()
+        .then((user) => {
+          if (!user?.authenticated) {
+            navigate("/login", { replace: true });
+          } else if (user.role === "clinic_admin" || user.role === "admin") {
+            navigate("/clinic/overview", { replace: true });
+          } else if (user.role === "doctor") {
+            navigate("/doctor/dashboard", { replace: true });
+          } else if (
+            user.role === "support" ||
+            user.role === "support_supervisor"
+          ) {
+            navigate("/support", { replace: true });
+          } else if (user.role === "secops" || user.role === "security_ops") {
+            navigate("/secops", { replace: true });
+          }
+        })
+        .finally(() => {
+          authCheckInFlightRef.current = false;
+        });
+    };
+
+    window.addEventListener("auth:unauthorized", handleUnauthorized);
+    window.addEventListener("auth:forbidden", handleForbidden);
+    return () => {
+      window.removeEventListener("auth:unauthorized", handleUnauthorized);
+      window.removeEventListener("auth:forbidden", handleForbidden);
+    };
+  }, [authenticated, patient?.role, navigate, refreshUser]);
 
   if (checkingAuth) {
     return (
@@ -254,13 +315,15 @@ function AppContent() {
               setAuthenticated(false);
               setPatient(null);
               navigate("/login", { replace: true });
-            } else if (res.role === "clinic_admin") {
+            } else if (res.role === "clinic_admin" || res.role === "admin") {
               navigate("/clinic/overview", { replace: true });
             } else if (
               res.role === "support" ||
               res.role === "support_supervisor"
             ) {
               navigate("/support", { replace: true });
+            } else if (res.role === "secops" || res.role === "security_ops") {
+              navigate("/secops", { replace: true });
             } else if (res.role === "doctor") {
               navigate("/doctor/dashboard", { replace: true });
             } else {
@@ -322,7 +385,7 @@ function AppContent() {
     ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;
     }
-    if (patient?.role === "clinic_admin") {
+    if (patient?.role === "clinic_admin" || patient?.role === "admin") {
       return (
         <ClinicAdminDashboard
           activeTab={routedTab}

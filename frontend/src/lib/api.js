@@ -62,7 +62,29 @@ export async function apiRequest(path, options = {}) {
       : typeof raw === "object" && raw !== null
         ? raw.message || JSON.stringify(raw)
         : raw;
-    throw new Error(message || `Request failed (${response.status})`);
+    const err = new Error(message || `Request failed (${response.status})`);
+    err.status = response.status;
+    err.path = normalizedPath;
+    const isPublicAuthPath =
+      /^\/auth\/(login|register|verify-email|resend-verification|recovery|reset-password|logout|me)(\/|$)/.test(
+        normalizedPath,
+      );
+    if (typeof window !== "undefined") {
+      if (response.status === 401 && !isPublicAuthPath) {
+        window.dispatchEvent(
+          new CustomEvent("auth:unauthorized", {
+            detail: { path: normalizedPath, status: 401 },
+          }),
+        );
+      } else if (response.status === 403 && !isPublicAuthPath) {
+        window.dispatchEvent(
+          new CustomEvent("auth:forbidden", {
+            detail: { path: normalizedPath, status: 403 },
+          }),
+        );
+      }
+    }
+    throw err;
   }
   if (response.status === 204) return null;
   if (

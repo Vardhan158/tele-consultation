@@ -25,6 +25,7 @@ export default function Header({
   const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
   const langDropdownRef = useRef(null);
+  const pollDisabledRef = useRef(false);
 
   const { t, language, changeLanguage, languages } = useTranslation();
   const currentLangObj =
@@ -32,12 +33,10 @@ export default function Header({
 
   useEffect(() => {
     if (patient) {
+      pollDisabledRef.current = false;
       setCurrentUser(patient);
-      if (
-        !patient.avatar_url &&
-        patient.role !== "doctor" &&
-        patient.role !== "clinic_admin"
-      ) {
+      const patientRole = String(patient.role || "").toLowerCase();
+      if (!patient.avatar_url && patientRole === "patient") {
         patientApi
           ?.getProfile?.()
           ?.then((p) => {
@@ -52,12 +51,10 @@ export default function Header({
         .me()
         .then((u) => {
           if (u?.authenticated) {
+            pollDisabledRef.current = false;
             setCurrentUser(u);
-            if (
-              !u.avatar_url &&
-              u.role !== "doctor" &&
-              u.role !== "clinic_admin"
-            ) {
+            const meRole = String(u.role || "").toLowerCase();
+            if (!u.avatar_url && meRole === "patient") {
               patientApi
                 ?.getProfile?.()
                 ?.then((p) => {
@@ -82,8 +79,10 @@ export default function Header({
   useEffect(() => {
     setImgError(false);
   }, [avatarUrl]);
-  const isAdmin = activeUser?.role === "clinic_admin";
-  const isDoctor = activeUser?.role === "doctor";
+  const role = String(activeUser?.role || "").toLowerCase();
+  const isAdmin = role === "clinic_admin" || role === "admin";
+  const isDoctor = role === "doctor";
+  const isPatient = role === "patient";
   const rawName =
     activeUser?.full_name ||
     (isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
@@ -102,28 +101,40 @@ export default function Header({
   });
 
   const fetchUnreadCount = useCallback(async () => {
-    if (!activeUser) return;
+    if (!activeUser || pollDisabledRef.current) return;
+    if (!isAdmin && !isPatient) return;
     try {
       if (isAdmin) {
         const res = await adminNotificationApi.unreadCount();
         setUnreadCount(res?.unread_count || 0);
-      } else if (!isDoctor) {
+      } else if (isPatient) {
         const items = await notificationApi.list();
         if (Array.isArray(items)) {
           const unread = items.filter((n) => !n.read_at && n.status !== "read" && !n.read);
           setUnreadCount(unread.length);
         }
       }
-    } catch {
-      // Handled silently
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        pollDisabledRef.current = true;
+      }
     }
-  }, [activeUser, isAdmin, isDoctor]);
+  }, [activeUser, isAdmin, isPatient]);
 
   useEffect(() => {
+    if (!activeUser || (!isAdmin && !isPatient) || pollDisabledRef.current) {
+      return undefined;
+    }
     fetchUnreadCount();
-    const interval = setInterval(fetchUnreadCount, 20000); // 20s polling fallback
+    const interval = setInterval(() => {
+      if (pollDisabledRef.current) {
+        clearInterval(interval);
+        return;
+      }
+      fetchUnreadCount();
+    }, 20000); // 20s polling fallback
     return () => clearInterval(interval);
-  }, [activeTab, activeUser, isAdmin, isDoctor, fetchUnreadCount]);
+  }, [activeTab, activeUser, isAdmin, isPatient, fetchUnreadCount]);
 
   // Close dropdown on outside click or escape
   useEffect(() => {
@@ -277,7 +288,7 @@ export default function Header({
       {/* Right Header Elements */}
       <div className="flex items-center gap-2 sm:gap-3 text-xs">
         {/* Phase 1 (F-03): Emergency SOS & Paramedic Card Trigger */}
-        {!isAdmin && !isDoctor && (
+        {isPatient && (
           <button
             type="button"
             onClick={() => setEmergencyModalOpen(true)}
@@ -339,7 +350,7 @@ export default function Header({
         </div>
 
         {/* Notifications (Patient & Clinic Admin) */}
-        {!isDoctor && (
+        {(isPatient || isAdmin) && (
           <button
             type="button"
             onClick={() =>
