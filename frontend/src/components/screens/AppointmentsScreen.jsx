@@ -10,6 +10,7 @@ import {
   appointmentCategory,
   canJoinAppointment,
   getAppointmentStatusBadgeClasses,
+  isActionRequiredAppointment,
   isAppointmentClaimEligibleClient,
   isAppointmentEnded,
 } from "../../lib/appointmentRules";
@@ -18,9 +19,11 @@ import {
   formatCurrencyAmount,
   formatDoctorName,
   formatPaymentStatusLabel,
+  formatResolutionStatusLabel,
 } from "../../lib/formatters";
-import { ButtonLoader, ModalLoader, SkeletonCard, SkeletonList } from "../common/LoadingSystem";
+import { ModalLoader, SkeletonCard } from "../common/LoadingSystem";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
+import AppointmentResolutionPanel from "../resolution/AppointmentResolutionPanel";
 
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
@@ -206,6 +209,17 @@ function formatDbAppointment(apt) {
     completedAt: apt.completed_at || null,
     checkedInAt: apt.checked_in_at || null,
     join_window_minutes: apt.join_window_minutes,
+    resolution_status: apt.resolution_status || "none",
+    resolution_reason: apt.resolution_reason || "",
+    refund_status: apt.refund_status || null,
+    refunded_amount_paise: apt.refunded_amount_paise || 0,
+    reschedule_chain_id: apt.reschedule_chain_id || null,
+    rescheduled_from_appointment_id: apt.rescheduled_from_appointment_id || null,
+    replaced_by_appointment_id: apt.replaced_by_appointment_id || null,
+    payment_transferred_to_appointment_id: apt.payment_transferred_to_appointment_id || null,
+    payment_transferred_from_appointment_id: apt.payment_transferred_from_appointment_id || null,
+    refund_policy_version: apt.refund_policy_version || 1,
+    available_actions: Array.isArray(apt.available_actions) ? apt.available_actions : [],
     fee: feeFull,
     feePaise: totalPaise,
     baseFeePaise,
@@ -225,6 +239,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const setView = (v) => setUserSelectedView(v);
 
   const [activeTab, setActiveTab] = useState("upcoming");
+  const [activeResolutionAptId, setActiveResolutionAptId] = useState(null);
   const [dbAppointments, setDbAppointments] = useState([]);
   const [loadError, setLoadError] = useState("");
   const [now, setNow] = useState(Date.now());
@@ -236,8 +251,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
   const [consultationRoom, setConsultationRoom] = useState(null);
   const [consultationError, setConsultationError] = useState("");
-  const [connectionStatus, setConnectionStatus] =
-    useState("Waiting for doctor");
   const localVideoRef = useRef(null);
   const mediaStreamRef = useRef(null);
 
@@ -264,6 +277,9 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
   const activeUpcomingList = dbAppointments.filter(
     (a) => appointmentCategory(a, now) === "upcoming",
+  );
+  const activeActionRequiredList = dbAppointments.filter((a) =>
+    isActionRequiredAppointment(a),
   );
   const activePastList = dbAppointments.filter(
     (a) => appointmentCategory(a, now) === "past",
@@ -293,20 +309,16 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
           ? navParams.appointment
           : formatDbAppointment(navParams.appointment),
       );
-    } else if (!detailAppointment && dbAppointments.length > 0) {
-      setDetailAppointment(dbAppointments[0]);
+    } else if (dbAppointments.length > 0) {
+      setDetailAppointment((curr) => curr || dbAppointments[0]);
     }
   }, [navParams, dbAppointments]);
 
   const activeApt = detailAppointment || targetApt;
 
   // Active Video Call States
-  const [consultationDuration, setConsultationDuration] = useState(0);
-  const [consultationSideTab, setConsultationSideTab] = useState("chat");
   const [consultationChatMessages, setConsultationChatMessages] = useState([]);
   const [consultationInput, setConsultationInput] = useState("");
-  const [consultationMic, setConsultationMic] = useState(true);
-  const [consultationCam, setConsultationCam] = useState(true);
 
   // Waiting Room Media Controls
   const [micOn, setMicOn] = useState(true);
@@ -338,7 +350,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const [patientPolicies, setPatientPolicies] = useState([]);
   const [selectedPolicyId, setSelectedPolicyId] = useState("");
   const [claimNotes, setClaimNotes] = useState("");
-  const [claimInitiating, setClaimInitiating] = useState(false);
   const [claimInitiateError, setClaimInitiateError] = useState("");
   const [showClaimForm, setShowClaimForm] = useState(false);
   const [activeMasterProviders, setActiveMasterProviders] = useState([]);
@@ -366,7 +377,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
   const [supportingUploading, setSupportingUploading] = useState(false);
   const [supportingUploadError, setSupportingUploadError] = useState("");
   const [previewDoc, setPreviewDoc] = useState(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
 
   // Checkpoint 6: Insurance Data Sharing Consent States
   const [claimConsent, setClaimConsent] = useState(null);
@@ -618,7 +628,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
   const handlePreviewDossierDoc = async (docItem) => {
     if (!docItem) return;
-    setPreviewLoading(true);
     try {
       let previewResult = null;
       if (docItem.category === "consultation_invoice") {
@@ -656,8 +665,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
         err.message || "Failed to load document preview.",
         "error",
       );
-    } finally {
-      setPreviewLoading(false);
     }
   };
 
@@ -1047,7 +1054,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     setDetailAppointment(aptToJoin);
     setView("waiting-room");
     setConsultationError("");
-    setConnectionStatus("Waiting for doctor");
     try {
       const room = await consultationApi.join(aptToJoin.id);
       setConsultationRoom(room);
@@ -1829,9 +1835,13 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       )}
 
       {/* Status Tabs */}
-      <div className="flex items-center gap-6 border-b border-[#577877]/20 pb-2 text-xs font-semibold">
+      <div className="flex items-center gap-6 border-b border-[#577877]/20 pb-2 text-xs font-semibold overflow-x-auto">
         {[
           { id: "upcoming", label: `Upcoming (${loading ? "—" : activeUpcomingList.length})` },
+          {
+            id: "action_required",
+            label: `Action Required (${loading ? "—" : activeActionRequiredList.length})`,
+          },
           { id: "past", label: `Past (${loading ? "—" : activePastList.length})` },
           {
             id: "cancelled",
@@ -1861,6 +1871,62 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       )}
 
       {/* List of Appointments */}
+      {!loading && !loadError && activeTab === "action_required" && (
+        <div className="space-y-4">
+          {activeActionRequiredList.length === 0 ? (
+            <div className="care-card p-12 text-center text-[#577877]">
+              No appointments currently require action or resolution.
+            </div>
+          ) : (
+            activeActionRequiredList.map((apt, idx) => (
+              <div
+                key={`${apt.id || "apt"}-${idx}`}
+                className="care-card p-5 sm:p-6 space-y-3 border-l-4 border-l-amber-500"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-sm text-[#162623]">
+                      {apt.doctor.name}
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
+                      {apt.displayId}
+                    </span>
+                    {apt.resolution_status && apt.resolution_status !== "none" && (
+                      <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                        {formatResolutionStatusLabel(apt.resolution_status)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-semibold text-xs ${getAppointmentStatusBadgeClasses(
+                        apt.rawStatus,
+                        apt.isSessionEnded,
+                      )}`}
+                    >
+                      {apt.status}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-xs text-[#577877]">
+                  {apt.dateFull} · {apt.timeFull}
+                  {apt.resolution_reason ? ` — ${apt.resolution_reason}` : ""}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveResolutionAptId(apt.id)}
+                    className="rounded-xl bg-[#25836F] px-4 py-2 text-xs font-bold text-white hover:bg-[#1d6e5d] cursor-pointer"
+                  >
+                    Resolve / Manage
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       {!loading && !loadError && activeTab === "upcoming" && (
         <div className="space-y-4">
           {activeUpcomingList.length === 0 ? (
@@ -2917,7 +2983,6 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                       {claimDossier.documents?.map((docItem) => {
                         const isAvailable = docItem.status === "Available";
                         const isMissing = docItem.status === "Missing";
-                        const isNA = docItem.status === "Not Applicable";
                         const isSupporting =
                           docItem.category === "supporting_document";
 
@@ -4531,6 +4596,16 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             </div>
           </div>
         </div>
+      )}
+
+      {activeResolutionAptId && (
+        <AppointmentResolutionPanel
+          appointmentId={activeResolutionAptId}
+          onClose={() => setActiveResolutionAptId(null)}
+          onResolved={() => {
+            fetchAppointments();
+          }}
+        />
       )}
     </div>
   );

@@ -9,11 +9,11 @@ from uuid import UUID
 from pymongo import UpdateOne
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from teleconsult.kernel.db.base import Base
+from teleconsult.kernel.db.session import get_engine
 
 from teleconsult import models_registry  # noqa: F401
 from teleconsult.config.settings import get_settings
-from teleconsult.kernel.db.base import Base
-from teleconsult.kernel.db.session import get_engine
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.mongodb.schema import ensure_schema
 

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { doctorApi, patientApi } from "../../lib/api";
 
 export default function TeleconsentModal({
@@ -24,7 +24,7 @@ export default function TeleconsentModal({
     "I confirm truthful disclosure of all ongoing medications, past medical history, and drug allergies.",
   ]);
   const [newClause, setNewClause] = useState("");
-  const [risksDisclosed, setRisksDisclosed] = useState([
+  const [risksDisclosed] = useState([
     "Limitations of remote visual inspection compared to in-person palpation.",
     "Potential necessity for immediate escalation to local emergency care if red flags arise.",
   ]);

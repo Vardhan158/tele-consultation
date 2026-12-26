@@ -116,10 +116,18 @@ async def get_principal(request: Request) -> Principal:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Password change required before accessing workspace")
 
     role = user.get("role", "patient")
-    if role in {"clinic_admin", "admin"}:
+    if role == "platform_admin":
+        permissions = {
+            "platform:admin", "platform:policy:read", "platform:policy:write",
+            "clinic:admin", "clinic:doctor:read", "clinic:doctor:approve",
+            "refund:read", "refund:approve",
+            "support:read", "support:create", "audit:read",
+        }
+    elif role in {"clinic_admin", "admin"}:
         permissions = {
             "clinic:admin", "clinic:doctor:read", "clinic:doctor:approve",
-            "support:read", "support:create",
+            "platform:policy:read",
+            "support:read", "support:create", "audit:read",
         }
     elif role == "doctor":
         permissions = {
@@ -130,13 +138,13 @@ async def get_principal(request: Request) -> Principal:
             "support:read", "support:create",
         }
     elif role == "support":
-        permissions = {"support:agent", "support:read", "support:create"}
+        permissions = {"support:agent", "support:read", "support:create", "platform:policy:read"}
     elif role == "support_supervisor":
         # Supervisors manage tickets and teams only; refund approval and clinical
         # record access are never implied by this role (Checkpoint 7).
-        permissions = {"support:agent", "support:supervise", "refund:read", "support:read", "support:create"}
+        permissions = {"support:agent", "support:supervise", "refund:read", "support:read", "support:create", "platform:policy:read"}
     elif role in {"refund_supervisor", "supervisor", "finance"}:
-        permissions = {"refund:read", "refund:approve"}
+        permissions = {"refund:read", "refund:approve", "platform:policy:read"}
     elif role in {"secops", "security_ops"}:
         permissions = {"secops:read"}
     else:

@@ -2,7 +2,6 @@ import { useEffect, useState, useRef } from "react";
 import { patientApi, abdmApi, resolveAvatarUrl } from "../../lib/api";
 
 // Shared validator is intentionally exported for form tests and validation reuse.
-// eslint-disable-next-line react-refresh/only-export-components
 export function validateProfileField(field, value) {
   const val = (value ?? "").toString().trim();
   switch (field) {
@@ -24,7 +23,7 @@ export function validateProfileField(field, value) {
       return "";
     case "phone": {
       if (!val) return "Mobile number is required.";
-      if (/[A-Za-z#*^%$@!~`_=+{}|;<>?]/.test(val)) {
+      if (/[A-Za-z#*^%$@!~`_=+{}|;<>?]/.test(val.replace(/^\+/, ""))) {
         return "Mobile number must not contain letters or special symbols.";
       }
       const clean = val.replace(/[\s()-]/g, "");
@@ -146,8 +145,14 @@ export default function ProfileScreen({
   const [consents, setConsents] = useState([]);
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
+  const [loadingProfile, setLoadingProfile] = useState(true);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const fileInputRef = useRef(null);
+  const onUserUpdateRef = useRef(onUserUpdate);
+
+  useEffect(() => {
+    onUserUpdateRef.current = onUserUpdate;
+  }, [onUserUpdate]);
 
   const handlePhotoSelect = async (e) => {
     const file = e.target.files?.[0];
@@ -213,8 +218,8 @@ export default function ProfileScreen({
       .then(([p, c]) => {
         if (!active) return;
         if (p) {
-          if (p.avatar_url && typeof onUserUpdate === "function") {
-            onUserUpdate({ avatar_url: p.avatar_url });
+          if (p.avatar_url && typeof onUserUpdateRef.current === "function") {
+            onUserUpdateRef.current({ avatar_url: p.avatar_url });
           }
           const dob = p.date_of_birth || "";
           const createdAt = p.created_at || null;
@@ -278,7 +283,10 @@ export default function ProfileScreen({
         }
         if (c) setConsents(c);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingProfile(false);
+      });
     return () => {
       active = false;
     };
@@ -588,8 +596,9 @@ export default function ProfileScreen({
 
           <button
             type="button"
+            disabled={loadingProfile}
             onClick={handleSave}
-            className="btn-primary !px-6 !py-2.5 rounded-xl font-medium text-sm flex items-center gap-2 shadow-sm shrink-0 cursor-pointer"
+            className="btn-primary !px-6 !py-2.5 rounded-xl font-medium text-sm flex items-center gap-2 shadow-sm shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <span className="material-symbols-outlined !text-white text-lg">
               check

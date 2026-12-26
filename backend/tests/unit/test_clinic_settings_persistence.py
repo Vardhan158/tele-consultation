@@ -1,7 +1,13 @@
 import pytest
+
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal
-from teleconsult.modules.admin.routes import get_clinic_settings, update_clinic_settings, ClinicSettingsPayload
+from teleconsult.modules.admin.routes import (
+    ClinicSettingsPayload,
+    get_clinic_settings,
+    update_clinic_settings,
+)
+
 
 class MockMongoCollection:
     def __init__(self, data=None):

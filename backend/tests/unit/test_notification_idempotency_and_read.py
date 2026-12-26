@@ -1,8 +1,7 @@
-from datetime import UTC, datetime
-from uuid import uuid4
 import pytest
+
 from teleconsult.kernel.authz.policy import Principal
-from teleconsult.modules.notifications.patient_routes import mark_all_read, list_notifications
+from teleconsult.modules.notifications.patient_routes import mark_all_read
 from teleconsult.modules.notifications.service import ensure_patient_notification
 
 

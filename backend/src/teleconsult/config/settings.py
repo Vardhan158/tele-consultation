@@ -93,8 +93,8 @@ class Settings(BaseSettings):
     def get_cloudinary_credentials(self) -> tuple[str, str, str]:
         """Return (cloud_name, api_key, api_secret) parsed from settings, environment, or .env."""
         import os
-        from pathlib import Path
         import urllib.parse
+        from pathlib import Path
 
         cloud_name = self.cloudinary_cloud_name or os.environ.get("CLOUDINARY_CLOUD_NAME") or os.environ.get("TELECONSULT_CLOUDINARY_CLOUD_NAME") or ""
         api_key = self.cloudinary_api_key or os.environ.get("CLOUDINARY_API_KEY") or os.environ.get("TELECONSULT_CLOUDINARY_API_KEY") or ""
@@ -115,7 +115,7 @@ class Settings(BaseSettings):
             for env_path in search_paths:
                 if env_path.is_file():
                     try:
-                        with open(env_path, "r", encoding="utf-8") as f:
+                        with open(env_path, encoding="utf-8") as f:
                             for line in f:
                                 line = line.strip()
                                 if not line or line.startswith("#") or "=" not in line:

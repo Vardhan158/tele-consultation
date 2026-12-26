@@ -1,5 +1,6 @@
 """Comprehensive script to completely wipe and reset MongoDB data."""
 import asyncio
+
 from pymongo import AsyncMongoClient
 
 from teleconsult.config.settings import get_settings

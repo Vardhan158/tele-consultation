@@ -2,15 +2,14 @@
 - F-01: Pre-Flight Claim Health Checker (POST /patient/insurance/claims/preflight-validate)
 - F-03: Geo-Aware Emergency Paramedic Card (GET /patient/emergency-card)
 """
-from datetime import UTC, datetime
 from uuid import uuid4
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from teleconsult.main import create_app
 import teleconsult.kernel.mongodb.client as mc
 from teleconsult.config.settings import get_settings
-from teleconsult.kernel.authz.policy import Principal
+from teleconsult.main import create_app
 
 
 class InMemoryCursor:

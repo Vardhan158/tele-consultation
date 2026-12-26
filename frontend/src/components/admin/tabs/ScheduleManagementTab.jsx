@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -64,7 +64,7 @@ export default function ScheduleManagementTab() {
   });
   const [scheduling, setScheduling] = useState(false);
 
-  const loadSchedules = () => {
+  const loadSchedules = useCallback(() => {
     setLoading(true);
     adminApi
       .schedules(selectedDoctorId === "all" ? null : selectedDoctorId)
@@ -78,11 +78,11 @@ export default function ScheduleManagementTab() {
         showToast(err.message || "Failed to load schedules.", "error");
       })
       .finally(() => setLoading(false));
-  };
+  }, [selectedDoctorId, showToast]);
 
   useEffect(() => {
     loadSchedules();
-  }, [selectedDoctorId]);
+  }, [loadSchedules]);
 
   const handleBlockDate = async (e) => {
     e.preventDefault();

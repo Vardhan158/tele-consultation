@@ -3,14 +3,11 @@ Implements the asynchronous task worker architecture per ADR 0003."""
 
 import argparse
 import asyncio
-from datetime import UTC, datetime, timedelta
 import logging
-import os
 import signal
-import sys
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.mongodb.client import mongo_database

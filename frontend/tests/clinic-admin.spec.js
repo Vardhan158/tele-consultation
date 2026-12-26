@@ -34,15 +34,23 @@ test.describe('Clinic Administrator workspace', () => {
   test('approves and rejects pending doctors with a reason', async ({ page }) => {
     test.skip(!approveId || !rejectId, 'Requires pending doctor IDs');
     await page.goto('/clinic/doctors');
+    await expect(page.getByRole('heading', { name: 'Synthetic Doctor B' })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Pending/i }).first().click();
+
     const approveRow = page.getByTestId(`admin-row-${approveId}`);
     await expect(approveRow).toBeVisible();
     await approveRow.getByTestId(`approve-${approveId}`).click();
+    await page.locator('textarea').fill('Verified credentials for synthetic Clinic A test');
+    await page.getByRole('button', { name: /Confirm Approval/i }).click();
     await expect(page.getByTestId(`admin-row-${approveId}`)).toHaveCount(0);
-    await expect(page.getByRole('status')).toContainText('approved');
-    const reject = page.getByTestId(`reject-${rejectId}`);
-    page.once('dialog', (dialog) => dialog.accept('Credentials did not meet clinic requirements'));
-    await reject.click();
-    await expect(reject).toHaveCount(0);
+    await expect(page.getByText(/approved successfully/i).first()).toBeVisible();
+
+    const rejectRow = page.getByTestId(`admin-row-${rejectId}`);
+    await expect(rejectRow).toBeVisible();
+    await rejectRow.getByTestId(`reject-${rejectId}`).click();
+    await page.locator('textarea').fill('Credentials did not meet clinic requirements');
+    await page.getByRole('button', { name: /Confirm Rejection/i }).click();
+    await expect(page.getByTestId(`reject-${rejectId}`)).toHaveCount(0);
   });
 
   test('cancels and reschedules appointments through the API', async ({ page }) => {

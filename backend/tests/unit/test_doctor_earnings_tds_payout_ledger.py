@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -14,7 +13,6 @@ import teleconsult.kernel.mongodb.client as mc
 from teleconsult.config.settings import get_settings
 from teleconsult.main import create_app
 from teleconsult.services.payout_ledger import (
-    compute_verified_payout_ledger,
     evaluate_tds_for_entry,
     get_statutory_194j_threshold_paise,
     record_doctor_payout_ledger_entry,

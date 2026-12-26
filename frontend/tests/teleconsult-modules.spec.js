@@ -58,7 +58,7 @@ test.describe('Kaizentrix teleconsult E2E modules', () => {
     await expect(page.getByRole('main')).toBeVisible();
   });
 
-  test('09 security: protected route and security headers', async ({ request, page }) => {
+  test('09 security: protected route and security headers', async ({ request }) => {
     const apiBase = process.env.E2E_API_BASE_URL || 'http://127.0.0.1:8000';
     const protectedResponse = await request.get(`${apiBase}/patient/profile`);
     expect([401, 403]).toContain(protectedResponse.status());

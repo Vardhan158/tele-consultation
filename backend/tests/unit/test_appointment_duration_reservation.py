@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
+
 import pytest
+
 from teleconsult.modules.patient_portal.routes import compute_doctor_pricing
 
 

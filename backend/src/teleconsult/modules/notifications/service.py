@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
-from teleconsult.kernel.timezone import get_ist_timezone
 
 from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.timezone import get_ist_timezone
 
 
 def format_appointment_message(body: str, patient_display_name: str, starts_at) -> str:

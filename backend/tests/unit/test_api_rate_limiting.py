@@ -15,6 +15,7 @@ def reset_limiter():
     limiter = get_rate_limiter()
     limiter.reset()
     from unittest.mock import AsyncMock, MagicMock
+
     from teleconsult.kernel.mongodb.client import mongo_database
 
     mock_db = {
@@ -165,7 +166,8 @@ async def test_rate_limiter_falls_back_when_mongodb_fails():
     """When MongoDB fails or drops connection, rate limiter must fall back gracefully to in-memory store."""
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
-    from teleconsult.kernel.http.rate_limiter import RateLimiterMiddleware, SlidingWindowRateLimiter
+
+    from teleconsult.kernel.http.rate_limiter import RateLimiterMiddleware
 
     limiter = SlidingWindowRateLimiter(window_seconds=60)
     middleware = RateLimiterMiddleware(app=MagicMock(), limiter=limiter)

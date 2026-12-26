@@ -272,7 +272,10 @@ async def test_video_complete_and_signaling_end_do_not_mark_appointment_complete
     assert resp.status == "completed"
     assert rows["video_sessions"][0]["status"] == "completed"
     assert rows["appointments"][0]["status"] == "checked_in"
-    assert db["appointments"].update_calls == []
+    assert all(
+        "status" not in (upd.get("$set") or {})
+        for _, upd in db["appointments"].update_calls
+    )
 
     # Re-open video session to verify signaling end_consultation also does not complete appointment
     rows["video_sessions"][0]["status"] = "in_progress"
@@ -297,8 +300,14 @@ async def test_video_complete_and_signaling_end_do_not_mark_appointment_complete
     await signaling.end_consultation("sid-1")
     assert rows["video_sessions"][0]["status"] == "completed"
     assert rows["appointments"][0]["status"] == "checked_in"
-    assert db["appointments"].update_calls == []
-    assert len(rows["video_session_events"]) == 1
+    assert all(
+        "status" not in (upd.get("$set") or {})
+        for _, upd in db["appointments"].update_calls
+    )
+    assert any(
+        ev.get("event_type") == "consultation_ended"
+        for ev in rows["video_session_events"]
+    )
     assert emitted
 
 

@@ -16,7 +16,6 @@ export default function PrescriptionsScreen({
   const [dbPrescriptions, setDbPrescriptions] = useState([]);
   const [refillTickets, setRefillTickets] = useState([]);
   const [summariesList, setSummariesList] = useState([]);
-  const [loading, setLoading] = useState(true);
 
   const [selectedRx, setSelectedRx] = useState(null);
   const [refillModalRx, setRefillModalRx] = useState(null);
@@ -40,7 +39,6 @@ export default function PrescriptionsScreen({
   const [toastMessage, setToastMessage] = useState("");
 
   const fetchData = async () => {
-    setLoading(true);
     try {
       // 1. Load patient profile
       const profile = await patientApi.profile().catch(() => null);
@@ -148,8 +146,6 @@ export default function PrescriptionsScreen({
       }
     } catch {
       // Handled
-    } finally {
-      setLoading(false);
     }
   };
 

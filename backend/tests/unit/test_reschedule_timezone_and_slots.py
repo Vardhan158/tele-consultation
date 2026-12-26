@@ -15,7 +15,6 @@ from teleconsult.modules.patient_portal import routes as patient_routes
 from teleconsult.modules.patient_portal.schemas import AppointmentReschedule
 from teleconsult.modules.tenancy import clinic_admin_routes
 
-
 PATIENT_ID = "00000000-0000-0000-0000-000000000003"
 OTHER_PATIENT_ID = "00000000-0000-0000-0000-000000000004"
 DOCTOR_ID = "00000000-0000-0000-0000-000000000002"

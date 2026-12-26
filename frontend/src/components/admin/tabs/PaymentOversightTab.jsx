@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
+import ResolutionMetricsBanner from "./ResolutionMetricsBanner";
 
 const ITEMS_PER_PAGE = 5;
 
@@ -29,7 +30,7 @@ export default function PaymentOversightTab() {
   const [ledgerDoctor, setLedgerDoctor] = useState("all");
   const [ledgerRange, setLedgerRange] = useState("all");
 
-  const loadPayoutLedger = () => {
+  const loadPayoutLedger = useCallback(() => {
     setLoadingLedger(true);
     adminApi
       .payoutLedger({
@@ -45,15 +46,15 @@ export default function PaymentOversightTab() {
         );
       })
       .finally(() => setLoadingLedger(false));
-  };
+  }, [ledgerFy, ledgerDoctor, ledgerRange, showToast]);
 
   useEffect(() => {
     if (viewMode === "section_194j") {
       loadPayoutLedger();
     }
-  }, [viewMode, ledgerFy, ledgerDoctor, ledgerRange]);
+  }, [viewMode, loadPayoutLedger]);
 
-  const loadPayments = () => {
+  const loadPayments = useCallback(() => {
     setLoading(true);
     Promise.all([
       adminApi.payments(filter, timeRange),
@@ -72,11 +73,11 @@ export default function PaymentOversightTab() {
         );
       })
       .finally(() => setLoading(false));
-  };
+  }, [filter, timeRange, showToast]);
 
   useEffect(() => {
     loadPayments();
-  }, [filter, timeRange]);
+  }, [loadPayments]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -219,7 +220,9 @@ export default function PaymentOversightTab() {
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <ResolutionMetricsBanner />
+
+      <div className="flex gap-2">
           {viewMode === "transactions" ? (
             <button
               onClick={handleExportCSV}

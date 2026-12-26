@@ -24,7 +24,6 @@ import hashlib
 import logging
 import os
 import secrets
-from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 

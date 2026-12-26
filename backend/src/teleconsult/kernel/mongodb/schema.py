@@ -26,6 +26,10 @@ COLLECTIONS = {
     "payment_receipts": {"bsonType": "object", "required": ["tenant_id", "payment_id", "receipt_id"]},
     "refunds": {"bsonType": "object", "required": ["tenant_id", "payment_id"]},
     "refund_transactions": {"bsonType": "object", "required": ["tenant_id", "refund_id"]},
+    "refund_policies": {"bsonType": "object", "required": ["tenant_id", "version", "rules"]},
+    "payment_entitlements": {"bsonType": "object", "required": ["tenant_id", "payment_id", "lock_type"]},
+    "appointment_resolutions": {"bsonType": "object", "required": ["tenant_id", "id", "appointment_id"]},
+    "payout_adjustments": {"bsonType": "object", "required": ["tenant_id", "id", "payment_id"]},
     "payment_webhooks": {"bsonType": "object", "required": ["provider", "event_id"]},
     "clinical_notes": {"bsonType": "object", "required": ["tenant_id", "appointment_id", "author_id"]},
     "clinical_note_amendments": {"bsonType": "object", "required": ["tenant_id", "note_id", "author_id"]},
@@ -115,6 +119,8 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
                 },
             },
         ),
+        ([("tenant_id", ASCENDING), ("reschedule_chain_id", ASCENDING)], {"name": "idx_appointments_reschedule_chain"}),
+        ([("tenant_id", ASCENDING), ("resolution_status", ASCENDING)], {"name": "idx_appointments_resolution_status"}),
     ],
     "consultation_sessions": [([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"unique": True})],
     "video_session_events": [([("tenant_id", ASCENDING), ("session_id", ASCENDING), ("event_at", DESCENDING)], {})],
@@ -145,9 +151,35 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
             },
         ),
         ([("tenant_id", ASCENDING), ("payment_id", ASCENDING), ("status", ASCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING), ("status", ASCENDING)], {}),
     ],
     "refund_transactions": [
         ([("tenant_id", ASCENDING), ("refund_id", ASCENDING)], {"unique": True}),
+    ],
+    "refund_policies": [
+        ([("tenant_id", ASCENDING), ("version", ASCENDING)], {"name": "uq_refund_policy_tenant_version", "unique": True}),
+        ([("tenant_id", ASCENDING), ("is_active", ASCENDING)], {"name": "idx_refund_policy_active"}),
+    ],
+    "payment_entitlements": [
+        (
+            [("tenant_id", ASCENDING), ("payment_id", ASCENDING)],
+            {
+                "name": "uq_payment_active_entitlement",
+                "unique": True,
+                "partialFilterExpression": {"active_lock": True},
+            },
+        ),
+    ],
+    "appointment_resolutions": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"name": "uq_appointment_resolutions_id", "unique": True}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("ticket_id", ASCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING)], {}),
+    ],
+    "payout_adjustments": [
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"name": "uq_payout_adjustments_id", "unique": True}),
+        ([("tenant_id", ASCENDING), ("payment_id", ASCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("created_at", DESCENDING)], {}),
     ],
     "clinical_notes": [([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {})],
     "medical_records": [([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {})],
@@ -217,7 +249,17 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
         ([("tenant_id", ASCENDING)], {"unique": True}),
     ],
     "blocked_dates": [([("tenant_id", ASCENDING), ("date", ASCENDING)], {"unique": True})],
-    "notifications": [([("tenant_id", ASCENDING), ("recipient_id", ASCENDING), ("created_at", DESCENDING)], {})],
+    "notifications": [
+        ([("tenant_id", ASCENDING), ("recipient_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        (
+            [("tenant_id", ASCENDING), ("dedup_key", ASCENDING)],
+            {
+                "name": "uq_notification_dedup_key",
+                "unique": True,
+                "partialFilterExpression": {"dedup_key": {"$type": "string"}},
+            },
+        ),
+    ],
     "consents": [
         ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("consent_type", ASCENDING)], {}),
         ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING), ("consent_type", ASCENDING)], {}),
@@ -348,9 +390,32 @@ async def ensure_clinic_seeded(db: Any = None) -> None:
         upsert=True,
     )
 
+    # 2b. Seed / Upsert Platform Administrator User
+    platform_admin_email = os.getenv("PLATFORM_ADMIN_EMAIL", "platform-admin@teleconsult.local")
+    platform_admin_password = os.getenv("PLATFORM_ADMIN_PASSWORD", "PlatformPassword123!")
+    platform_admin_user_id = "00000000-0000-0000-0000-000000000009"
+    await db["users"].update_one(
+        {"tenant_id": tenant_id, "email": platform_admin_email},
+        {
+            "$set": {
+                "id": platform_admin_user_id,
+                "user_id": platform_admin_user_id,
+                "tenant_id": tenant_id,
+                "full_name": "Platform Administrator",
+                "email": platform_admin_email,
+                "mobile_number": "0000000009",
+                "password_hash": password_hash(platform_admin_password),
+                "role": "platform_admin",
+                "verified_at": now_iso,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
     import logging
     logging.getLogger("uvicorn").info(
-        f"Clinic credentials ({admin_email}) and clinic settings ({clinic_name}) "
+        f"Clinic credentials ({admin_email}) and platform admin ({platform_admin_email}) "
         f"seeded successfully into database."
     )
 

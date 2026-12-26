@@ -3,14 +3,14 @@
 - F-05: Drug-Drug Interaction & Dosage Safety Copilot (POST /clinician/clinical-outputs/check-drug-safety)
 - F-06: Granular Purpose-Bound Consent Ledger (GET/POST /patient/consents/granular-ledger)
 """
-from datetime import UTC, datetime
 from uuid import uuid4
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from teleconsult.main import create_app
 import teleconsult.kernel.mongodb.client as mc
 from teleconsult.config.settings import get_settings
+from teleconsult.main import create_app
 
 
 class InMemoryCursor:

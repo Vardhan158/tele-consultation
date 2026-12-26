@@ -1,8 +1,9 @@
 """In-memory MongoDB implementation for development and testing environments."""
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -360,6 +361,29 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
                 "mobile_number": "+918045678900",
                 "password_hash": password_hash("AdminPassword123!"),
                 "role": "clinic_admin",
+                "verified_at": now_iso,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    # 1b. Platform Admin Account
+    platform_admin_id = "00000000-0000-0000-0000-000000000009"
+    platform_admin_email = os.getenv("PLATFORM_ADMIN_EMAIL", "platform-admin@teleconsult.local")
+    platform_admin_password = os.getenv("PLATFORM_ADMIN_PASSWORD", "PlatformPassword123!")
+    await db["users"].update_one(
+        {"tenant_id": tenant_id, "email": platform_admin_email},
+        {
+            "$set": {
+                "id": platform_admin_id,
+                "user_id": platform_admin_id,
+                "tenant_id": tenant_id,
+                "full_name": "Platform Administrator",
+                "email": platform_admin_email,
+                "mobile_number": "+918045678909",
+                "password_hash": password_hash(platform_admin_password),
+                "role": "platform_admin",
                 "verified_at": now_iso,
                 "created_at": now_iso,
             }

@@ -1,75 +1,75 @@
-from datetime import UTC, datetime
-from typing import Any
 import re
+from datetime import UTC, datetime
 from io import BytesIO
-from starlette.datastructures import UploadFile
-from fastapi import HTTPException
+from typing import Any
+
 import pytest
+from fastapi import HTTPException
+from starlette.datastructures import UploadFile
+
+from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.kernel.authz.policy import Principal
 from teleconsult.modules.insurance.routes import (
-    list_active_insurance_providers,
-    list_patient_insurance_policies,
-    mask_policy_number,
-    register_patient_insurance_policy,
-    get_patient_insurance_policy,
-    update_patient_insurance_policy,
-    toggle_patient_insurance_policy_status,
-    download_insurance_document,
-    preview_insurance_document,
     check_appointment_claim_eligibility,
-    initiate_appointment_insurance_claim,
-    get_appointment_claim_dossier,
-    upload_claim_supporting_document,
     delete_patient_insurance_document,
     download_claim_invoice,
-    preview_claim_invoice,
     download_claim_receipt,
-    preview_claim_receipt,
-    get_claim_consent_document_definition,
-    get_appointment_claim_consent,
-    grant_appointment_claim_consent,
-    withdraw_appointment_claim_consent,
-    submit_or_draft_appointment_claim,
-    list_patient_insurance_claims,
-    get_patient_insurance_claim_detail,
-    list_clinic_admin_insurance_claims,
-    get_clinic_admin_insurance_claim_detail,
-    verify_clinic_admin_insurance_claim,
-    preview_clinic_admin_claim_document,
     download_clinic_admin_claim_document,
-    resubmit_patient_insurance_claim,
-    get_clinic_admin_claim_document_package,
-    submit_claim_to_insurer,
-    update_insurer_claim_status,
-    upload_patient_additional_document,
-    submit_patient_additional_documents,
-    upload_reimbursement_evidence,
-    reupload_reimbursement_evidence,
-    preview_clinic_admin_reimbursement_evidence,
     download_clinic_admin_reimbursement_evidence,
-    record_claim_reimbursement,
-    get_clinic_admin_claim_reimbursements,
-    get_patient_claim_reimbursements,
-    preview_patient_reimbursement_evidence,
+    download_insurance_document,
     download_patient_reimbursement_evidence,
-    mask_transaction_reference,
+    get_appointment_claim_consent,
+    get_appointment_claim_dossier,
+    get_claim_consent_document_definition,
+    get_clinic_admin_claim_document_package,
+    get_clinic_admin_claim_reimbursements,
+    get_clinic_admin_insurance_claim_detail,
+    get_patient_claim_reimbursements,
+    get_patient_insurance_claim_detail,
+    get_patient_insurance_policy,
+    grant_appointment_claim_consent,
+    initiate_appointment_insurance_claim,
+    list_active_insurance_providers,
+    list_clinic_admin_insurance_claims,
+    list_patient_insurance_claims,
+    list_patient_insurance_policies,
+    mask_policy_number,
     preflight_validate_claim,
+    preview_claim_invoice,
+    preview_claim_receipt,
+    preview_clinic_admin_claim_document,
+    preview_clinic_admin_reimbursement_evidence,
+    preview_insurance_document,
+    preview_patient_reimbursement_evidence,
+    record_claim_reimbursement,
+    register_patient_insurance_policy,
+    resubmit_patient_insurance_claim,
+    reupload_reimbursement_evidence,
+    submit_claim_to_insurer,
+    submit_or_draft_appointment_claim,
+    submit_patient_additional_documents,
+    toggle_patient_insurance_policy_status,
+    update_insurer_claim_status,
+    update_patient_insurance_policy,
+    upload_claim_supporting_document,
+    upload_patient_additional_document,
+    upload_reimbursement_evidence,
+    verify_clinic_admin_insurance_claim,
+    withdraw_appointment_claim_consent,
 )
-from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.modules.insurance.schemas import (
-    InsuranceProviderCreate,
-    InsuranceProviderStatusUpdate,
-    ClaimInitiateRequest,
     ClaimConsentGrantRequest,
+    ClaimDocumentVerificationItem,
+    ClaimInitiateRequest,
     ClaimSubmissionRequest,
     ClinicAdminClaimVerifyRequest,
-    ClaimDocumentVerificationItem,
-    PatientClaimResubmitRequest,
-    SubmitToInsurerRequest,
+    InsuranceProviderStatusUpdate,
     InsurerStatusUpdateRequest,
+    PatientClaimResubmitRequest,
     PatientSubmitAdditionalDocsRequest,
-    RecordReimbursementRequest,
     PreflightClaimValidationRequest,
+    RecordReimbursementRequest,
+    SubmitToInsurerRequest,
 )
 
 
@@ -366,9 +366,10 @@ async def test_patient_active_providers_retrieval(mock_db, patient_principal):
 @pytest.mark.asyncio
 async def test_http_patient_insurance_endpoints(monkeypatch):
     from httpx import ASGITransport, AsyncClient
-    from teleconsult.main import create_app
-    from teleconsult.kernel.mongodb.client import mongo_database
+
     from teleconsult.config.settings import get_settings
+    from teleconsult.kernel.mongodb.client import mongo_database
+    from teleconsult.main import create_app
 
     test_db = InMemoryMongoDatabase()
     # Seed active provider
@@ -3178,6 +3179,7 @@ async def test_clinic_admin_claim_document_preview_download_and_pending_defaults
     """Verify pending verification defaults, secure Clinic Admin preview/download endpoints,
     decryption of clinical summary, access controls (RBAC/tenant/consent), and audit logs."""
     from fastapi.responses import FileResponse
+
     from teleconsult.modules.insurance import routes as insurance_routes
     from teleconsult.services.encryption import encrypt_clinical_text
 
@@ -3818,10 +3820,12 @@ async def test_patient_reimbursement_evidence_preview_download_two_transactions_
     PNG, JPG, and PDF settlement documents in an isolated temp storage + in-memory DB,
     plus strict patient ownership, tenant isolation, permission, and transaction-linkage checks."""
     from pathlib import Path
+
     from fastapi.responses import FileResponse
     from httpx import ASGITransport, AsyncClient
-    from teleconsult.main import create_app
+
     from teleconsult.config.settings import get_settings
+    from teleconsult.main import create_app
 
     monkeypatch.setattr("teleconsult.modules.insurance.routes.PRIVATE_INSURANCE_DIR", tmp_path)
     monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
@@ -4129,11 +4133,13 @@ async def test_reimbursement_evidence_persists_across_redeploy_and_audited_reupl
     """
     import shutil
     from pathlib import Path
+
     from fastapi.responses import FileResponse
     from httpx import ASGITransport, AsyncClient
-    from teleconsult.main import create_app
-    from teleconsult.config.settings import get_settings
+
     import teleconsult.modules.insurance.routes as insurance_routes
+    from teleconsult.config.settings import get_settings
+    from teleconsult.main import create_app
 
     storage_dir = tmp_path / "ephemeral_insurance_docs"
     storage_dir.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { adminApi } from "../../lib/api";
+import { adminApi, resolutionApi } from "../../lib/api";
 
 const terminalStatuses = new Set(["Processed", "Rejected", "Failed"]);
 
@@ -19,13 +19,19 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
   const [loading, setLoading] = useState(true);
   const [submittingId, setSubmittingId] = useState("");
   const [message, setMessage] = useState("");
+  const [resolutions, setResolutions] = useState([]);
+  const [recNotes, setRecNotes] = useState({});
 
-  const loadRefunds = useCallback(async () => {
+  const loadRefunds = useCallback(async ({ clearMessage = true } = {}) => {
     setLoading(true);
     try {
-      const response = await adminApi.refundRequests();
+      const [response, resCases] = await Promise.all([
+        adminApi.refundRequests(),
+        resolutionApi.supportListResolutions().catch(() => []),
+      ]);
       setRefunds(Array.isArray(response?.items) ? response.items : []);
-      setMessage("");
+      setResolutions(Array.isArray(resCases) ? resCases : []);
+      if (clearMessage) setMessage("");
     } catch (error) {
       setMessage(error.message || "Unable to load refund requests.");
     } finally {
@@ -36,6 +42,41 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
   useEffect(() => {
     loadRefunds();
   }, [loadRefunds]);
+
+  const handleRetryRefund = async (refund) => {
+    setSubmittingId(refund.id);
+    setMessage("");
+    try {
+      await resolutionApi.retryFailedRefund(
+        refund.id,
+        reasons[refund.id] || "Safe retry of failed refund",
+      );
+      setMessage("Refund retry submitted. Settlement awaits verified Razorpay webhook.");
+      await loadRefunds({ clearMessage: false });
+    } catch (error) {
+      setMessage(error.message || "Unable to retry refund.");
+    } finally {
+      setSubmittingId("");
+    }
+  };
+
+  const handleRecommend = async (caseItem, recommendation) => {
+    const note = String(recNotes[caseItem.id] || "").trim();
+    if (note.length < 3) {
+      setMessage("Enter a short recommendation note (at least 3 characters).");
+      return;
+    }
+    setSubmittingId(caseItem.id);
+    try {
+      await resolutionApi.supportRecommend(caseItem.id, { recommendation, note });
+      setMessage(`Recorded recommendation: ${recommendation.replace(/_/g, " ")}.`);
+      await loadRefunds({ clearMessage: false });
+    } catch (error) {
+      setMessage(error.message || "Unable to record recommendation.");
+    } finally {
+      setSubmittingId("");
+    }
+  };
 
   const decide = async (refund, decision) => {
     const reason = String(reasons[refund.id] || "").trim();
@@ -52,10 +93,10 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
           ? "Approval recorded. Refund submission is processing; settlement awaits verified Razorpay webhook confirmation."
           : `Refund request ${result.status.toLowerCase()}.`,
       );
-      await loadRefunds();
+      await loadRefunds({ clearMessage: false });
     } catch (error) {
       setMessage(error.message || "Unable to update refund request.");
-      await loadRefunds();
+      await loadRefunds({ clearMessage: false });
     } finally {
       setSubmittingId("");
     }
@@ -183,6 +224,31 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
                     </p>
                   )}
 
+                  {(refund.policy_version || refund.refund_reason_code) && (
+                    <div className="flex flex-wrap gap-3 rounded-lg border border-[#577877]/15 bg-[#F4FAF8] px-3 py-2 text-[11px] text-[#123C40]">
+                      <span>Policy: <strong>v{refund.policy_version || 1}</strong></span>
+                      {refund.refund_reason_code && (
+                        <span>Reason Code: <strong>{refund.refund_reason_code}</strong></span>
+                      )}
+                      <span>Consult Ded.: <strong>{formatAmount(refund.consultation_fee_deduction_paise || 0)}</strong></span>
+                      <span>Platform Ded.: <strong>{formatAmount(refund.platform_fee_deduction_paise || 0)}</strong></span>
+                      <span>Gateway Ded.: <strong>{formatAmount(refund.gateway_fee_deduction_paise || 0)}</strong></span>
+                    </div>
+                  )}
+
+                  {refund.status === "Failed" && !refund.provider_refund_id && (
+                    <div className="flex justify-end border-t border-[#577877]/10 pt-3">
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => handleRetryRefund(refund)}
+                        className="rounded-lg border border-amber-400 bg-amber-50 px-4 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        {isSubmitting ? "Retrying…" : "Safe Retry Failed Refund"}
+                      </button>
+                    </div>
+                  )}
+
                   {refund.approval_history?.length > 0 && (
                     <div className="space-y-2 border-t border-[#577877]/10 pt-3">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-[#577877]">
@@ -252,6 +318,66 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
                 </article>
               );
             })}
+          </section>
+        )}
+
+        {resolutions.length > 0 && (
+          <section aria-label="Missed consultation resolution cases" className="space-y-4 pt-4">
+            <h2 className="text-lg font-bold text-[#162623]">
+              Missed Consultation Resolution Cases ({resolutions.length})
+            </h2>
+            {resolutions.map((c) => (
+              <article
+                key={c.id}
+                className="space-y-3 rounded-xl border border-[#577877]/15 bg-white p-5 shadow-sm text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono text-[#577877]">{c.id}</span> ·{" "}
+                    <strong>Appointment {c.appointment_id}</strong> ({c.issue_type})
+                  </div>
+                  <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-semibold text-amber-800">
+                    {c.status}
+                  </span>
+                </div>
+                <p className="text-[#436362]">{c.description}</p>
+                <div className="flex flex-wrap gap-4 text-[11px] text-[#577877]">
+                  <span>Appt Status: <strong>{c.appointment_status || "—"}</strong></span>
+                  <span>Payment: <strong>{c.payment_status || "—"}</strong> ({formatAmount(c.payment_amount_paise || 0)})</span>
+                  <span>Policy: <strong>v{c.refund_policy_version || 1}</strong></span>
+                  {c.recommendation && (
+                    <span>Last Rec: <strong>{c.recommendation}</strong></span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#577877]/10">
+                  <input
+                    type="text"
+                    value={recNotes[c.id] || ""}
+                    onChange={(e) =>
+                      setRecNotes((curr) => ({ ...curr, [c.id]: e.target.value }))
+                    }
+                    placeholder="Recommendation note (no clinical PHI)..."
+                    className="flex-1 min-w-[200px] rounded-lg border border-[#577877]/25 px-3 py-1.5 text-xs"
+                  />
+                  {[
+                    { id: "recommend_reschedule", label: "Rec. Reschedule" },
+                    { id: "recommend_refund", label: "Rec. Refund" },
+                    { id: "escalate_finance", label: "Escalate Finance" },
+                    { id: "reject", label: "Reject" },
+                  ].map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      disabled={submittingId === c.id}
+                      onClick={() => handleRecommend(c, act.id)}
+                      className="rounded-lg border border-[#25836F]/30 px-2.5 py-1.5 text-[11px] font-semibold text-[#25836F] hover:bg-[#F4FAF8] disabled:opacity-50"
+                    >
+                      {act.label}
+                    </button>
+                  ))}
+                </div>
+              </article>
+            ))}
           </section>
         )}
       </div>

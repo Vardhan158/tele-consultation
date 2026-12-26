@@ -1,6 +1,7 @@
 """Shared, read-only appointment ownership and joining rules."""
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
 from pymongo import ReturnDocument
 
 from teleconsult.kernel.authz.policy import Principal

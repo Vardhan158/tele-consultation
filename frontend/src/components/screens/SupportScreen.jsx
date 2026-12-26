@@ -254,7 +254,6 @@ export default function SupportScreen({
   const [loadingKb, setLoadingKb] = useState(false);
   const [kbFallbackNotice, setKbFallbackNotice] = useState(null);
   const [selectedArticleModal, setSelectedArticleModal] = useState(null);
-  const [openFaqIds, setOpenFaqIds] = useState([]);
 
   const loadKnowledgeBase = useCallback(async () => {
     setLoadingKb(true);
@@ -341,7 +340,6 @@ export default function SupportScreen({
 
   useEffect(() => {
     setTicketCategory(cfg.categories[0]?.value || "general");
-    setOpenFaqIds([cfg.faqs[0]?.id].filter(Boolean));
     setSelectedFaqCategory(null);
   }, [effectiveRole]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -532,25 +530,6 @@ export default function SupportScreen({
       setAcceptingResolution(false);
     }
   };
-
-  const toggleFaq = (id) => {
-    setOpenFaqIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  };
-
-  const filteredFaqs = useMemo(() => {
-    return cfg.faqs.filter((faq) => {
-      if (selectedFaqCategory && faq.category !== selectedFaqCategory)
-        return false;
-      if (!faqSearch.trim()) return true;
-      const q = faqSearch.toLowerCase();
-      return (
-        faq.question.toLowerCase().includes(q) ||
-        faq.answer.toLowerCase().includes(q)
-      );
-    });
-  }, [cfg.faqs, selectedFaqCategory, faqSearch]);
 
   const openTicketCount = useMemo(
     () =>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -67,7 +67,7 @@ export default function AppointmentManagementTab() {
     }
   };
 
-  const loadAppointments = () => {
+  const loadAppointments = useCallback(() => {
     setLoading(true);
     adminApi
       .appointments(filter, searchQuery, timeRange)
@@ -76,14 +76,14 @@ export default function AppointmentManagementTab() {
         showToast(err.message || "Failed to load appointments.", "error");
       })
       .finally(() => setLoading(false));
-  };
+  }, [filter, searchQuery, timeRange, showToast]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       loadAppointments();
     }, 300);
     return () => clearTimeout(timer);
-  }, [filter, searchQuery, timeRange]);
+  }, [loadAppointments]);
 
   useEffect(() => {
     setCurrentPage(1);

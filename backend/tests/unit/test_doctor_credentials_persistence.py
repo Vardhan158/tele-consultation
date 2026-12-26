@@ -1,11 +1,13 @@
 import base64
-from datetime import UTC, datetime
-from uuid import uuid4
+
 import pytest
 from fastapi import HTTPException
+
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal
-from teleconsult.modules.identity.doctor_routes import get_doctor_credentials, upload_doctor_credentials
+from teleconsult.modules.identity.doctor_routes import (
+    get_doctor_credentials,
+)
 
 
 class MockMongoCollection:
@@ -90,8 +92,8 @@ async def test_doctor_credentials_mongo_persistence_and_access(monkeypatch: pyte
         "doctor_credentials": credentials_col,
     })
 
-    import teleconsult.kernel.mongodb.client as mongo_client
     import teleconsult.kernel.authz.policy as policy_mod
+    import teleconsult.kernel.mongodb.client as mongo_client
 
     monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
     monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: db)

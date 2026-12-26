@@ -19,26 +19,20 @@ export default function DoctorSettingsScreen({ onNavigate }) {
 
   // Section 194J Doctor Earnings & TDS Ledger
   const [payoutData, setPayoutData] = useState(null);
-  const [loadingPayouts, setLoadingPayouts] = useState(false);
 
   // Phase 3 (F-08): Dynamic Performance-Linked Payout Tier State
   const [tierData, setTierData] = useState(null);
-  const [loadingTier, setLoadingTier] = useState(false);
 
   useEffect(() => {
-    setLoadingPayouts(true);
-    setLoadingTier(true);
     doctorApi
       .payouts()
       .then((data) => setPayoutData(data))
-      .catch(() => {})
-      .finally(() => setLoadingPayouts(false));
+      .catch(() => {});
 
     doctorApi
       .getPerformanceTier()
       .then((data) => setTierData(data))
-      .catch(() => {})
-      .finally(() => setLoadingTier(false));
+      .catch(() => {});
   }, []);
 
   const handleSupportTicketSubmit = async (e) => {

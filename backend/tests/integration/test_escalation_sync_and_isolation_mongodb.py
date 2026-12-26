@@ -9,7 +9,6 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from teleconsult.config.settings import get_settings
-from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.mongodb.migrations import migrate_legacy_escalations_to_support_escalations
 from teleconsult.main import app
 from teleconsult.modules.identity.auth_routes import password_hash, token_hash

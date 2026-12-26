@@ -5,12 +5,13 @@
 """
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from teleconsult.main import create_app
 import teleconsult.kernel.mongodb.client as mc
 from teleconsult.config.settings import get_settings
+from teleconsult.main import create_app
 
 
 class InMemoryCursor:

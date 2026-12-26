@@ -5,13 +5,10 @@ import hmac
 import json
 import logging
 import os
-import re
 import secrets
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -20,15 +17,18 @@ from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, get_principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
-from teleconsult.modules.notifications.service import ensure_doctor_appointment_notification, ensure_patient_notification, queue_patient_notification
+from teleconsult.modules.notifications.service import (
+    ensure_doctor_appointment_notification,
+    ensure_patient_notification,
+)
 from teleconsult.modules.patient_portal.appointment_access import expire_pending_payment
+from teleconsult.modules.payments.mongodb_repositories import verify_webhook_signature
 from teleconsult.modules.payments.schemas import (
     PaymentInitiateRequest,
     PaymentResponse,
     PaymentVerifyRequest,
     RefundResponse,
 )
-from teleconsult.modules.payments.mongodb_repositories import verify_webhook_signature
 from teleconsult.services.refund_workflow import reconcile_refund_webhook
 
 try:
@@ -38,10 +38,6 @@ except ModuleNotFoundError:
 
 router = APIRouter(prefix="/patient/payments", tags=["payments"])
 logger = logging.getLogger("teleconsult.payments")
-
-
-async def tenant_session():
-    yield None
 
 
 async def payment_session():
@@ -381,6 +377,11 @@ async def create_payment_order(
         except (ValueError, TypeError):
             continue
 
+    from teleconsult.services.refund_policy import build_policy_snapshot, get_or_seed_active_policy
+    active_policy = await get_or_seed_active_policy(db, principal.tenant_id)
+    policy_version = int(active_policy.get("version") or 1)
+    policy_snapshot = build_policy_snapshot(active_policy)
+
     if existing_apt:
         if existing_apt.get("status") == "expired":
             raise HTTPException(status_code=409, detail="Booking has expired; please select a new slot")
@@ -390,22 +391,23 @@ async def create_payment_order(
                 detail="Selected appointment slot is already booked and confirmed.",
             )
         appointment_id = existing_apt["id"]
-        await db["appointments"].update_one(
-            {"id": appointment_id},
-            {
-                "$set": {
-                    "type": payload.appointment_type,
-                    "visit_format": payload.visit_format,
-                    "visit_reason": payload.visit_reason,
-                    "doctor_notes": payload.doctor_notes,
-                    "fee": total_payable_paise / 100.0,
-                    "fee_paise": total_payable_paise,
-                    "status": "pending_payment",
-                    "payment_status": "pending_payment",
-                    "payment_deadline_at": (datetime.now(UTC) + timedelta(minutes=get_settings().payment_deadline_minutes)).isoformat(),
-                }
-            },
-        )
+        update_fields = {
+            "type": payload.appointment_type,
+            "visit_format": payload.visit_format,
+            "visit_reason": payload.visit_reason,
+            "doctor_notes": payload.doctor_notes,
+            "fee": total_payable_paise / 100.0,
+            "fee_paise": total_payable_paise,
+            "base_fee_paise": base_fee_paise,
+            "platform_fee_paise": platform_fee_paise,
+            "status": "pending_payment",
+            "payment_status": "pending_payment",
+            "payment_deadline_at": (datetime.now(UTC) + timedelta(minutes=get_settings().payment_deadline_minutes)).isoformat(),
+        }
+        if not existing_apt.get("refund_policy_snapshot"):
+            update_fields["refund_policy_version"] = policy_version
+            update_fields["refund_policy_snapshot"] = policy_snapshot
+        await db["appointments"].update_one({"id": appointment_id}, {"$set": update_fields})
     else:
         appointment_id = f"apt-{secrets.token_hex(6)}"
         idempotency_key = f"idemp-{appointment_id}"
@@ -423,6 +425,7 @@ async def create_payment_order(
             "duration_minutes": dur_mins,
             "status": "pending_payment",
             "payment_status": "pending_payment",
+            "resolution_status": "none",
             "type": payload.appointment_type,
             "visit_format": payload.visit_format,
             "visit_reason": payload.visit_reason,
@@ -430,6 +433,10 @@ async def create_payment_order(
             "idempotency_key": idempotency_key,
             "fee": total_payable_paise / 100.0,
             "fee_paise": total_payable_paise,
+            "base_fee_paise": base_fee_paise,
+            "platform_fee_paise": platform_fee_paise,
+            "refund_policy_version": policy_version,
+            "refund_policy_snapshot": policy_snapshot,
             "created_at": datetime.now(UTC).isoformat(),
             "payment_deadline_at": (datetime.now(UTC) + timedelta(minutes=get_settings().payment_deadline_minutes)).isoformat(),
         }

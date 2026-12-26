@@ -6,6 +6,9 @@ import Layout from "./components/layout/Layout";
 import AuthScreen from "./components/auth/AuthScreen";
 import ForcePasswordChangeScreen from "./components/auth/ForcePasswordChangeScreen";
 import LandingScreen from "./components/public/LandingScreen";
+import AboutUsScreen from "./components/public/AboutUsScreen";
+import FaqsScreen from "./components/public/FaqsScreen";
+import ServicesScreen from "./components/public/ServicesScreen";
 import ContactScreen from "./components/public/ContactScreen";
 import DashboardScreen from "./components/screens/DashboardScreen";
 import FindDoctorsScreen from "./components/screens/FindDoctorsScreen";
@@ -129,7 +132,7 @@ function AppContent() {
   const refreshUser = useCallback(async () => {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
       const result = await authApi
         .me({ signal: controller.signal })
         .finally(() => clearTimeout(timeoutId));
@@ -203,7 +206,7 @@ function AppContent() {
         .then((user) => {
           if (!user?.authenticated) {
             navigate("/login", { replace: true });
-          } else if (user.role === "clinic_admin" || user.role === "admin") {
+          } else if (user.role === "clinic_admin" || user.role === "platform_admin" || user.role === "admin") {
             navigate("/clinic/overview", { replace: true });
           } else if (user.role === "doctor") {
             navigate("/doctor/dashboard", { replace: true });
@@ -261,6 +264,11 @@ function AppContent() {
     (PATH_TO_TAB[location.pathname] ? "login" : entryMode);
 
   if (location.pathname === "/contact") return <ContactScreen />;
+  if (location.pathname === "/services") return <ServicesScreen />;
+  if (location.pathname === "/about" || location.pathname === "/about-us") {
+    return <AboutUsScreen />;
+  }
+  if (location.pathname === "/faqs") return <FaqsScreen />;
 
   if (!authenticated) {
     if (routedEntryMode === "landing")
@@ -315,7 +323,7 @@ function AppContent() {
               setAuthenticated(false);
               setPatient(null);
               navigate("/login", { replace: true });
-            } else if (res.role === "clinic_admin" || res.role === "admin") {
+            } else if (res.role === "clinic_admin" || res.role === "platform_admin" || res.role === "admin") {
               navigate("/clinic/overview", { replace: true });
             } else if (
               res.role === "support" ||
@@ -385,7 +393,7 @@ function AppContent() {
     ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;
     }
-    if (patient?.role === "clinic_admin" || patient?.role === "admin") {
+    if (patient?.role === "clinic_admin" || patient?.role === "platform_admin" || patient?.role === "admin") {
       return (
         <ClinicAdminDashboard
           activeTab={routedTab}

@@ -334,6 +334,16 @@ async def join_room(sid: str, data: dict[str, Any], ack: Any = None) -> None:
             "metadata_json": {"role": ctx["role"]},
             "created_at": datetime.now(UTC).isoformat(),
         })
+        from teleconsult.services.missed_consultation import record_attendance_event
+        await record_attendance_event(
+            db,
+            tenant_id=ctx["tenant_id"],
+            appointment_id=ctx["appointment_id"],
+            role=ctx["role"],
+            actor_id=ctx["user_id"],
+            event_type="room_joined",
+            source="signaling_server",
+        )
 
     await sio.emit("status", {"status": "waiting"}, room=room)
     await sio.emit("room_joined", {"appointment_id": ctx["appointment_id"], "room": room, "role": ctx["role"], "members": len(_rooms[room])}, to=sid)
@@ -458,6 +468,16 @@ async def leave_room(sid: str) -> None:
             "metadata_json": {"role": ctx["role"]},
             "created_at": datetime.now(UTC).isoformat(),
         })
+        from teleconsult.services.missed_consultation import record_attendance_event
+        await record_attendance_event(
+            db,
+            tenant_id=ctx["tenant_id"],
+            appointment_id=ctx["appointment_id"],
+            role=ctx["role"],
+            actor_id=ctx["user_id"],
+            event_type="room_left",
+            source="signaling_server",
+        )
 
     await sio.emit("peer_left", room=room, skip_sid=sid)
 
@@ -473,7 +493,8 @@ async def _record_signaling_disconnect(sid: str) -> None:
     if not ctx.get("session_id") or ctx.get("role") not in {"patient", "doctor"}:
         return
     try:
-        await mongo_database.database()["video_session_events"].insert_one({
+        db = mongo_database.database()
+        await db["video_session_events"].insert_one({
             "id": f"event-{secrets.token_hex(6)}",
             "tenant_id": ctx["tenant_id"],
             "session_id": ctx["session_id"],
@@ -485,6 +506,16 @@ async def _record_signaling_disconnect(sid: str) -> None:
             "metadata_json": {"role": ctx["role"]},
             "created_at": datetime.now(UTC).isoformat(),
         })
+        from teleconsult.services.missed_consultation import record_attendance_event
+        await record_attendance_event(
+            db,
+            tenant_id=ctx["tenant_id"],
+            appointment_id=ctx["appointment_id"],
+            role=ctx["role"],
+            actor_id=ctx["user_id"],
+            event_type="signaling_disconnected",
+            source="signaling_server",
+        )
     except Exception:
         logger.warning("socket-signaling failed to record disconnect sid=%s", sid)
 

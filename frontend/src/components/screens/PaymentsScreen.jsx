@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { paymentApi, patientApi } from "../../lib/api";
-import { SkeletonTable, SkeletonWidget } from "../common/LoadingSystem";
+import { SkeletonTable } from "../common/LoadingSystem";
 
 export default function PaymentsScreen({ onNavigate, navParams }) {
   const [userView, setUserView] = useState(null);
@@ -19,7 +19,7 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
   const [toastMessage, setToastMessage] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
 
-  const fetchPaymentsData = async () => {
+  const fetchPaymentsData = useCallback(async () => {
     setLoading(true);
     setLoadError("");
     try {
@@ -101,24 +101,27 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
           };
       });
       setDbTransactions(formatted);
-      if (formatted.length > 0 && !selectedReceipt) {
-        setSelectedReceipt(formatted[0]);
+      if (formatted.length > 0) {
+        setSelectedReceipt((curr) => curr || formatted[0]);
       }
     } catch (error) {
       const detail = error?.message || "Unable to load payment records.";
-      setLoadError(
-        dbTransactions.length
-          ? `${detail} Previously loaded records may be stale.`
-          : detail,
-      );
+      setDbTransactions((prev) => {
+        setLoadError(
+          prev.length
+            ? `${detail} Previously loaded records may be stale.`
+            : detail,
+        );
+        return prev;
+      });
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchPaymentsData();
-  }, []);
+  }, [fetchPaymentsData]);
 
   const activeTransactions = dbTransactions;
   const activeTx = selectedReceipt || activeTransactions[0] || null;
@@ -823,7 +826,19 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
                             {item.status}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right">
+                        <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
+                          {(item.refundStatus || item.refundedAmountPaise > 0) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedReceipt(item);
+                                setView("receipt");
+                              }}
+                              className="text-amber-700 font-semibold hover:underline cursor-pointer text-[11px]"
+                            >
+                              Refund details
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {

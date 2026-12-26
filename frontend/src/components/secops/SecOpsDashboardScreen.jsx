@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { secopsDashboardApi } from "../../lib/api";
 import { ToastProvider, useToast } from "../common/Toast";
-import { SkeletonCard, SkeletonList, SkeletonTable, SkeletonWidget } from "../common/LoadingSystem";
+import { SkeletonList, SkeletonTable, SkeletonWidget } from "../common/LoadingSystem";
 
 function safeFormatDate(
   value,
@@ -15,7 +15,7 @@ function safeFormatDate(
     if (mode === "time") return dt.toLocaleTimeString();
     if (mode === "date") return dt.toLocaleDateString();
     return dt.toLocaleString();
-  } catch (err) {
+  } catch {
     return fallback;
   }
 }
@@ -85,7 +85,6 @@ function SecOpsDashboardContent({ user, onLogout }) {
   const [alerts, setAlerts] = useState([]);
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertRules, setAlertRules] = useState(null);
-  const [showAlertRulesModal, setShowAlertRulesModal] = useState(false);
   const [selectedAlert, setSelectedAlert] = useState(null);
 
   // Data Loaders
@@ -205,14 +204,22 @@ function SecOpsDashboardContent({ user, onLogout }) {
     }
   };
 
+  const tabLoaderRef = useRef(null);
+
   useEffect(() => {
-    if (activeTab === "health") loadHealth();
-    else if (activeTab === "security") loadSecurity();
-    else if (activeTab === "audit") loadAudit();
-    else if (activeTab === "incidents") loadIncidents();
-    else if (activeTab === "providers") loadProviders();
-    else if (activeTab === "backups") loadBackups();
-    else if (activeTab === "alerts") loadAlerts();
+    tabLoaderRef.current = () => {
+      if (activeTab === "health") loadHealth();
+      else if (activeTab === "security") loadSecurity();
+      else if (activeTab === "audit") loadAudit();
+      else if (activeTab === "incidents") loadIncidents();
+      else if (activeTab === "providers") loadProviders();
+      else if (activeTab === "backups") loadBackups();
+      else if (activeTab === "alerts") loadAlerts();
+    };
+  });
+
+  useEffect(() => {
+    tabLoaderRef.current?.();
   }, [activeTab]);
 
   // Actions Handlers
@@ -223,20 +230,6 @@ function SecOpsDashboardContent({ user, onLogout }) {
       addToast("System health observation probe completed", "success");
     } catch (err) {
       addToast(err.message || "Health check failed", "error");
-    }
-  };
-
-  const handleSecurityAction = async (user_id, action, reason) => {
-    try {
-      await secopsDashboardApi.executeSecurityAction({
-        user_id,
-        action,
-        reason,
-      });
-      addToast(`Security mitigation '${action}' executed`, "success");
-      loadSecurity();
-    } catch (err) {
-      addToast(err.message || "Failed to execute security action", "error");
     }
   };
 

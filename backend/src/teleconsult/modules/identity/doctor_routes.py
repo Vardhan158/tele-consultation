@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import re
 import secrets
 import struct
 import time
@@ -11,11 +12,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-import re
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
@@ -28,10 +27,10 @@ from teleconsult.modules.identity.auth_routes import (
     token_hash,
 )
 from teleconsult.modules.identity.nmc_verifier import (
+    INDIAN_MEDICAL_COUNCILS,
     DoctorVerificationRequest,
     DoctorVerificationResult,
     MedicalCouncilVerificationEngine,
-    INDIAN_MEDICAL_COUNCILS,
 )
 
 router = APIRouter(prefix="/doctor", tags=["doctor-onboarding"])

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { adminApi } from "../../../lib/api";
 
 export default function AuditLogsTab() {
@@ -9,7 +9,7 @@ export default function AuditLogsTab() {
   const [actionFilter, setActionFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const fetchLogs = async () => {
+  const fetchLogs = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -23,11 +23,11 @@ export default function AuditLogsTab() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [actionFilter]);
 
   useEffect(() => {
     fetchLogs();
-  }, [actionFilter]);
+  }, [fetchLogs]);
 
   const filteredLogs = logs.filter((log) => {
     if (!searchQuery.trim()) return true;

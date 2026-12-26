@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef } from "react";
 import {
-  API_BASE_URL,
   consultationApi,
   patientApi,
   clinicalApi,
@@ -27,7 +26,7 @@ export default function VideoConsultationScreen({ onNavigate }) {
     network: true,
     speaker: true,
   });
-  const [cameraOff, setCameraOff] = useState(false);
+  const [cameraOff] = useState(false);
   const [hasPreviewStream, setHasPreviewStream] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
 
@@ -47,10 +46,13 @@ export default function VideoConsultationScreen({ onNavigate }) {
       localStorage.setItem("teleconsult_token", urlToken);
       localStorage.setItem("teleconsult_in_call", "true");
       setRoomState("IN_CALL");
-      consultationApi.join(urlAptId || appointmentId).then((auth) => {
-        setRoomAuth(auth);
-        setRoomState("IN_CALL");
-      }).catch(() => {});
+      consultationApi
+        .join(urlAptId || localStorage.getItem("teleconsult_appointment_id") || "")
+        .then((auth) => {
+          setRoomAuth(auth);
+          setRoomState("IN_CALL");
+        })
+        .catch(() => {});
     }
   }, []);
 

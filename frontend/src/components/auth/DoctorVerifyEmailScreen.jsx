@@ -94,7 +94,7 @@ export default function DoctorVerifyEmailScreen({
   onVerified,
 }) {
   const location = useLocation();
-  const [email, setEmail] = useState(
+  const [email] = useState(
     () => location.state?.email || initialEmail || "",
   );
   const [digits, setDigits] = useState(["", "", "", "", "", ""]);

@@ -8,15 +8,15 @@ Checklist References:
 
 import logging
 import uuid
+
 import pytest
 from starlette.testclient import TestClient
 
-from teleconsult.main import app
 from teleconsult.kernel.observability.logging import (
     CorrelationIdAndRedactingFilter,
-    get_correlation_id,
     set_correlation_id,
 )
+from teleconsult.main import app
 
 
 @pytest.fixture
@@ -88,9 +88,9 @@ def test_logging_filter_attaches_correlation_id_and_redacts_sensitive_keys():
     )
 
     # Attach sensitive attributes
-    setattr(record, "password", "my_super_secret_pw")
-    setattr(record, "token", "jwt_token_payload")
-    setattr(record, "notes", "Patient has severe psychiatric history")
+    record.password = "my_super_secret_pw"
+    record.token = "jwt_token_payload"
+    record.notes = "Patient has severe psychiatric history"
 
     assert filter_obj.filter(record) is True
 

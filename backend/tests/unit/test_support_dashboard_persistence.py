@@ -15,7 +15,6 @@ from teleconsult.modules.admin.support_dashboard_routes import (
     update_support_ticket,
 )
 
-
 SUPERVISOR = MongoPrincipal(
     user_id="manager-1", tenant_id="tenant-1", role="support_supervisor",
     department_ids=("dept-general",), modules=frozenset({"tickets", "escalations"}),

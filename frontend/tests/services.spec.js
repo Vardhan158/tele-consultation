@@ -38,7 +38,7 @@ for (const width of [375, 768, 1024, 1440]) {
     for (const [index, destination] of [[1, /\/find-doctors$/], [2, /\/find-doctors$/], [3, /\/video-consultation$/], [4, /\/prescriptions$/], [5, /\/follow-up$/]]) {
       await buttons(page).nth(index).click();
       await expect(page).toHaveURL(destination);
-      if (index < 3) await expect(page.getByText('Test Specialist Doctor', { exact: true })).toBeVisible();
+      if (index < 3) await expect(page.getByText('Dr. Test Specialist Doctor', { exact: true })).toBeVisible();
       await page.goBack();
       await expect(page).toHaveURL(/\/services$/);
       await expect(buttons(page)).toHaveCount(6);
@@ -52,8 +52,8 @@ for (const authenticated of [false, true]) {
     await buttons(page).first().click();
     await expect(page).toHaveURL(/specialty=General%20Medicine/);
     for (let i = 0; i < 2; i++) {
-      await expect(page.getByText('Test General Doctor', { exact: true })).toBeVisible();
-      await expect(page.getByText('Test Specialist Doctor', { exact: true })).toHaveCount(0);
+      await expect(page.getByText('Dr. Test General Doctor', { exact: true })).toBeVisible();
+      await expect(page.getByText('Dr. Test Specialist Doctor', { exact: true })).toHaveCount(0);
       if (!i) await page.reload();
     }
   });
@@ -62,6 +62,6 @@ test('Unsupported specialty falls back to all doctors', async ({ page }) => {
   await mockApi(page, false, false);
   await page.goto('/services');
   await buttons(page).first().click();
-  await expect(page.getByText('Test Specialist Doctor', { exact: true })).toBeVisible();
+  await expect(page.getByText('Dr. Test Specialist Doctor', { exact: true })).toBeVisible();
   await expect(page.locator('select').first()).toHaveValue('all');
 });

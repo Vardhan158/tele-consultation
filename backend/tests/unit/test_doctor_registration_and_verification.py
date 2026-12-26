@@ -1,8 +1,7 @@
 import base64
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+
 import pytest
-from fastapi import HTTPException
 from pydantic import ValidationError
 
 from teleconsult.config.settings import get_settings
@@ -11,7 +10,6 @@ from teleconsult.modules.identity.doctor_routes import (
     DoctorRegistration,
     approve_doctor,
     download_doctor_document,
-    get_doctor_credentials,
     list_doctor_documents,
     reject_doctor,
 )
@@ -264,8 +262,8 @@ async def test_doctor_document_listing_and_download(monkeypatch: pytest.MonkeyPa
         "doctor_credentials": credentials_col,
     })
 
-    import teleconsult.kernel.mongodb.client as mongo_client
     import teleconsult.kernel.authz.policy as policy_mod
+    import teleconsult.kernel.mongodb.client as mongo_client
 
     monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
     monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: db)
@@ -338,8 +336,8 @@ async def test_doctor_approval_and_rejection_flow_with_audit_logs(monkeypatch: p
         "audit_logs": audit_logs_col,
     })
 
-    import teleconsult.kernel.mongodb.client as mongo_client
     import teleconsult.kernel.authz.policy as policy_mod
+    import teleconsult.kernel.mongodb.client as mongo_client
 
     monkeypatch.setattr(get_settings(), "mongodb_enabled", True)
     monkeypatch.setattr(mongo_client.mongo_database, "database", lambda: db)
@@ -477,6 +475,7 @@ async def test_register_doctor_multipart_multiple_credentials_same_registration_
 ) -> None:
     from httpx import ASGITransport, AsyncClient
     from pymongo.errors import BulkWriteError
+
     import teleconsult.kernel.mongodb.client as mongo_client
     import teleconsult.modules.identity.doctor_routes as doctor_routes_mod
     from teleconsult.main import app

@@ -174,6 +174,18 @@ async def join_waiting_room(
         {"id": str(appointment_id), "tenant_id": str(principal.tenant_id), "status": "confirmed"},
         {"$set": {"status": "checked_in", "checked_in_at": now.isoformat()}}
     )
+    from teleconsult.services.missed_consultation import record_attendance_event
+    await record_attendance_event(
+        db,
+        tenant_id=str(principal.tenant_id),
+        appointment_id=str(appointment_id),
+        role="patient",
+        actor_id=str(principal.user_id),
+        event_type="checked_in",
+        session_id=str(video_doc["id"]),
+        source="video_routes",
+        now=now,
+    )
 
     v_id = UUID(int=hash(str(video_doc["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video_doc["id"])) != 36 else UUID(str(video_doc["id"]))
     return VideoJoinResponse(
@@ -243,9 +255,22 @@ async def admit_patient(
         {"$set": {"status": "in_progress"}}
     )
     if video.get("appointment_id"):
+        now_admit = datetime.now(UTC)
         await db["appointments"].update_one(
             {"id": str(video["appointment_id"]), "tenant_id": str(principal.tenant_id)},
-            {"$set": {"status": "in_progress", "started_at": datetime.now(UTC).isoformat()}}
+            {"$set": {"status": "in_progress", "started_at": now_admit.isoformat(), "session_started_at": now_admit.isoformat()}}
+        )
+        from teleconsult.services.missed_consultation import record_attendance_event
+        await record_attendance_event(
+            db,
+            tenant_id=str(principal.tenant_id),
+            appointment_id=str(video["appointment_id"]),
+            role="doctor",
+            actor_id=str(principal.user_id),
+            event_type="session_started",
+            session_id=str(video["id"]),
+            source="video_routes",
+            now=now_admit,
         )
     v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
     return VideoStatusResponse(session_id=v_id, status="in_progress")
@@ -286,6 +311,18 @@ async def complete_consultation(
         {"_id": video["_id"]},
         {"$set": {"status": "completed", "ended_at": now_iso}}
     )
+    if video.get("appointment_id"):
+        from teleconsult.services.missed_consultation import record_attendance_event
+        await record_attendance_event(
+            db,
+            tenant_id=str(principal.tenant_id),
+            appointment_id=str(video["appointment_id"]),
+            role="doctor",
+            actor_id=str(principal.user_id),
+            event_type="session_ended",
+            session_id=str(video["id"]),
+            source="video_routes",
+        )
     # Ending the video call does NOT clinically complete the appointment;
     # completion requires authorized clinical encounter finalization.
     v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))

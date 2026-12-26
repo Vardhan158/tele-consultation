@@ -136,6 +136,20 @@ class AppointmentResponse(BaseModel):
     is_session_ended: bool | None = None
     doctor: DoctorResponse | None = None
     join_window_minutes: int = 30
+    resolution_status: str | None = None
+    resolution_reason: str | None = None
+    refund_status: str | None = None
+    refunded_amount_paise: int | None = None
+    reschedule_chain_id: str | None = None
+    rescheduled_from_appointment_id: str | None = None
+    replaced_by_appointment_id: str | None = None
+    payment_transferred_to_appointment_id: str | None = None
+    payment_transferred_from_appointment_id: str | None = None
+    free_reschedule_used_count: int | None = None
+    refund_policy_version: int | None = None
+    patient_attendance: dict[str, Any] | None = None
+    doctor_attendance: dict[str, Any] | None = None
+    available_actions: list[str] | None = None
 
 
 class AppointmentReschedule(BaseModel):

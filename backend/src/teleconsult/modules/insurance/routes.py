@@ -6,6 +6,7 @@
 import base64
 import hashlib
 import json
+import logging
 import math
 import re
 import secrets
@@ -86,6 +87,7 @@ from teleconsult.modules.notifications.insurance_notifications import (
 from teleconsult.services.encryption import decrypt_clinical_text
 
 router = APIRouter(tags=["insurance"])
+logger = logging.getLogger("teleconsult.insurance")
 
 PRIVATE_INSURANCE_DIR = Path(__file__).resolve().parents[4] / "private_storage" / "insurance_documents"
 ALLOWED_FILE_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/jpg"}
@@ -122,7 +124,7 @@ def _persist_insurance_file_bytes(*, data: bytes, storage_key: str) -> dict[str,
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(data)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save document to storage: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to save document to storage: {str(e)}") from e
 
     return {
         "target_path": target_path,
@@ -187,7 +189,7 @@ def _resolve_or_rehydrate_insurance_file(doc: dict[str, Any] | None) -> Path:
             raise HTTPException(
                 status_code=404,
                 detail="Document file content unavailable (corrupted persistent payload). Please re-upload.",
-            )
+            ) from None
         expected_hash = doc.get("file_sha256")
         if expected_hash and hashlib.sha256(raw_bytes).hexdigest() != expected_hash:
             raise HTTPException(
@@ -204,7 +206,7 @@ def _resolve_or_rehydrate_insurance_file(doc: dict[str, Any] | None) -> Path:
             file_path.parent.mkdir(parents=True, exist_ok=True)
             file_path.write_bytes(raw_bytes)
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to restore document content: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Failed to restore document content: {str(e)}") from e
         return file_path
 
     raise HTTPException(
@@ -824,7 +826,8 @@ async def list_patient_insurance_policies(
 
                 clean_doc = await _enrich_policy_with_documents(db, clean_doc)
                 results.append(clean_doc)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping invalid insurance policy record during listing: %s", exc)
             continue
 
     return results
@@ -1263,7 +1266,6 @@ async def _fetch_claim_appointment_context(
     effective_payment_status = pay_doc_status or apt_payment_status or "pending"
     ineligible_payment_statuses = {
         "refunded",
-        "partially_refunded",
         "refund_pending_approval",
         "refund_processing",
         "refund_failed",
@@ -1271,19 +1273,17 @@ async def _fetch_claim_appointment_context(
         "expired",
         "cancelled",
     }
-    is_payment_captured = (
-        apt_status not in {"cancelled", "expired", "no_show"}
-        and apt_payment_status not in ineligible_payment_statuses
-        and pay_doc_status not in ineligible_payment_statuses
-        and effective_payment_status in {"captured", "success", "paid"}
-    )
-    rzp_id = (
-        (payment_doc.get("provider_transaction_id") if payment_doc else None)
-        or (payment_doc.get("razorpay_payment_id") if payment_doc else None)
-        or apt.get("razorpay_payment_id")
-        or (payment_doc.get("id") if payment_doc else None)
-    )
-
+    ineligible_apt_statuses = {
+        "cancelled",
+        "expired",
+        "no_show",
+        "patient_no_show",
+        "doctor_no_show",
+        "technical_failure",
+        "not_conducted",
+        "rescheduled",
+        "pending_payment",
+    }
     def _int_or_none(val: Any) -> int | None:
         if val is None or val == "":
             return None
@@ -1291,6 +1291,29 @@ async def _fetch_claim_appointment_context(
             return int(round(float(val)))
         except (TypeError, ValueError):
             return None
+
+    is_transferred_origin = bool(
+        apt.get("payment_transferred_to_appointment_id")
+        or (payment_doc.get("transferred_to_appointment_id") if payment_doc else None)
+    )
+    refund_reserved_paise = _int_or_none(payment_doc.get("refund_reserved_paise") if payment_doc else None) or 0
+    refunded_amount_paise = _int_or_none(
+        payment_doc.get("refunded_amount_paise") if payment_doc else apt.get("refunded_amount_paise")
+    ) or 0
+    is_payment_captured = (
+        apt_status not in ineligible_apt_statuses
+        and not is_transferred_origin
+        and refund_reserved_paise <= 0
+        and apt_payment_status not in ineligible_payment_statuses
+        and pay_doc_status not in ineligible_payment_statuses
+        and effective_payment_status in {"captured", "success", "paid", "partially_refunded", "transferred"}
+    )
+    rzp_id = (
+        (payment_doc.get("provider_transaction_id") if payment_doc else None)
+        or (payment_doc.get("razorpay_payment_id") if payment_doc else None)
+        or apt.get("razorpay_payment_id")
+        or (payment_doc.get("id") if payment_doc else None)
+    )
 
     base_fee_paise = _int_or_none(apt.get("base_fee_paise"))
     if base_fee_paise is None and payment_doc:
@@ -1313,7 +1336,17 @@ async def _fetch_claim_appointment_context(
     if total_payable_paise is None and (base_fee_paise is not None or platform_fee_paise is not None):
         total_payable_paise = (base_fee_paise or 0) + (platform_fee_paise or 0)
 
-    fee_paise = total_payable_paise if total_payable_paise is not None else 0
+    # For partially refunded completed consultations, cap eligible claim amount
+    # strictly at the remaining net paid balance. Block if the refunded amount is
+    # missing/ambiguous or if remaining net balance is <= 0.
+    gross_fee_paise = total_payable_paise if total_payable_paise is not None else 0
+    fee_paise = max(0, gross_fee_paise - refunded_amount_paise)
+    if pay_doc_status == "partially_refunded" or effective_payment_status == "partially_refunded":
+        if refunded_amount_paise <= 0 or fee_paise <= 0:
+            is_payment_captured = False
+    elif fee_paise <= 0 and refunded_amount_paise > 0:
+        is_payment_captured = False
+
     currency = apt.get("currency") or (payment_doc.get("currency") if payment_doc else None) or "INR"
     curr_sym = "₹" if str(currency).upper() in {"INR", ""} else f"{currency} "
     total_paid_formatted = f"{curr_sym}{(fee_paise / 100):.2f}"
@@ -1324,7 +1357,7 @@ async def _fetch_claim_appointment_context(
     )
 
     # Appointment Completion — requires authoritative completed status only
-    is_completed = apt_status == "completed"
+    is_completed = apt_status == "completed" and not is_transferred_origin
 
     # Consultation Summary lookup
     summary = await db["consultation_summaries"].find_one({
@@ -7069,7 +7102,7 @@ async def record_claim_reimbursement(
     try:
         amount_float = float(raw_amount)
     except (ValueError, TypeError):
-        raise HTTPException(status_code=400, detail="Invalid reimbursement amount. Must be a valid numeric amount.")
+        raise HTTPException(status_code=400, detail="Invalid reimbursement amount. Must be a valid numeric amount.") from None
 
     if amount_float <= 0:
         raise HTTPException(status_code=400, detail="Reimbursement amount must be greater than zero.")

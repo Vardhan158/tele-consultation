@@ -1,27 +1,26 @@
-import pytest
 from datetime import UTC, datetime
-from uuid import uuid4
 
-from teleconsult.kernel.authz.policy import Principal
+import pytest
+
 from teleconsult.adapters.whatsapp import get_whatsapp_service
-from teleconsult.modules.records.clinical_routes import (
-    get_generic_substitutes,
-    create_pharmacy_order,
-    list_pharmacy_orders,
-    PharmacyOrderCreate,
-    PharmacyOrderItem,
+from teleconsult.kernel.authz.policy import Principal
+from teleconsult.modules.consultation.doctor_routes import (
+    UrgentCareToggle,
+    claim_urgent_care_ticket,
+    get_urgent_care_queue,
+    toggle_urgent_care,
 )
 from teleconsult.modules.patient_portal.routes import (
-    request_urgent_care,
-    get_urgent_care_status,
-    cancel_urgent_care,
     UrgentCareRequest,
+    get_urgent_care_status,
+    request_urgent_care,
 )
-from teleconsult.modules.consultation.doctor_routes import (
-    toggle_urgent_care,
-    get_urgent_care_queue,
-    claim_urgent_care_ticket,
-    UrgentCareToggle,
+from teleconsult.modules.records.clinical_routes import (
+    PharmacyOrderCreate,
+    PharmacyOrderItem,
+    create_pharmacy_order,
+    get_generic_substitutes,
+    list_pharmacy_orders,
 )
 
 
@@ -165,7 +164,7 @@ async def test_whatsapp_service_formatting_and_dev_fallback():
 @pytest.mark.asyncio
 async def test_generic_substitutes_and_pharmacy_ordering(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
@@ -256,7 +255,7 @@ async def test_generic_substitutes_and_pharmacy_ordering(monkeypatch):
 @pytest.mark.asyncio
 async def test_urgent_care_queue_lifecycle(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 

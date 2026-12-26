@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -27,7 +27,7 @@ export default function ServiceFeeConfigTab() {
   const [deleting, setDeleting] = useState(false);
   const [doctorSearch, setDoctorSearch] = useState("");
 
-  const loadServices = () => {
+  const loadServices = useCallback(() => {
     setLoading(true);
     Promise.all([adminApi.services(), adminApi.doctors(), adminApi.settings()])
       .then(([serviceRes, doctorRes, settingsRes]) => {
@@ -63,11 +63,11 @@ export default function ServiceFeeConfigTab() {
         showToast(err.message || "Failed to load services.", "error");
       })
       .finally(() => setLoading(false));
-  };
+  }, [showToast]);
 
   useEffect(() => {
     loadServices();
-  }, []);
+  }, [loadServices]);
 
   const openNewService = () => {
     setDoctorSearch("");

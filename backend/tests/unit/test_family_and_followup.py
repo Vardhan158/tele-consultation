@@ -1,23 +1,23 @@
-import pytest
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+
+import pytest
 
 from teleconsult.kernel.authz.policy import Principal
+from teleconsult.modules.consultation.doctor_routes import (
+    FollowUpReply,
+    doctor_get_follow_up,
+    doctor_reply_follow_up,
+)
 from teleconsult.modules.patient_portal.routes import (
     create_family_member,
-    list_family_members,
     delete_family_member,
     get_patient_follow_up,
+    list_family_members,
     send_patient_follow_up,
 )
 from teleconsult.modules.patient_portal.schemas import (
     FamilyMemberCreate,
     FollowUpMessageCreate,
-)
-from teleconsult.modules.consultation.doctor_routes import (
-    doctor_get_follow_up,
-    doctor_reply_follow_up,
-    FollowUpReply,
 )
 
 
@@ -117,7 +117,7 @@ class MockDb:
 @pytest.mark.asyncio
 async def test_family_member_crud_lifecycle(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
@@ -160,7 +160,7 @@ async def test_family_member_crud_lifecycle(monkeypatch):
 @pytest.mark.asyncio
 async def test_72_hour_follow_up_eligibility_and_messaging(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 

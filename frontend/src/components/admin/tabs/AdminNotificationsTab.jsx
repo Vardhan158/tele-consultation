@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { adminNotificationApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -23,7 +23,7 @@ export default function AdminNotificationsTab({ onNavigate }) {
   const [scanningClaims, setScanningClaims] = useState(false);
   const [retryingId, setRetryingId] = useState(null);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
       const items = await adminNotificationApi.list({ limit: 100 });
@@ -37,7 +37,7 @@ export default function AdminNotificationsTab({ onNavigate }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   const fetchConfig = async () => {
     try {
@@ -56,7 +56,7 @@ export default function AdminNotificationsTab({ onNavigate }) {
   useEffect(() => {
     fetchNotifications();
     fetchConfig();
-  }, []);
+  }, [fetchNotifications]);
 
   const handleMarkRead = async (item) => {
     if (!item.read_at && item.status !== "read") {

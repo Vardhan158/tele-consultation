@@ -312,6 +312,7 @@ def test_naive_mongo_datetime_is_utc():
 
 async def test_http_listing_authentication_permissions_and_serialization(portal, monkeypatch):
     import inspect
+
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
 
@@ -353,4 +354,8 @@ async def test_eligible_join_uses_existing_booking_without_payment_changes(porta
     before["appointments"][0]["status"] = "checked_in"
     assert rows["appointments"][0].get("checked_in_at")
     before["appointments"][0]["checked_in_at"] = rows["appointments"][0]["checked_in_at"]
+    # Authoritative attendance tracking updates only attendance timestamps (never payment fields).
+    for field in ("updated_at", "patient_attendance.checked_in_at", "patient_attendance.attended"):
+        if field in rows["appointments"][0]:
+            before["appointments"][0][field] = rows["appointments"][0][field]
     assert rows == before

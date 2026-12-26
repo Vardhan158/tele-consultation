@@ -1,8 +1,10 @@
 """Unit tests for Checkpoint 1 — Insurance Provider Master."""
 import re
 from typing import Any
+
 import pytest
 from fastapi import HTTPException
+
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.modules.insurance.routes import (
     create_insurance_provider,
@@ -378,9 +380,10 @@ async def test_non_existent_provider_raises_404(mock_db, admin_principal):
 @pytest.mark.asyncio
 async def test_fastapi_http_client_integration(monkeypatch):
     from httpx import ASGITransport, AsyncClient
-    from teleconsult.main import create_app
-    from teleconsult.kernel.mongodb.client import mongo_database
+
     from teleconsult.config.settings import get_settings
+    from teleconsult.kernel.mongodb.client import mongo_database
+    from teleconsult.main import create_app
 
     test_db = InMemoryMongoDatabase()
     monkeypatch.setattr(type(mongo_database), "enabled", property(lambda self: True))

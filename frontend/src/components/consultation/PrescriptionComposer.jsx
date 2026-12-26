@@ -216,7 +216,7 @@ export default function PrescriptionComposer({
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-    } catch (err) {
+    } catch {
       setError("Unable to download prescription PDF. Please retry.");
     } finally {
       setDownloading(false);

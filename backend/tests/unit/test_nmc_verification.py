@@ -1,7 +1,12 @@
-import pytest
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from teleconsult.modules.admin.routes import reverify_doctor_license
+from teleconsult.modules.identity.doctor_routes import (
+    list_medical_councils,
+    verify_doctor_license_precheck,
+)
 from teleconsult.modules.identity.nmc_verifier import (
     INDIAN_MEDICAL_COUNCILS,
     DoctorVerificationRequest,
@@ -10,11 +15,6 @@ from teleconsult.modules.identity.nmc_verifier import (
     compute_name_similarity,
     validate_hpr_id,
 )
-from teleconsult.modules.identity.doctor_routes import (
-    list_medical_councils,
-    verify_doctor_license_precheck,
-)
-from teleconsult.modules.admin.routes import reverify_doctor_license
 
 
 def test_indian_medical_councils_catalog():

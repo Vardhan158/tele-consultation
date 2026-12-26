@@ -1,9 +1,8 @@
 import json
+
 import pytest
-from fastapi import HTTPException
 
 from teleconsult.domain.schedule_x import (
-    PROHIBITED_SCHEDULE_X_SUBSTANCES,
     ScheduleXRestrictionException,
     verify_telemedicine_prescription_safety,
 )

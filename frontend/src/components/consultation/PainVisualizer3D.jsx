@@ -1,7 +1,6 @@
-import React, { useState, useRef, useMemo, Suspense } from "react";
+import { useState, useRef, useMemo, Suspense } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
-import * as THREE from "three";
 
 // Predefined Anatomical Segments with coordinates and default descriptors
 const ANATOMICAL_REGIONS = [

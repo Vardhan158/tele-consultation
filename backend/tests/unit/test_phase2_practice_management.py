@@ -1,17 +1,17 @@
-import pytest
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+
+import pytest
 
 from teleconsult.kernel.authz.policy import Principal
+from teleconsult.modules.admin.routes import (
+    ReassignAppointmentPayload,
+    get_clinic_payout_ledger,
+    reassign_appointment_admin,
+)
 from teleconsult.modules.consultation.doctor_routes import (
+    RecurringAvailabilityPayload,
     create_recurring_availability,
     doctor_get_payouts,
-    RecurringAvailabilityPayload,
-)
-from teleconsult.modules.admin.routes import (
-    reassign_appointment_admin,
-    get_clinic_payout_ledger,
-    ReassignAppointmentPayload,
 )
 
 
@@ -103,7 +103,7 @@ class MockDb:
 @pytest.mark.asyncio
 async def test_recurring_availability_generation(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
@@ -148,7 +148,7 @@ async def test_recurring_availability_generation(monkeypatch):
 @pytest.mark.asyncio
 async def test_section_194j_payout_and_ledger_reconciliation(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
@@ -253,7 +253,7 @@ async def test_section_194j_payout_and_ledger_reconciliation(monkeypatch):
 @pytest.mark.asyncio
 async def test_admin_appointment_reassignment(monkeypatch):
     mock_db = MockDb()
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 

@@ -1,8 +1,5 @@
-from datetime import UTC, datetime
-from uuid import uuid4
 import pytest
-from teleconsult.kernel.authz.policy import Principal
-from teleconsult.modules.notifications.schemas import NotificationResponse
+
 from teleconsult.modules.notifications.service import ensure_patient_notification
 
 

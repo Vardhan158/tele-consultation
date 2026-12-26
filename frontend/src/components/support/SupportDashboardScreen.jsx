@@ -14,7 +14,7 @@ function safeFormatDate(
     if (mode === "time") return dt.toLocaleTimeString();
     if (mode === "date") return dt.toLocaleDateString();
     return dt.toLocaleString();
-  } catch (err) {
+  } catch {
     return fallback;
   }
 }
@@ -219,7 +219,6 @@ function SupportDashboardContent({ user, onLogout }) {
   const [escalationPriority, setEscalationPriority] = useState("");
   const [escalationsLoading, setEscalationsLoading] = useState(false);
   const [selectedEscalation, setSelectedEscalation] = useState(null);
-  const [escalationNoteText, setEscalationNoteText] = useState("");
   const [escalationAction, setEscalationAction] = useState(null);
   const [escalationActionText, setEscalationActionText] = useState("");
   const [escalationActionError, setEscalationActionError] = useState("");
@@ -246,7 +245,7 @@ function SupportDashboardContent({ user, onLogout }) {
   const [auditEndDate, setAuditEndDate] = useState("");
   const [auditActor, setAuditActor] = useState("");
   const [auditTicketId, setAuditTicketId] = useState("");
-  const [auditActionFilter, setAuditActionFilter] = useState("");
+  const [auditActionFilter] = useState("");
   const [auditResourceFilter, setAuditResourceFilter] = useState("");
   const [auditResultFilter, setAuditResultFilter] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
@@ -261,9 +260,9 @@ function SupportDashboardContent({ user, onLogout }) {
   const [ticketSLAFilter, setTicketSLAFilter] = useState("");
   const [ticketUnassignedFilter, setTicketUnassignedFilter] = useState(false);
   const [ticketPage, setTicketPage] = useState(1);
-  const [ticketPageSize, setTicketPageSize] = useState(25);
-  const [ticketSortBy, setTicketSortBy] = useState("created_at");
-  const [ticketSortOrder, setTicketSortOrder] = useState("desc");
+  const [ticketPageSize] = useState(25);
+  const [ticketSortBy] = useState("created_at");
+  const [ticketSortOrder] = useState("desc");
   const [ticketTotalCount, setTicketTotalCount] = useState(0);
   const [ticketTotalPages, setTicketTotalPages] = useState(1);
   const [ticketsLoading, setTicketsLoading] = useState(false);
@@ -401,7 +400,7 @@ function SupportDashboardContent({ user, onLogout }) {
         }));
         setRequesterSearchResults(candidates);
       }
-    } catch (err) {
+    } catch {
       setRequesterSearchResults([]);
     } finally {
       setIsSearchingRequester(false);
@@ -967,25 +966,33 @@ function SupportDashboardContent({ user, onLogout }) {
     }
   };
 
+  const tabLoaderRef = useRef(null);
+
   useEffect(() => {
-    if (activeTab === "overview") loadOverview();
-    else if (activeTab === "account_access") {
-      if (accountQuery) loadAccountDiagnostics();
-    } else if (activeTab === "booking_issues") {
-      if (bookingQuery) loadBookingDiagnostics();
-    } else if (activeTab === "patients") loadPatients();
-    else if (activeTab === "doctors") loadDoctors();
-    else if (activeTab === "appointments") loadAppointments();
-    else if (activeTab === "payments") loadPayments();
-    else if (activeTab === "video") {
-      loadVideoSessions();
-      if (videoQuery) loadVideoDiagnostics();
-    } else if (activeTab === "escalations") loadEscalations();
-    else if (activeTab === "audit_history") loadAuditHistory();
-    else if (activeTab === "tickets") {
-      loadTickets();
-      loadSupportAgents();
-    }
+    tabLoaderRef.current = () => {
+      if (activeTab === "overview") loadOverview();
+      else if (activeTab === "account_access") {
+        if (accountQuery) loadAccountDiagnostics();
+      } else if (activeTab === "booking_issues") {
+        if (bookingQuery) loadBookingDiagnostics();
+      } else if (activeTab === "patients") loadPatients();
+      else if (activeTab === "doctors") loadDoctors();
+      else if (activeTab === "appointments") loadAppointments();
+      else if (activeTab === "payments") loadPayments();
+      else if (activeTab === "video") {
+        loadVideoSessions();
+        if (videoQuery) loadVideoDiagnostics();
+      } else if (activeTab === "escalations") loadEscalations();
+      else if (activeTab === "audit_history") loadAuditHistory();
+      else if (activeTab === "tickets") {
+        loadTickets();
+        loadSupportAgents();
+      }
+    };
+  });
+
+  useEffect(() => {
+    tabLoaderRef.current?.();
   }, [activeTab]);
 
   // Appointment Action Submit

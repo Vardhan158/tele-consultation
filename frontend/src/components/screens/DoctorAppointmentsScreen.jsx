@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { doctorApi } from "../../lib/api";
+import { doctorApi, resolutionApi } from "../../lib/api";
 import { ButtonLoader, ModalLoader, SkeletonTable } from "../common/LoadingSystem";
 import {
   CLINICAL_NOTE_FIELDS,
@@ -58,6 +58,11 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
   const [amendmentFields, setAmendmentFields] = useState(emptyClinicalNote);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [issueApt, setIssueApt] = useState(null);
+  const [issueType, setIssueType] = useState("technical_failure");
+  const [issueDesc, setIssueDesc] = useState("");
+  const [issueSaving, setIssueSaving] = useState(false);
+  const [attendanceModal, setAttendanceModal] = useState(null);
 
   const fetchAppointments = () => {
     doctorApi
@@ -209,7 +214,17 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
         </div>
 
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
-          {["all", "confirmed", "in_progress", "completed", "cancelled"].map(
+          {[
+            "all",
+            "confirmed",
+            "in_progress",
+            "completed",
+            "patient_no_show",
+            "doctor_no_show",
+            "technical_failure",
+            "not_conducted",
+            "cancelled",
+          ].map(
             (value) => (
               <button
                 key={value}
@@ -335,6 +350,36 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                       {item.status !== "completed" ? "Finalize Consultation" : "Clinical Note"}
                     </button>
                   )}
+
+                  {!["completed", "cancelled", "expired"].includes(item.status) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIssueApt(item);
+                        setIssueType("technical_failure");
+                        setIssueDesc("");
+                      }}
+                      className="border border-amber-300 bg-amber-50 px-3.5 py-2 rounded-xl font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer text-xs"
+                    >
+                      Report Issue
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError("");
+                      try {
+                        const att = await resolutionApi.doctorGetAttendance(item.id);
+                        setAttendanceModal(att);
+                      } catch (err) {
+                        setError(err.message || "Could not load attendance timeline.");
+                      }
+                    }}
+                    className="border border-[#577877]/30 bg-white px-3.5 py-2 rounded-xl font-semibold text-[#577877] hover:bg-[#F0F5F7] cursor-pointer text-xs"
+                  >
+                    Attendance
+                  </button>
 
                   <button
                     type="button"
@@ -625,6 +670,144 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {issueApt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (issueDesc.trim().length < 5) {
+                setError("Please describe the issue (at least 5 characters).");
+                return;
+              }
+              setIssueSaving(true);
+              setError("");
+              try {
+                await resolutionApi.doctorReportIssue(issueApt.id, {
+                  issue_type: issueType,
+                  description: issueDesc.trim(),
+                });
+                setMessage("Consultation issue recorded for review.");
+                setIssueApt(null);
+                const refreshed = await doctorApi.appointments();
+                setItems(Array.isArray(refreshed) ? refreshed : []);
+              } catch (err) {
+                setError(err.message || "Unable to submit issue.");
+              } finally {
+                setIssueSaving(false);
+              }
+            }}
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#123C40]">
+                Report Technical Issue / Missed Consultation
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIssueApt(null)}
+                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Issue Type
+              </label>
+              <select
+                value={issueType}
+                onChange={(e) => setIssueType(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+              >
+                <option value="technical_failure">Technical failure</option>
+                <option value="patient_no_show">Patient did not join</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Description
+              </label>
+              <textarea
+                rows={3}
+                value={issueDesc}
+                onChange={(e) => setIssueDesc(e.target.value)}
+                placeholder="Provide brief non-clinical details..."
+                className="w-full rounded-xl border border-slate-200 p-2 text-xs"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={issueSaving}
+              className="w-full rounded-xl bg-[#25836F] py-2.5 text-xs font-bold text-white hover:bg-[#1d6e5d] disabled:opacity-40 cursor-pointer"
+            >
+              {issueSaving ? "Submitting..." : "Submit Report"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {attendanceModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#123C40]">
+                Authoritative Attendance Timeline
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAttendanceModal(null)}
+                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-slate-200 p-2.5">
+                <div className="font-bold text-[#123C40]">Patient</div>
+                <div className="text-slate-600">
+                  {attendanceModal.patient_attendance?.attended
+                    ? `Attended (${attendanceModal.patient_attendance?.joined_at ? new Date(attendanceModal.patient_attendance.joined_at).toLocaleTimeString() : "checked in"})`
+                    : "No join recorded"}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-2.5">
+                <div className="font-bold text-[#123C40]">Doctor</div>
+                <div className="text-slate-600">
+                  {attendanceModal.doctor_attendance?.attended
+                    ? `Attended (${attendanceModal.doctor_attendance?.joined_at ? new Date(attendanceModal.doctor_attendance.joined_at).toLocaleTimeString() : "joined"})`
+                    : "No join recorded"}
+                </div>
+              </div>
+            </div>
+            {Array.isArray(attendanceModal.events) && attendanceModal.events.length > 0 ? (
+              <div className="max-h-48 overflow-y-auto space-y-1 border-t border-slate-100 pt-2">
+                {attendanceModal.events.map((ev, idx) => (
+                  <div key={idx} className="text-[11px] text-slate-600 flex justify-between gap-2">
+                    <span>
+                      <strong>{ev.actor_role}</strong> · {ev.event_type}
+                    </span>
+                    <span className="text-slate-400">
+                      {ev.created_at ? new Date(ev.created_at).toLocaleTimeString() : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-slate-500">No session events recorded yet.</p>
+            )}
           </div>
         </div>
       )}

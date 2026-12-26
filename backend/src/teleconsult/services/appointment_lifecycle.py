@@ -453,18 +453,54 @@ async def reschedule_appointment_core(
         if current_status in FINAL_OR_BLOCKED_STATUSES:
             raise HTTPException(409, f"Appointment cannot be rescheduled (current status: {current_status})")
 
+        # Block rescheduling when a refund is active, reserved, processing, or already refunded
+        if _can_use_collection(db, "payments"):
+            linked_payment = await _find_one(
+                db["payments"],
+                {"tenant_id": tenant_str, "appointment_id": canonical_apt_id},
+                session=session,
+            )
+            if linked_payment:
+                pay_ref_status = str(linked_payment.get("refund_status") or "").lower()
+                if (
+                    int(linked_payment.get("refund_reserved_paise") or 0) > 0
+                    or str(linked_payment.get("status") or "").lower() == "refunded"
+                    or pay_ref_status in {"requested", "under review", "pending approval", "approved", "processing", "processed", "refunded"}
+                ):
+                    raise HTTPException(
+                        409,
+                        "Appointment cannot be rescheduled while a refund request is active or completed",
+                    )
+                if _can_use_collection(db, "payment_entitlements"):
+                    active_lock = await _find_one(
+                        db["payment_entitlements"],
+                        {"tenant_id": tenant_str, "payment_id": str(linked_payment.get("id") or ""), "active_lock": True},
+                        session=session,
+                    )
+                    if active_lock and str(active_lock.get("lock_type") or "") == "refund":
+                        raise HTTPException(
+                            409,
+                            "Payment is currently locked for refund processing; rescheduling is blocked",
+                        )
+
         clinic_settings = None
         if _can_use_collection(db, "clinic_settings"):
             clinic_settings = await _find_one(db["clinic_settings"], {"tenant_id": tenant_str}, session=session)
         clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
         clinic_zone = get_safe_timezone(clinic_timezone)
 
-        # Policy check: max_reschedules
+        # Policy check: max_reschedules (versioned policy if available, fallback clinic_settings)
+        from teleconsult.services.refund_policy import get_policy_for_appointment
+        pol = await get_policy_for_appointment(db, tenant_str, appointment, session=session)
+        pol_limit = (pol.get("rules") or {}).get("free_reschedule_limit_per_chain")
         raw_max_reschedules = (clinic_settings or {}).get("max_reschedules")
         if raw_max_reschedules is None:
-            raw_max_reschedules = settings.max_reschedules
+            raw_max_reschedules = pol_limit if pol_limit is not None else settings.max_reschedules
         max_reschedules = int(1 if raw_max_reschedules is None else raw_max_reschedules)
-        reschedule_count = int(appointment.get("reschedule_count") or 0)
+        reschedule_count = max(
+            int(appointment.get("reschedule_count") or 0),
+            int(appointment.get("free_reschedule_used_count") or 0),
+        )
         actor_role_norm = str(actor_role).lower()
         can_override = override_policy and actor_role_norm in (SUPPORT_ROLES | ADMIN_ROLES) and (
             actor_role_norm in ADMIN_ROLES or bool(ticket_id)
@@ -1201,6 +1237,392 @@ async def cancel_appointment_core(
             "released_slot_id": old_slot_id,
             "clinic_timezone": clinic_timezone,
             "appointment": appointment,
+        }
+
+    return await _run_with_rollback(db, client, _execute)
+
+
+async def reschedule_with_payment_transfer(
+    db: Any,
+    *,
+    client: Any = None,
+    tenant_id: str,
+    appointment_id: str,
+    actor_id: str,
+    actor_role: str,
+    slot_id: str | None = None,
+    starts_at: datetime | str | None = None,
+    alternate_doctor_id: str | None = None,
+    patient_consent_alternate_doctor: bool = False,
+    reason: str = "Missed consultation reschedule",
+    idempotency_key: str | None = None,
+    patient_identity_ids: list[str] | None = None,
+    override_policy: bool = False,
+    ticket_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a linked replacement appointment and transfer eligible payment atomically.
+
+    Prevents:
+    - Double charging on free reschedules
+    - Simultaneous refund + reschedule via payment_entitlements unique lock
+    - Bypassing chain-wide free reschedule limits across A -> B -> C
+    - Unconsented alternate-doctor reassignment
+    - Silently deleting or mutating the original appointment history
+    """
+    tenant_str = str(tenant_id)
+    now = datetime.now(UTC)
+    now_iso = now.isoformat()
+    key = (idempotency_key or "").strip() or None
+
+    async def _execute(session: Any) -> dict[str, Any]:
+        # Idempotency check: return existing replacement if key already processed
+        if key and _can_use_collection(db, "appointments"):
+            existing_rep = await _find_one(
+                db["appointments"],
+                {"tenant_id": tenant_str, "reschedule_idempotency_key": key},
+                session=session,
+            )
+            if existing_rep:
+                return {
+                    "original_appointment_id": str(existing_rep.get("rescheduled_from_appointment_id") or appointment_id),
+                    "replacement_appointment_id": str(existing_rep["id"]),
+                    "reschedule_chain_id": str(existing_rep.get("reschedule_chain_id") or ""),
+                    "doctor_id": str(existing_rep.get("doctor_id") or ""),
+                    "starts_at": existing_rep.get("starts_at"),
+                    "ends_at": existing_rep.get("ends_at"),
+                    "status": str(existing_rep.get("status") or "confirmed"),
+                    "payment_transferred_paise": int(existing_rep.get("transferred_amount_paise") or 0),
+                    "fee_difference_paise": int(existing_rep.get("fee_difference_paise") or 0),
+                    "free_reschedule_used_count": int(existing_rep.get("free_reschedule_used_count") or 0),
+                    "idempotent_replay": True,
+                }
+
+        appointment = await _find_one(
+            db["appointments"],
+            {"tenant_id": tenant_str, "$or": [{"id": str(appointment_id)}, {"_id": str(appointment_id)}]},
+            session=session,
+        )
+        if not appointment:
+            raise HTTPException(404, "Appointment not found")
+
+        await _validate_actor_and_patient(
+            db,
+            tenant_id=tenant_str,
+            clinic_id=None,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            appointment=appointment,
+            patient_identity_ids=patient_identity_ids,
+            ticket_id=ticket_id,
+            session=session,
+        )
+
+        orig_id = str(appointment.get("id") or appointment.get("_id") or appointment_id)
+        cur_status = str(appointment.get("status") or "").lower()
+        if cur_status in {"completed", "cancelled", "expired"}:
+            raise HTTPException(409, f"Cannot reschedule appointment in status '{cur_status}'")
+        if appointment.get("replaced_by_appointment_id") or appointment.get("payment_transferred_to_appointment_id"):
+            raise HTTPException(409, "This appointment has already been rescheduled to a replacement booking")
+
+        # Resolve versioned policy pinned to the original appointment
+        from teleconsult.services.refund_policy import (
+            build_policy_snapshot,
+            get_policy_for_appointment,
+        )
+        policy = await get_policy_for_appointment(db, tenant_str, appointment, session=session)
+        rules = policy.get("rules") or {}
+        free_limit = int(rules.get("free_reschedule_limit_per_chain", 1))
+        used_count = max(
+            int(appointment.get("free_reschedule_used_count") or 0),
+            int(appointment.get("reschedule_count") or 0),
+        )
+        actor_role_norm = str(actor_role or "").lower()
+        can_override = override_policy and actor_role_norm in (SUPPORT_ROLES | ADMIN_ROLES)
+
+        # Enforce eligibility by status
+        missed_allowed = {
+            "doctor_no_show": bool(rules.get("doctor_no_show_allow_free_reschedule", True)),
+            "technical_failure": bool(rules.get("technical_failure_allow_free_reschedule", True)),
+            "not_conducted": bool(rules.get("not_conducted_allow_free_reschedule", True)),
+            "patient_no_show": bool(rules.get("patient_no_show_allow_reschedule", False)),
+        }
+        is_missed_reschedule = cur_status in missed_allowed
+        if is_missed_reschedule:
+            if not missed_allowed[cur_status] and not can_override:
+                raise HTTPException(409, f"Policy does not allow free rescheduling for '{cur_status}'")
+        else:
+            # Standard pre-start reschedule check
+            starts_dt, _ = appointment_times(appointment)
+            min_hours = int(rules.get("reschedule_min_hours_before_start", 2))
+            if starts_dt - now < timedelta(hours=min_hours) and not can_override:
+                raise HTTPException(409, f"Rescheduling requires at least {min_hours} hours notice before start")
+
+        if used_count >= free_limit and not can_override:
+            raise HTTPException(
+                409,
+                f"Chain-wide free reschedule limit ({free_limit}) has already been used for this booking",
+            )
+
+        # Alternate doctor requires explicit patient consent
+        orig_doctor_id = str(appointment.get("doctor_id") or "")
+        target_doctor_id = orig_doctor_id
+        if alternate_doctor_id and str(alternate_doctor_id) != orig_doctor_id:
+            if not bool(rules.get("allow_alternate_doctor_reschedule", True)):
+                raise HTTPException(409, "Alternate doctor rescheduling is disabled by policy")
+            if not patient_consent_alternate_doctor:
+                raise HTTPException(422, "Explicit patient consent is required to reschedule with an alternate doctor")
+            target_doctor_id = str(alternate_doctor_id)
+
+        # Check payment & acquire durable mutual-exclusion lock against refund
+        linked_payment = None
+        transferred_paise = 0
+        if _can_use_collection(db, "payments"):
+            linked_payment = await _find_one(
+                db["payments"],
+                {"tenant_id": tenant_str, "appointment_id": orig_id},
+                session=session,
+            )
+            if not linked_payment and appointment.get("transferred_payment_id"):
+                linked_payment = await _find_one(
+                    db["payments"],
+                    {"tenant_id": tenant_str, "id": str(appointment["transferred_payment_id"])},
+                    session=session,
+                )
+        if linked_payment:
+            pay_id = str(linked_payment.get("id") or "")
+            pay_status = str(linked_payment.get("status") or "").lower()
+            ref_status = str(linked_payment.get("refund_status") or "").lower()
+            if (
+                pay_status == "refunded"
+                or int(linked_payment.get("refund_reserved_paise") or 0) > 0
+                or ref_status in {"requested", "under review", "pending approval", "approved", "processing", "processed", "refunded"}
+            ):
+                raise HTTPException(409, "Cannot reschedule: a refund is already active or completed for this payment")
+            if linked_payment.get("transferred_to_appointment_id"):
+                raise HTTPException(409, "This payment has already been transferred to another appointment")
+            captured_paise = int(linked_payment.get("amount_paise") or linked_payment.get("amount") or 0)
+            already_refunded = int(linked_payment.get("refunded_amount_paise") or 0)
+            transferred_paise = max(0, captured_paise - already_refunded)
+
+        # Resolve clinic timezone & target slot
+        clinic_settings = await _find_one(db["clinic_settings"], {"tenant_id": tenant_str}, session=session) if _can_use_collection(db, "clinic_settings") else None
+        clinic_tz = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+        clinic_zone = get_safe_timezone(clinic_tz)
+
+        matching_slot = None
+        if slot_id and _can_use_collection(db, "doctor_availability"):
+            matching_slot = await _find_one(
+                db["doctor_availability"],
+                {"tenant_id": tenant_str, "$or": [{"id": str(slot_id)}, {"_id": str(slot_id)}]},
+                session=session,
+            )
+            if not matching_slot or str(matching_slot.get("status") or "").lower() != "available":
+                raise HTTPException(409, "Selected replacement slot is not available")
+            if str(matching_slot.get("doctor_id") or "") != target_doctor_id:
+                raise HTTPException(409, "Selected slot does not belong to the chosen doctor")
+            new_starts_utc = to_utc_datetime(matching_slot["starts_at"], default_tz=clinic_zone)
+            new_ends_utc = to_utc_datetime(matching_slot["ends_at"], default_tz=clinic_zone) if matching_slot.get("ends_at") else new_starts_utc + timedelta(minutes=30)
+        elif starts_at is not None:
+            new_starts_utc = to_utc_datetime(starts_at, default_tz=clinic_zone)
+            dur = int(appointment.get("duration_minutes") or 30)
+            new_ends_utc = new_starts_utc + timedelta(minutes=dur)
+        else:
+            raise HTTPException(422, "A replacement slot_id or starts_at timestamp is required")
+
+        if new_starts_utc <= now:
+            raise HTTPException(422, "Replacement consultation time must be in the future")
+
+        # Determine fee difference if switching doctor
+        new_fee_paise = transferred_paise
+        fee_difference_paise = 0
+        if target_doctor_id != orig_doctor_id and _can_use_collection(db, "doctors"):
+            alt_doc = await _find_one(
+                db["doctors"],
+                {"tenant_id": tenant_str, "id": target_doctor_id},
+                session=session,
+            )
+            if not alt_doc or alt_doc.get("active") is False or str(alt_doc.get("approval_status") or "").lower() != "approved":
+                raise HTTPException(409, "Selected alternate doctor is not available for consultation")
+            alt_fee = int(alt_doc.get("fee_paise") or 0)
+            plat_fee = int((linked_payment or {}).get("platform_fee_paise") or appointment.get("platform_fee_paise") or 0)
+            new_fee_paise = alt_fee + plat_fee if alt_fee > 0 else transferred_paise
+            fee_difference_paise = new_fee_paise - transferred_paise
+
+        rep_id = f"apt-{secrets.token_hex(6)}"
+        chain_id = str(appointment.get("reschedule_chain_id") or f"chain-{orig_id}")
+
+        # Acquire durable payment entitlement lock preventing concurrent refund!
+        if linked_payment and _can_use_collection(db, "payment_entitlements"):
+            pay_id = str(linked_payment.get("id") or "")
+            existing_lock = await _find_one(
+                db["payment_entitlements"],
+                {"tenant_id": tenant_str, "payment_id": pay_id, "active_lock": True},
+                session=session,
+            )
+            if existing_lock:
+                raise HTTPException(
+                    409,
+                    f"Payment is locked for {existing_lock.get('lock_type', 'another operation')}; reschedule blocked",
+                )
+            try:
+                await _insert_one(
+                    db["payment_entitlements"],
+                    {
+                        "id": f"pent-{uuid4().hex[:12]}",
+                        "tenant_id": tenant_str,
+                        "payment_id": pay_id,
+                        "appointment_id": orig_id,
+                        "lock_type": "reschedule_transfer",
+                        "reference_id": rep_id,
+                        "active_lock": True,
+                        "created_at": now_iso,
+                        "updated_at": now_iso,
+                    },
+                    session=session,
+                )
+            except DuplicateKeyError:
+                raise HTTPException(409, "Concurrent refund or reschedule prevented") from None
+
+        # Reserve replacement slot atomically if configured
+        if matching_slot and _can_use_collection(db, "doctor_availability"):
+            slot_filter = {"_id": matching_slot["_id"]} if "_id" in matching_slot else {"tenant_id": tenant_str, "id": str(matching_slot["id"])}
+            reserved = await _find_one_and_update(
+                db["doctor_availability"],
+                {**slot_filter, "status": "available"},
+                {"$set": {"status": "booked", "booked": True, "is_booked": True, "reservation_id": rep_id}},
+                session=session,
+                return_document=ReturnDocument.AFTER,
+            )
+            if not reserved:
+                raise HTTPException(409, "Selected replacement slot is no longer available")
+
+        # Mark original appointment preserved & linked to replacement
+        rep_status = "pending_payment" if fee_difference_paise > 0 else "confirmed"
+        rep_payment_status = "pending_payment" if fee_difference_paise > 0 else "captured"
+        await _update_one(
+            db["appointments"],
+            {"tenant_id": tenant_str, "id": orig_id, "status": cur_status},
+            {
+                "$set": {
+                    "status": "rescheduled",
+                    "resolution_status": "resolved",
+                    "resolved_at": now_iso,
+                    "reschedule_chain_id": chain_id,
+                    "replaced_by_appointment_id": rep_id,
+                    "payment_transferred_to_appointment_id": rep_id,
+                    "rescheduled_by": actor_id,
+                    "rescheduled_at": now_iso,
+                    "reschedule_reason": reason,
+                    "updated_at": now_iso,
+                }
+            },
+            session=session,
+        )
+
+        # Update payment transfer metadata (NO double charge, single entitlement)
+        if linked_payment:
+            await _update_one(
+                db["payments"],
+                {"tenant_id": tenant_str, "id": str(linked_payment["id"])},
+                {
+                    "$set": {
+                        "transferred_to_appointment_id": rep_id,
+                        "transferred_from_appointment_id": orig_id,
+                        "transferred_at": now_iso,
+                    }
+                },
+                session=session,
+            )
+
+        # Create linked replacement appointment
+        dur_min = max(15, int((new_ends_utc - new_starts_utc).total_seconds() // 60))
+        rep_doc = {
+            "id": rep_id,
+            "tenant_id": tenant_str,
+            "clinic_id": appointment.get("clinic_id"),
+            "patient_id": str(appointment.get("patient_id") or ""),
+            "doctor_id": target_doctor_id,
+            "slot_id": str(matching_slot["id"]) if matching_slot and matching_slot.get("id") else None,
+            "starts_at": new_starts_utc.isoformat(),
+            "ends_at": new_ends_utc.isoformat(),
+            "duration_minutes": dur_min,
+            "status": rep_status,
+            "payment_status": rep_payment_status,
+            "resolution_status": "none",
+            "type": appointment.get("type") or appointment.get("appointment_type") or "Consultation",
+            "visit_format": appointment.get("visit_format") or "Video consultation",
+            "base_fee_paise": appointment.get("base_fee_paise"),
+            "platform_fee_paise": appointment.get("platform_fee_paise"),
+            "total_payable_paise": new_fee_paise,
+            "fee_paise": new_fee_paise,
+            "currency": str(appointment.get("currency") or "INR"),
+            "reschedule_chain_id": chain_id,
+            "rescheduled_from_appointment_id": orig_id,
+            "payment_transferred_from_appointment_id": orig_id,
+            "transferred_payment_id": str(linked_payment["id"]) if linked_payment else None,
+            "transferred_amount_paise": transferred_paise,
+            "fee_difference_paise": fee_difference_paise,
+            "free_reschedule_used_count": used_count + 1,
+            "reschedule_count": used_count + 1,
+            "refund_policy_version": int(policy.get("version") or 1),
+            "refund_policy_snapshot": build_policy_snapshot(policy),
+            "alternate_doctor_consented": bool(patient_consent_alternate_doctor) if target_doctor_id != orig_doctor_id else None,
+            "reschedule_idempotency_key": key,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        await _insert_one(db["appointments"], rep_doc, session=session)
+
+        # Reverse payout ledger entry on origin so revenue is recognized AT MOST ONCE on replacement completion
+        if _can_use_collection(db, "doctor_payout_ledger"):
+            await sync_payout_ledger_reversal(
+                db,
+                tenant_str,
+                appointment_id=orig_id,
+                reason=f"Payment transferred to replacement appointment {rep_id}",
+                reversal_status="transferred",
+                session=session,
+            )
+
+        if _can_use_collection(db, "audit_logs"):
+            await _insert_one(
+                db["audit_logs"],
+                {
+                    "id": str(uuid4()),
+                    "tenant_id": tenant_str,
+                    "actor_id": actor_id,
+                    "actor_role": actor_role,
+                    "action": "appointment.rescheduled_with_transfer",
+                    "resource_type": "appointment",
+                    "resource_id": orig_id,
+                    "target_id": rep_id,
+                    "metadata": {
+                        "reschedule_chain_id": chain_id,
+                        "original_appointment_id": orig_id,
+                        "replacement_appointment_id": rep_id,
+                        "transferred_amount_paise": transferred_paise,
+                        "fee_difference_paise": fee_difference_paise,
+                        "alternate_doctor": target_doctor_id != orig_doctor_id,
+                        "free_reschedule_used_count": used_count + 1,
+                        "reason": reason,
+                    },
+                    "created_at": now_iso,
+                },
+                session=session,
+            )
+
+        return {
+            "original_appointment_id": orig_id,
+            "replacement_appointment_id": rep_id,
+            "reschedule_chain_id": chain_id,
+            "doctor_id": target_doctor_id,
+            "starts_at": new_starts_utc.isoformat(),
+            "ends_at": new_ends_utc.isoformat(),
+            "status": rep_status,
+            "payment_transferred_paise": transferred_paise,
+            "fee_difference_paise": fee_difference_paise,
+            "free_reschedule_used_count": used_count + 1,
+            "idempotent_replay": False,
         }
 
     return await _run_with_rollback(db, client, _execute)

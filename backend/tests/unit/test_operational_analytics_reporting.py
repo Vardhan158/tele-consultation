@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
+
 import pytest
+
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal
 from teleconsult.modules.admin.routes import get_reports
@@ -360,6 +362,7 @@ async def test_overview_and_reports_discrepancy_resolution_and_date_filters(monk
 async def test_admin_overview_and_reports_http_isolated_in_memory(monkeypatch):
     """Verify HTTP routes /admin/overview and /admin/reports against an isolated InMemoryDatabase."""
     from httpx import ASGITransport, AsyncClient
+
     from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
     from teleconsult.main import create_app
 
@@ -471,9 +474,10 @@ async def test_admin_overview_and_reports_http_isolated_in_memory(monkeypatch):
 async def test_four_module_reconciliation_appointments_payments_and_550_variance(monkeypatch):
     """Verify Overview, Reports, Appointments, and Payments reconcile ₹2,200 vs ₹1,650 (+₹550) in isolated DB."""
     from httpx import ASGITransport, AsyncClient
+
+    import teleconsult.kernel.mongodb.client as mongo_client
     from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
     from teleconsult.main import create_app
-    import teleconsult.kernel.mongodb.client as mongo_client
 
     tenant_id = get_settings().default_tenant_id
     now = datetime.now(UTC)
@@ -622,9 +626,10 @@ async def test_four_module_reconciliation_appointments_payments_and_550_variance
 async def test_checked_in_appointments_in_clinical_sla_waiting_queue(monkeypatch):
     """Verify checked_in appointments appear in /admin/sla/monitor and support reassignment/nudge."""
     from httpx import ASGITransport, AsyncClient
+
+    import teleconsult.kernel.mongodb.client as mongo_client
     from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
     from teleconsult.main import create_app
-    import teleconsult.kernel.mongodb.client as mongo_client
 
     tenant_id = get_settings().default_tenant_id
     now = datetime.now(UTC)
@@ -748,9 +753,10 @@ async def test_checked_in_appointments_in_clinical_sla_waiting_queue(monkeypatch
 async def test_unreconciled_payments_separated_from_appointment_linked_revenue(monkeypatch):
     """Verify unreconciled payments (unlinked, orphaned, duplicate, cancelled-unrefunded) are separated without altering totals."""
     from httpx import ASGITransport, AsyncClient
+
+    import teleconsult.kernel.mongodb.client as mongo_client
     from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
     from teleconsult.main import create_app
-    import teleconsult.kernel.mongodb.client as mongo_client
 
     tenant_id = get_settings().default_tenant_id
     now = datetime.now(UTC)
@@ -921,9 +927,10 @@ async def test_unreconciled_payments_separated_from_appointment_linked_revenue(m
 async def test_doctor_utilization_handles_zero_slots_and_timezone_matching(monkeypatch):
     """Verify doctor utilization returns 0.0% when no eligible slots exist and matches +05:30 vs UTC slots."""
     from httpx import ASGITransport, AsyncClient
+
+    import teleconsult.kernel.mongodb.client as mongo_client
     from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
     from teleconsult.main import create_app
-    import teleconsult.kernel.mongodb.client as mongo_client
 
     tenant_id = get_settings().default_tenant_id
     now = datetime.now(UTC)
@@ -1003,9 +1010,10 @@ async def test_doctor_utilization_handles_zero_slots_and_timezone_matching(monke
 async def test_sla_breach_probability_is_dynamic_and_not_hardcoded(monkeypatch):
     """Verify SLA breach probability scales dynamically with wait duration, queue depth, and doctor availability."""
     from httpx import ASGITransport, AsyncClient
+
+    import teleconsult.kernel.mongodb.client as mongo_client
     from teleconsult.kernel.mongodb.in_memory import InMemoryDatabase
     from teleconsult.main import create_app
-    import teleconsult.kernel.mongodb.client as mongo_client
 
     tenant_id = get_settings().default_tenant_id
     now = datetime.now(UTC)

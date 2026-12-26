@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { recordsApi } from "../../lib/api";
 import { ButtonLoader, ModalLoader } from "../common/LoadingSystem";
 
@@ -22,27 +22,31 @@ export default function MedicalRecordsScreen({ onNavigate }) {
   const [isTooLarge, setIsTooLarge] = useState(false);
   const fileInputRef = useRef(null);
 
+  const previewRecordId = previewRecord?.id;
+
   // Fetch actual document blob and manage object URL lifecycle for preview
   useEffect(() => {
-    if (!previewRecord) {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-        setPreviewUrl(null);
-      }
+    if (!previewRecordId) {
+      setPreviewUrl(null);
       setPreviewError("");
       setPreviewLoading(false);
-      return;
+      return undefined;
     }
 
     let isMounted = true;
+    let createdUrl = null;
     setPreviewLoading(true);
     setPreviewError("");
 
     recordsApi
-      .download(previewRecord.id)
+      .download(previewRecordId)
       .then((blob) => {
-        if (!isMounted) return;
         const objectUrl = URL.createObjectURL(blob);
+        if (!isMounted) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        createdUrl = objectUrl;
         setPreviewUrl(objectUrl);
       })
       .catch((err) => {
@@ -55,12 +59,12 @@ export default function MedicalRecordsScreen({ onNavigate }) {
 
     return () => {
       isMounted = false;
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-        setPreviewUrl(null);
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
       }
+      setPreviewUrl(null);
     };
-  }, [previewRecord?.id]);
+  }, [previewRecordId]);
 
   const fetchRecords = async () => {
     try {
@@ -110,7 +114,6 @@ export default function MedicalRecordsScreen({ onNavigate }) {
 
   useEffect(() => {
     // The async request synchronizes this screen with the API.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchRecords();
   }, []);
 
@@ -120,7 +123,6 @@ export default function MedicalRecordsScreen({ onNavigate }) {
     if (!selectedFileName || isTooLarge) return;
     setIsUploading(true);
     try {
-      const rawName = selectedFileName.split(" · ")[0];
       const cat = selectedFileType.toLowerCase().includes("lab")
         ? "lab_report"
         : selectedFileType.toLowerCase().includes("imaging")
@@ -195,11 +197,11 @@ export default function MedicalRecordsScreen({ onNavigate }) {
     setTimeout(() => setToastMessage(""), 3500);
   };
 
-  const closeDeleteModal = () => {
+  const closeDeleteModal = useCallback(() => {
     if (isDeleting) return;
     setDeletingRecord(null);
     setDeleteError("");
-  };
+  }, [isDeleting]);
 
   const confirmDeleteRecord = async () => {
     if (!deletingRecord || isDeleting) return;
@@ -227,7 +229,7 @@ export default function MedicalRecordsScreen({ onNavigate }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [deletingRecord, isDeleting]);
+  }, [deletingRecord, isDeleting, closeDeleteModal]);
 
   return (
     <div className="space-y-6 font-sans text-[#162623]">

@@ -11,6 +11,7 @@ import logging
 import os
 import re
 from typing import Any
+
 import httpx
 
 logger = logging.getLogger("teleconsult.notifications.whatsapp")

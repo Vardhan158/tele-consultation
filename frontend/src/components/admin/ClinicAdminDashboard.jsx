@@ -7,6 +7,7 @@ import AppointmentManagementTab from "./tabs/AppointmentManagementTab";
 import PaymentOversightTab from "./tabs/PaymentOversightTab";
 import OperationalReportsTab from "./tabs/OperationalReportsTab";
 import ClinicSettingsTab from "./tabs/ClinicSettingsTab";
+import RefundPolicySettingsTab from "./tabs/RefundPolicySettingsTab";
 import SupportStaffManagementTab from "./tabs/SupportStaffManagementTab";
 import InsuranceManagementTab from "./tabs/InsuranceManagementTab";
 import AdminNotificationsTab from "./tabs/AdminNotificationsTab";
@@ -122,8 +123,17 @@ export default function ClinicAdminDashboard({
             onNavigate={onSelectTab}
           />
         );
-      case "settings":
-        return <ClinicSettingsTab />;
+      case "settings": {
+        const isPlatformAdmin =
+          String(user?.role || "").toLowerCase() === "platform_admin" ||
+          (Array.isArray(user?.roles) && user.roles.includes("platform_admin"));
+        return (
+          <div className="space-y-6">
+            <ClinicSettingsTab />
+            <RefundPolicySettingsTab isPlatformAdmin={isPlatformAdmin} />
+          </div>
+        );
+      }
       default:
         return (
           <ClinicOverviewTab

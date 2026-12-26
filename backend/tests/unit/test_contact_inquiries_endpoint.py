@@ -1,8 +1,10 @@
 from types import SimpleNamespace
+
 import pytest
 from httpx import ASGITransport, AsyncClient
-from teleconsult.main import create_app
+
 from teleconsult.config.settings import get_settings
+from teleconsult.main import create_app
 
 
 @pytest.fixture

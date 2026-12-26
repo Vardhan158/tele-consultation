@@ -1,5 +1,7 @@
 import inspect
+
 import pytest
+
 from teleconsult.config.settings import Settings
 from teleconsult.modules.payments import patient_routes
 

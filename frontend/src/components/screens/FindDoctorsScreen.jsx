@@ -7,6 +7,7 @@ import {
 } from "../../lib/formatters";
 import { SkeletonCard } from "../common/LoadingSystem";
 import PublicNavbar from "../public/PublicNavbar";
+import PolicyDisclosureBanner from "../resolution/PolicyDisclosureBanner";
 
 const AVAILABILITY_OPTIONS = [
   "Any time",
@@ -288,25 +289,9 @@ export default function FindDoctorsScreen({
   const [familyMembers, setFamilyMembers] = useState([]);
   const [bookingFor, setBookingFor] = useState("myself"); // "myself" | "family_member"
   const [selectedFamilyMemberId, setSelectedFamilyMemberId] = useState("");
-  const [showAddFamilyModal, setShowAddFamilyModal] = useState(false);
-  const [savingFamilyMember, setSavingFamilyMember] = useState(false);
-  const [newFamilyForm, setNewFamilyForm] = useState({
-    full_name: "",
-    relationship: "spouse",
-    gender: "female",
-    date_of_birth: "",
-    blood_group: "",
-    allergies: "",
-  });
 
   // On-Demand Urgent Care State (Phase 3.3)
-  const [showUrgentCareModal, setShowUrgentCareModal] = useState(false);
   const [urgentCareStatus, setUrgentCareStatus] = useState(null);
-  const [urgentCareLoading, setUrgentCareLoading] = useState(false);
-  const [urgentCareComplaint, setUrgentCareComplaint] = useState("");
-  const [urgentCareUrgency, setUrgentCareUrgency] = useState("moderate");
-  const [urgentCarePhone, setUrgentCarePhone] = useState("");
-  const [urgentCareMsg, setUrgentCareMsg] = useState("");
 
   useEffect(() => {
     if (authenticated) {
@@ -332,38 +317,6 @@ export default function FindDoctorsScreen({
       return () => clearInterval(interval);
     }
   }, [urgentCareStatus?.status]);
-
-  const handleRequestUrgentCare = async (e) => {
-    e.preventDefault();
-    if (!urgentCareComplaint.trim()) return;
-    setUrgentCareLoading(true);
-    setUrgentCareMsg("");
-    try {
-      const res = await patientApi.requestUrgentCare({
-        chief_complaint: urgentCareComplaint.trim(),
-        urgency_level: urgentCareUrgency,
-        contact_phone:
-          urgentCarePhone.trim() || patientProfile?.phone_number || "",
-      });
-      setUrgentCareStatus(res);
-      setUrgentCareComplaint("");
-    } catch (err) {
-      setUrgentCareMsg(err.message || "Failed to request urgent care.");
-    } finally {
-      setUrgentCareLoading(false);
-    }
-  };
-
-  const handleCancelUrgentCare = async () => {
-    if (!urgentCareStatus?.ticket_id) return;
-    try {
-      await patientApi.cancelUrgentCare(urgentCareStatus.ticket_id);
-      setUrgentCareStatus(null);
-      setShowUrgentCareModal(false);
-    } catch (err) {
-      setUrgentCareMsg(err.message || "Failed to cancel urgent care.");
-    }
-  };
 
   // Dynamic filter options extracted from API data
   const specialties = useMemo(() => {
@@ -394,31 +347,6 @@ export default function FindDoctorsScreen({
       ...new Set(doctors.flatMap((d) => d.languages || []).filter(Boolean)),
     ].sort();
   }, [doctors]);
-
-  const handleSaveFamilyMember = async (e) => {
-    e.preventDefault();
-    if (!newFamilyForm.full_name.trim()) return;
-    setSavingFamilyMember(true);
-    try {
-      const created = await patientApi.createFamilyMember(newFamilyForm);
-      setFamilyMembers((prev) => [created, ...prev]);
-      setSelectedFamilyMemberId(created.id);
-      setBookingFor("family_member");
-      setShowAddFamilyModal(false);
-      setNewFamilyForm({
-        full_name: "",
-        relationship: "spouse",
-        gender: "female",
-        date_of_birth: "",
-        blood_group: "",
-        allergies: "",
-      });
-    } catch (err) {
-      alert(err.message || "Failed to save family dependent");
-    } finally {
-      setSavingFamilyMember(false);
-    }
-  };
 
   const handleApplyFilters = () => {
     updateSpecialtyUrl(selectedSpecialty);
@@ -1554,16 +1482,6 @@ export default function FindDoctorsScreen({
                         <span className="text-[11px] font-semibold text-[#577877]">
                           Select Dependent:
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowAddFamilyModal(true)}
-                          className="text-[11px] font-bold text-[#25836F] hover:underline cursor-pointer flex items-center gap-0.5"
-                        >
-                          <span className="material-symbols-outlined text-xs">
-                            add_circle
-                          </span>
-                          Add New Dependent
-                        </button>
                       </div>
                       {familyMembers.length > 0 ? (
                         <select
@@ -1584,13 +1502,6 @@ export default function FindDoctorsScreen({
                           <p className="font-medium text-[#162623]">
                             No family dependents registered
                           </p>
-                          <button
-                            type="button"
-                            onClick={() => setShowAddFamilyModal(true)}
-                            className="text-[11px] font-bold text-[#25836F] hover:underline cursor-pointer"
-                          >
-                            + Add a Spouse, Child, or Parent now
-                          </button>
                         </div>
                       )}
                     </div>
@@ -1784,6 +1695,9 @@ export default function FindDoctorsScreen({
                     </p>
                   )}
                 </div>
+
+                {/* Live Versioned Cancellation & Refund Policy Disclosure */}
+                <PolicyDisclosureBanner compact />
 
                 {/* Consent & Policy Checkboxes */}
                 <div className="space-y-2 pt-2 text-xs">

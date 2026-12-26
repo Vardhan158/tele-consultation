@@ -17,11 +17,13 @@ test.describe('Kaizentrix patient profile and consent', () => {
     expect((await profileResponse).status()).toBe(200);
     await expect(page.getByRole('heading', { name: /your patient profile/i })).toBeVisible();
     await expect(page.getByText(/personal information/i).first()).toBeVisible();
-    await expect(page.locator('input').first()).toBeVisible();
+    await expect(page.locator('input:not([type="file"])').first()).toBeVisible();
   });
 
   test('profile edit saves, persists after refresh, and restores original value', async ({ page }) => {
+    const initialProfileResponse = page.waitForResponse((r) => r.url().includes('/patient/profile') && r.request().method() === 'GET');
     await page.goto('/profile');
+    expect((await initialProfileResponse).status()).toBe(200);
     const city = page.getByText('City', { exact: true }).locator('..').locator('input');
     const original = await city.inputValue();
     const testValue = 'Development City';

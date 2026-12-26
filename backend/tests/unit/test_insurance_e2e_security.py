@@ -12,68 +12,59 @@ Covers:
 4. Security & Compliance (Tenant isolation, RBAC enforcement, Clinical privacy guards, Masking, Audit trail).
 """
 
-from datetime import UTC, datetime, timedelta
-from typing import Any
 import re
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
-from starlette.datastructures import UploadFile
-from fastapi import HTTPException
-import pytest
+from typing import Any
 
-from teleconsult.kernel.authz.policy import Principal
+import pytest
+from fastapi import HTTPException
+from starlette.datastructures import UploadFile
+
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
+from teleconsult.kernel.authz.policy import Principal
 from teleconsult.modules.insurance.routes import (
-    list_active_insurance_providers,
-    list_patient_insurance_policies,
-    register_patient_insurance_policy,
-    get_patient_insurance_policy,
     check_appointment_claim_eligibility,
-    initiate_appointment_insurance_claim,
-    get_appointment_claim_dossier,
-    upload_claim_supporting_document,
-    get_claim_consent_document_definition,
-    get_appointment_claim_consent,
-    grant_appointment_claim_consent,
-    withdraw_appointment_claim_consent,
-    submit_or_draft_appointment_claim,
-    list_patient_insurance_claims,
-    get_patient_insurance_claim_detail,
-    list_clinic_admin_insurance_claims,
-    get_clinic_admin_insurance_claim_detail,
-    verify_clinic_admin_insurance_claim,
-    preview_clinic_admin_claim_document,
     download_clinic_admin_claim_document,
-    resubmit_patient_insurance_claim,
+    get_appointment_claim_dossier,
+    get_claim_consent_document_definition,
     get_clinic_admin_claim_document_package,
-    submit_claim_to_insurer,
-    update_insurer_claim_status,
-    upload_patient_additional_document,
-    submit_patient_additional_documents,
-    upload_reimbursement_evidence,
-    record_claim_reimbursement,
-    get_clinic_admin_claim_reimbursements,
+    get_clinic_admin_insurance_claim_detail,
     get_patient_claim_reimbursements,
+    get_patient_insurance_claim_detail,
+    get_patient_insurance_policy,
+    grant_appointment_claim_consent,
+    initiate_appointment_insurance_claim,
+    list_clinic_admin_insurance_claims,
+    list_patient_insurance_claims,
     mask_policy_number,
     mask_transaction_reference,
+    preview_clinic_admin_claim_document,
+    record_claim_reimbursement,
+    register_patient_insurance_policy,
+    resubmit_patient_insurance_claim,
+    submit_claim_to_insurer,
+    submit_or_draft_appointment_claim,
+    update_insurer_claim_status,
+    upload_claim_supporting_document,
+    verify_clinic_admin_insurance_claim,
+    withdraw_appointment_claim_consent,
 )
 from teleconsult.modules.insurance.schemas import (
-    ClaimInitiateRequest,
     ClaimConsentGrantRequest,
+    ClaimDocumentVerificationItem,
+    ClaimInitiateRequest,
     ClaimSubmissionRequest,
     ClinicAdminClaimVerifyRequest,
-    ClaimDocumentVerificationItem,
-    PatientClaimResubmitRequest,
-    SubmitToInsurerRequest,
     InsurerStatusUpdateRequest,
-    PatientSubmitAdditionalDocsRequest,
+    PatientClaimResubmitRequest,
     RecordReimbursementRequest,
+    SubmitToInsurerRequest,
 )
 from teleconsult.modules.notifications.insurance_notifications import (
     deliver_brevo_email_safe,
     notify_patient_claim_submitted,
-    notify_admin_new_claim_received,
 )
-
 
 # ==============================================================================
 # In-Memory MongoDB Mock Harness for Isolated E2E Execution

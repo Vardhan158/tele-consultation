@@ -7,7 +7,6 @@ export default function EmergencyModal({ isOpen, onClose }) {
   const [error, setError] = useState("");
   const [userCoords, setUserCoords] = useState(null);
   const [locating, setLocating] = useState(false);
-  const [geoError, setGeoError] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;

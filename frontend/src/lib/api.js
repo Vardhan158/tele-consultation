@@ -1955,6 +1955,71 @@ export const secopsDashboardApi = {
     }),
 };
 
+export const resolutionApi = {
+  getPolicyDisclosure: () => apiRequest("/api/v1/resolution/policy/disclosure"),
+  getActivePolicy: () => apiRequest("/api/v1/resolution/policy"),
+  listPolicyVersions: () => apiRequest("/api/v1/resolution/policy/versions"),
+  publishPolicyVersion: (payload) =>
+    apiRequest("/api/v1/resolution/policy", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAppointmentResolution: (appointmentId) =>
+    apiRequest(`/api/v1/resolution/appointments/${appointmentId}`),
+  getRefundQuote: (appointmentId, payload = {}) =>
+    apiRequest(`/api/v1/resolution/appointments/${appointmentId}/refund-quote`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  requestRefund: (appointmentId, payload, idempotencyKey = null) =>
+    apiRequest(`/api/v1/resolution/appointments/${appointmentId}/refund-request`, {
+      method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
+      body: JSON.stringify(payload),
+    }),
+  listAlternateDoctors: (appointmentId) =>
+    apiRequest(`/api/v1/resolution/appointments/${appointmentId}/alternate-doctors`),
+  rescheduleWithTransfer: (appointmentId, payload, idempotencyKey = null) =>
+    apiRequest(`/api/v1/resolution/appointments/${appointmentId}/reschedule`, {
+      method: "POST",
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
+      body: JSON.stringify(payload),
+    }),
+  patientReportIssue: (appointmentId, payload) =>
+    apiRequest(`/api/v1/resolution/appointments/${appointmentId}/report-issue`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getRefundAcknowledgement: (refundId) =>
+    apiRequest(`/api/v1/resolution/refunds/${refundId}/acknowledgement`),
+  downloadRefundAcknowledgementUrl: (refundId) =>
+    `${API_BASE_URL}/api/v1/resolution/refunds/${refundId}/acknowledgement/download`,
+  doctorGetAttendance: (appointmentId) =>
+    apiRequest(`/doctor/appointments/${appointmentId}/attendance`),
+  doctorReportIssue: (appointmentId, payload) =>
+    apiRequest(`/doctor/appointments/${appointmentId}/report-issue`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  supportListResolutions: (status = "") =>
+    apiRequest(`/support/resolutions${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  supportRecommend: (resolutionId, payload) =>
+    apiRequest(`/support/resolutions/${resolutionId}/recommend`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  retryFailedRefund: (refundId, reason = "Safe retry of failed refund") =>
+    apiRequest(`/api/v1/resolution/refunds/${refundId}/retry`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  reconcileMissed: (dryRun = false) =>
+    apiRequest(`/api/v1/resolution/reconcile-missed?dry_run=${dryRun ? "true" : "false"}`, {
+      method: "POST",
+    }),
+  getAdminMetrics: () => apiRequest("/api/v1/admin/resolution-metrics"),
+};
+
 export function loadRazorpayScript() {
   return new Promise((resolve) => {
     if (typeof window !== "undefined" && window.Razorpay) {

@@ -12,9 +12,9 @@ import {
 const PUBLIC_NAV_LINKS = [
   { label: "Home", path: "/" },
   { label: "Find Doctors", path: "/find-doctors" },
-  { label: "Services", path: "/#services", sectionId: "services" },
-  { label: "About Us", path: "/#about", sectionId: "about" },
-  { label: "FAQs", path: "/#faqs", sectionId: "faqs" },
+  { label: "Services", path: "/services", sectionId: "services" },
+  { label: "About Us", path: "/about", sectionId: "about" },
+  { label: "FAQs", path: "/faqs", sectionId: "faqs" },
   { label: "Contact", path: "/contact" },
 ];
 
@@ -170,6 +170,10 @@ export default function Navbar() {
 
   const isLightPage = [
     "/find-doctors",
+    "/services",
+    "/about",
+    "/about-us",
+    "/faqs",
     "/contact",
     "/login",
     "/register",
@@ -183,6 +187,7 @@ export default function Navbar() {
     if (
       item.path !== "/" &&
       (item.path === location.pathname ||
+        (item.path === "/about" && location.pathname === "/about-us") ||
         (item.path === "/about-us" && location.pathname === "/about"))
     ) {
       isActive = true;

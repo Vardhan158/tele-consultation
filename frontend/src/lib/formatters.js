@@ -153,8 +153,39 @@ const APPOINTMENT_STATUS_LABELS = {
   cancelled: "Cancelled",
   expired: "Expired",
   no_show: "No Show",
+  patient_no_show: "Patient No-Show",
+  doctor_no_show: "Doctor No-Show",
+  technical_failure: "Technical Failure",
+  not_conducted: "Not Conducted",
   payment_failed: "Payment Failed",
 };
+
+const RESOLUTION_STATUS_LABELS = {
+  none: "None",
+  review_required: "Review Required",
+  resolution_available: "Resolution Available",
+  reschedule_requested: "Reschedule Requested",
+  refund_requested: "Refund Requested",
+  under_review: "Under Review",
+  resolved: "Resolved",
+  rejected: "Rejected",
+};
+
+export function formatResolutionStatusLabel(rawStatus) {
+  const key = String(rawStatus || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (!key || key === "none") return "";
+  return (
+    RESOLUTION_STATUS_LABELS[key] ||
+    key
+      .split("_")
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ")
+  );
+}
 
 export function formatAppointmentStatusLabel(
   rawStatus,
@@ -193,6 +224,7 @@ export function formatPaymentStatusLabel(rawStatus) {
     .toLowerCase();
   if (!p) return "Payment Pending";
   if (p === "captured" || p === "success" || p === "paid") return "Paid";
+  if (p === "transferred") return "Payment Transferred";
   if (p === "not_required" || p === "no_payment_required" || p === "not_needed")
     return "No Payment Required";
   if (p === "refund_pending_approval") return "Refund Pending Approval";

@@ -47,7 +47,7 @@ test.describe('Kaizentrix patient authentication', () => {
     const responsePromise = page.waitForResponse((response) => response.url().includes('/auth/register'));
     await page.getByRole('button', { name: 'Create Account' }).click();
     const response = await responsePromise;
-    expect(response.status()).toBe(200);
+    expect([200, 201]).toContain(response.status());
     await expect(page.getByRole('heading', { name: /6-digit security code/i })).toBeVisible();
   });
 
@@ -78,7 +78,8 @@ test.describe('Kaizentrix patient authentication', () => {
     await page.reload();
     await expect(page).not.toHaveURL(/\/login$/);
     await expect(page.getByRole('main')).toBeVisible();
-    await page.getByTitle('Sign out').click();
+    await page.locator('header button[aria-haspopup="true"]').first().click();
+    await page.getByRole('button', { name: /sign out/i }).click();
     await expect(page).toHaveURL(/\/$/);
     await page.goto('/profile');
     await expect(page.getByRole('heading', { name: /sign in to patient portal/i })).toBeVisible();

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import os
 import re
 import secrets
 import struct
@@ -18,7 +19,6 @@ from teleconsult.adapters.email.templates import (
 )
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.mongodb.client import mongo_database
-from teleconsult.modules.patient_portal.avatar_storage import sanitize_avatar_url
 from teleconsult.modules.identity.schemas import (
     ChangePasswordRequest,
     LoginRequest,
@@ -28,6 +28,7 @@ from teleconsult.modules.identity.schemas import (
     ResetPasswordRequest,
     VerifyEmailRequest,
 )
+from teleconsult.modules.patient_portal.avatar_storage import sanitize_avatar_url
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 GENERIC_AUTH_ERROR = "Unable to authenticate with those details"
@@ -210,9 +211,10 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
     existing_user = await database["users"].find_one(
         {"tenant_id": settings.default_tenant_id, "email": email}
     )
+    dev_otp = os.getenv("E2E_OTP") if settings.environment in ("dev", "local") and os.getenv("E2E_OTP") else None
     if existing_user and existing_user.get("verified_at") is None:
         now = datetime.now(UTC)
-        code = f"{secrets.randbelow(1_000_000):06d}"
+        code = dev_otp or f"{secrets.randbelow(1_000_000):06d}"
         token_id = str(uuid4())
         await database["recovery_tokens"].insert_one(
             {
@@ -239,7 +241,7 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
         raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.")
     user_id = str(uuid4())
     now = datetime.now(UTC)
-    code = f"{secrets.randbelow(1_000_000):06d}"
+    code = dev_otp or f"{secrets.randbelow(1_000_000):06d}"
     user = {
         "id": user_id,
         "tenant_id": settings.default_tenant_id,

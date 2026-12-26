@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+
 from teleconsult.kernel.authz.policy import Principal
 from teleconsult.modules.patient_portal import routes
 from teleconsult.modules.patient_portal.schemas import ConsentCreate

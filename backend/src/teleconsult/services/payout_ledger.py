@@ -53,11 +53,16 @@ CANCELLED_OR_UNFULFILLED_STATUSES = {
     "cancelled_by_admin",
     "no_show",
     "no-show",
+    "patient_no_show",
+    "doctor_no_show",
+    "technical_failure",
+    "not_conducted",
     "expired",
     "payment_failed",
     "pending_payment",
 }
 REFUND_SETTLED_STATUSES = {"refunded", "confirmed", "processed", "settled"}
+DISBURSED_PAYOUT_STATUSES = {"settled", "disbursed", "paid"}
 
 
 def _field(item: Any, name: str, default: Any = None) -> Any:
@@ -703,6 +708,38 @@ async def sync_payout_ledger_reversal(
     now_iso = datetime.now(UTC).isoformat()
     ledger_col = db["doctor_payout_ledger"]
     query = {"tenant_id": str(tenant_id), "$or": or_clauses}
+    kwargs: dict[str, Any] = {"session": session} if session is not None else {}
+
+    # Check if any matching ledger entry was already paid out / settled; if so,
+    # record an immutable reconciliation adjustment instead of silently erasing payout history.
+    existing_entries: list[dict[str, Any]] = []
+    if hasattr(ledger_col, "find"):
+        cursor = ledger_col.find(query, **kwargs) if kwargs else ledger_col.find(query)
+        existing_entries = await _cursor_to_list(cursor, 50)
+    for entry in existing_entries:
+        prior_status = str(_field(entry, "payout_status") or _field(entry, "settlement_status") or _field(entry, "status") or "").lower()
+        prior_net = int(_field(entry, "net_payable_paise") or 0)
+        if prior_status in DISBURSED_PAYOUT_STATUSES and prior_net > 0:
+            adj_doc = {
+                "id": f"padj-{secrets.token_hex(6)}",
+                "tenant_id": str(tenant_id),
+                "ledger_id": str(_field(entry, "id") or ""),
+                "payment_id": str(_field(entry, "payment_id") or payment_id or ""),
+                "appointment_id": str(_field(entry, "appointment_id") or appointment_id or ""),
+                "doctor_id": str(_field(entry, "doctor_id") or ""),
+                "adjustment_type": "post_payout_reversal",
+                "adjustment_amount_paise": -prior_net,
+                "prior_payout_status": prior_status,
+                "reason": reason,
+                "status": "pending_reconciliation",
+                "created_at": now_iso,
+            }
+            if not isinstance(db, dict) or "payout_adjustments" in db:
+                try:
+                    await db["payout_adjustments"].insert_one(adj_doc, **kwargs)
+                except Exception as adj_exc:
+                    logger.warning("Failed to record payout adjustment: %s", adj_exc)
+
     update_doc = {
         "$set": {
             "status": reversal_status,
@@ -715,7 +752,6 @@ async def sync_payout_ledger_reversal(
             "reversed_at": now_iso,
         }
     }
-    kwargs: dict[str, Any] = {"session": session} if session is not None else {}
     if hasattr(ledger_col, "update_many"):
         await ledger_col.update_many(query, update_doc, **kwargs)
     elif hasattr(ledger_col, "update_one"):
@@ -983,7 +1019,27 @@ async def compute_verified_payout_ledger(
             })
             continue
 
-        # 6. Cancelled / No-Show / Expired / Unfulfilled appointment
+        # 5B. Transferred-origin appointment: payment moved to replacement appointment;
+        # avoid double revenue recognition on the original appointment.
+        transferred_to = _field(linked_apt, "payment_transferred_to_appointment_id") or _field(payment, "transferred_to_appointment_id")
+        if transferred_to:
+            excluded_counts["cancelled_or_unfulfilled"] += 1
+            excluded_items.append({
+                "id": pay_id,
+                "payment_id": pay_id,
+                "appointment_id": apt_id,
+                "doctor_id": canon_doc_id,
+                "doctor_name": _field(doctor_doc, "full_name") or "Clinician",
+                "amount_inr": round(amt_paise / 100.0, 2),
+                "payment_reconciliation_status": "payment_transferred",
+                "tax_deduction_status": "reversed_or_excluded",
+                "payout_status": "transferred_to_replacement",
+                "reason": f"Payment transferred to replacement appointment {transferred_to} — recognized only on replacement completion",
+                "occurred_at": cap_dt.isoformat() if cap_dt else None,
+            })
+            continue
+
+        # 6. Cancelled / No-Show / Technical Failure / Not Conducted / Expired / Unfulfilled appointment
         if apt_status in CANCELLED_OR_UNFULFILLED_STATUSES or apt_status not in (
             COMPLETED_CONSULTATION_STATUSES | PENDING_CONSULTATION_STATUSES
         ):
@@ -1415,4 +1471,5 @@ async def compute_verified_payout_ledger(
         "excluded_breakdown": excluded_counts,
         "excluded_entries": excluded_items,
         "doctor_fy_summaries": doctor_fy_summaries,
+        "retained_fee_accounting_bucket": "platform_retained_fees",
     }

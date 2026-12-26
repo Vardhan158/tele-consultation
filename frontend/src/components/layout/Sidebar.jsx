@@ -119,7 +119,7 @@ export default function Sidebar({
   const role =
     patient?.role === "doctor" || patient?.role === "support"
       ? patient.role
-      : patient?.role === "clinic_admin" || patient?.role === "admin"
+      : patient?.role === "clinic_admin" || patient?.role === "platform_admin" || patient?.role === "admin"
         ? "clinic_admin"
         : "patient";
   const isDoctor = role === "doctor";

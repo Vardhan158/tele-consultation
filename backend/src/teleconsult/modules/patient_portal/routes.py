@@ -1102,7 +1102,10 @@ async def _upload_to_cloudinary(file_bytes: bytes, filename: str, content_type: 
 
 
 @router.get("/profile/photo/{photo_id}")
-async def get_profile_photo(photo_id: str) -> Response:
+async def get_profile_photo(
+    photo_id: str,
+    principal: Principal = Depends(require("patient:profile:read")),
+) -> Response:
     if not get_settings().mongodb_enabled:
         raise HTTPException(status_code=503, detail="No application database is configured")
     if not PHOTO_ID_PATTERN.fullmatch(photo_id):
@@ -1111,10 +1114,19 @@ async def get_profile_photo(photo_id: str) -> Response:
     doc = await db["profile_avatars"].find_one({"id": photo_id})
     if not doc or not doc.get("data"):
         raise HTTPException(status_code=404, detail="Profile photo not found")
+    tenant_id_str = str(principal.tenant_id or get_settings().default_tenant_id)
+    if str(doc.get("tenant_id") or "") != tenant_id_str:
+        raise HTTPException(status_code=404, detail="Profile photo not found")
+    owner_ids = set(await patient_identity_ids(db, principal))
+    if str(doc.get("user_id") or "") not in owner_ids:
+        raise HTTPException(status_code=403, detail="Not authorized to access this profile photo")
     return Response(
         content=bytes(doc["data"]),
         media_type=doc.get("content_type") or "image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -1915,6 +1927,11 @@ async def book_appointment(
             )
         if slot is None:
             raise HTTPException(status_code=409, detail="Selected appointment slot is no longer available")
+        from teleconsult.services.refund_policy import (
+            build_policy_snapshot,
+            get_or_seed_active_policy,
+        )
+        active_policy = await get_or_seed_active_policy(db, principal.tenant_id)
         appointment_id = str(uuid4())
         appointment = {
             "id": appointment_id,
@@ -1932,6 +1949,9 @@ async def book_appointment(
             "duration_minutes": payload.duration_minutes,
             "status": "confirmed",
             "payment_status": "not_required",
+            "resolution_status": "none",
+            "refund_policy_version": int(active_policy.get("version") or 1),
+            "refund_policy_snapshot": build_policy_snapshot(active_policy),
             "appointment_type": payload.appointment_type,
             "visit_format": payload.visit_format,
             "reason": payload.reason,
@@ -2125,6 +2145,16 @@ async def list_appointments(
                 now_utc = datetime.now(UTC)
                 is_session_ended = ends_at_dt <= now_utc
 
+                from teleconsult.modules.resolution.routes import compute_available_actions
+                from teleconsult.services.refund_policy import get_policy_for_appointment
+                apt_policy = await get_policy_for_appointment(database, principal.tenant_id, appointment)
+                apt_refunds = []
+                if not isinstance(database, dict) or "refunds" in database:
+                    apt_refunds = await database["refunds"].find({
+                        "tenant_id": str(principal.tenant_id),
+                        "appointment_id": apt_id_str,
+                    }).to_list(25)
+
                 results.append(AppointmentResponse(
                     id=apt_id_str,
                     doctor_id=str(doctor_id_raw or principal.user_id),
@@ -2145,6 +2175,20 @@ async def list_appointments(
                     checked_in_at=appointment.get("checked_in_at"),
                     is_session_ended=is_session_ended,
                     doctor=doctor_response,
+                    resolution_status=str(appointment.get("resolution_status") or "none"),
+                    resolution_reason=appointment.get("resolution_reason"),
+                    refund_status=(payment or {}).get("refund_status") or appointment.get("refund_status"),
+                    refunded_amount_paise=_to_int((payment or {}).get("refunded_amount_paise") or appointment.get("refunded_amount_paise")),
+                    reschedule_chain_id=appointment.get("reschedule_chain_id"),
+                    rescheduled_from_appointment_id=appointment.get("rescheduled_from_appointment_id"),
+                    replaced_by_appointment_id=appointment.get("replaced_by_appointment_id"),
+                    payment_transferred_to_appointment_id=appointment.get("payment_transferred_to_appointment_id"),
+                    payment_transferred_from_appointment_id=appointment.get("payment_transferred_from_appointment_id"),
+                    free_reschedule_used_count=_to_int(appointment.get("free_reschedule_used_count")) or 0,
+                    refund_policy_version=_to_int(appointment.get("refund_policy_version")) or int(apt_policy.get("version") or 1),
+                    patient_attendance=appointment.get("patient_attendance") if isinstance(appointment.get("patient_attendance"), dict) else None,
+                    doctor_attendance=appointment.get("doctor_attendance") if isinstance(appointment.get("doctor_attendance"), dict) else None,
+                    available_actions=compute_available_actions(appointment, payment, apt_policy, apt_refunds, now=now_utc),
                 ))
             except Exception as exc:
                 import logging

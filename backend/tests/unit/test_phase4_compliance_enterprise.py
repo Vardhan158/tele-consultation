@@ -1,23 +1,22 @@
+
 import pytest
-from datetime import UTC, datetime
-from uuid import uuid4
 
 from teleconsult.kernel.authz.policy import Principal
+from teleconsult.modules.admin.routes import (
+    get_clinic_audit_logs,
+)
 from teleconsult.modules.patient_portal.routes import (
-    abdm_generate_otp,
-    abdm_verify_otp,
-    abdm_get_profile,
-    abdm_unlink_profile,
-    abdm_list_consents,
-    abdm_revoke_consent,
     ABHAGenerateOtpRequest,
     ABHAVerifyOtpRequest,
+    abdm_generate_otp,
+    abdm_get_profile,
+    abdm_list_consents,
+    abdm_revoke_consent,
+    abdm_unlink_profile,
+    abdm_verify_otp,
 )
 from teleconsult.modules.records.clinical_routes import (
     verify_prescription_signature,
-)
-from teleconsult.modules.admin.routes import (
-    get_clinic_audit_logs,
 )
 
 
@@ -135,7 +134,7 @@ async def test_abdm_m1_m2_m3_full_lifecycle(monkeypatch):
     """Verifies ABHA generation, OTP verification, profile management, and consent directives."""
     mock_db = MockDb()
 
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
@@ -213,7 +212,7 @@ async def test_prescription_cryptographic_digital_signature_verification(monkeyp
     """Verifies §65B Indian Evidence Act & EHR Standards 2016 HMAC-SHA256 digital stamp."""
     mock_db = MockDb()
 
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 
@@ -254,7 +253,7 @@ async def test_clinic_audit_trail_explorer(monkeypatch):
     """Verifies Clinic Admin audit logs exploration, action filtering, and pagination."""
     mock_db = MockDb()
 
-    from teleconsult.kernel.mongodb.client import mongo_database, MongoDatabase
+    from teleconsult.kernel.mongodb.client import MongoDatabase, mongo_database
     monkeypatch.setattr(mongo_database, "database", lambda: mock_db)
     monkeypatch.setattr(MongoDatabase, "enabled", property(lambda self: True))
 

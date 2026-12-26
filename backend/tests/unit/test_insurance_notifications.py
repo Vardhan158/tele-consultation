@@ -28,15 +28,14 @@ Verifies:
 """
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
 import pytest
-from fastapi import HTTPException
 
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.kernel.authz.policy import Principal
 from teleconsult.modules.notifications.admin_routes import (
     get_clinic_admin_unread_count,
     get_clinic_notification_config,
-    list_clinic_admin_notifications,
     mark_all_clinic_admin_notifications_read,
     mark_clinic_admin_notification_read,
     retry_clinic_admin_notification_email,
@@ -46,7 +45,6 @@ from teleconsult.modules.notifications.admin_routes import (
 )
 from teleconsult.modules.notifications.insurance_notifications import (
     deliver_brevo_email_safe,
-    get_notification_config,
     notify_admin_additional_documents_uploaded,
     notify_admin_approved_awaiting_reimbursement,
     notify_admin_claim_pending_verification,
@@ -61,16 +59,10 @@ from teleconsult.modules.notifications.insurance_notifications import (
     notify_patient_claim_verified,
     notify_patient_policy_expiring,
     notify_patient_reimbursement_recorded,
-    scan_and_notify_expiring_policies,
-    scan_and_notify_pending_claims,
-    send_insurance_notification,
-    update_notification_config,
 )
 from teleconsult.modules.notifications.patient_routes import (
     get_patient_unread_count,
-    list_notifications,
     mark_all_read,
-    mark_read,
 )
 from teleconsult.modules.notifications.schemas import UpdateNotificationConfigRequest
 

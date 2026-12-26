@@ -1,8 +1,9 @@
+
 import pytest
-from datetime import UTC, datetime
-from teleconsult.modules.admin.routes import get_overview
+
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal
+from teleconsult.modules.admin.routes import get_overview
 
 
 class MockMongoCollection:

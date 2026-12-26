@@ -11,7 +11,6 @@ from typing import Any
 from uuid import uuid4
 
 from teleconsult.config.settings import get_settings
-from teleconsult.kernel.mongodb.client import mongo_database
 
 logger = logging.getLogger("teleconsult.insurance_notifications")
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { doctorApi } from "../../lib/api";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 import PrescriptionComposer from "../consultation/PrescriptionComposer";
@@ -33,7 +33,7 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
   const [showTeleconsentModal, setShowTeleconsentModal] = useState(false);
   const [teleconsents, setTeleconsents] = useState([]);
 
-  const loadPhase4Data = async () => {
+  const loadPhase4Data = useCallback(async () => {
     if (!appointment?.id) return;
     try {
       const [pmap, tconsents] = await Promise.all([
@@ -45,7 +45,7 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
     } catch {
       // Ignored
     }
-  };
+  }, [appointment]);
 
   const handleSaveDoctorPainMap = async (updatedData) => {
     if (!appointment?.id) return;
@@ -62,7 +62,7 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
     }
   };
 
-  const loadBoardData = async () => {
+  const loadBoardData = useCallback(async () => {
     if (!appointment?.id) return;
     try {
       const [members, notes] = await Promise.all([
@@ -74,7 +74,7 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
     } catch {
       // Handled
     }
-  };
+  }, [appointment]);
 
   useEffect(() => {
     if (appointment?.id) {
@@ -87,7 +87,7 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
       loadBoardData();
       loadPhase4Data();
     }
-  }, [appointment]);
+  }, [appointment, loadBoardData, loadPhase4Data]);
 
   const handleSendInvite = async (e) => {
     e.preventDefault();

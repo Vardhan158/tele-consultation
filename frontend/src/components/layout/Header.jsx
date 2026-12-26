@@ -80,17 +80,20 @@ export default function Header({
     setImgError(false);
   }, [avatarUrl]);
   const role = String(activeUser?.role || "").toLowerCase();
-  const isAdmin = role === "clinic_admin" || role === "admin";
+  const isPlatformAdmin = role === "platform_admin";
+  const isAdmin = role === "clinic_admin" || role === "platform_admin" || role === "admin";
   const isDoctor = role === "doctor";
   const isPatient = role === "patient";
   const rawName =
     activeUser?.full_name ||
-    (isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
+    (isPlatformAdmin ? "Platform Admin" : isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
   const name =
     isDoctor && activeUser?.full_name
       ? formatDoctorName(activeUser.full_name) || rawName
       : rawName;
-  const roleLabel = isAdmin
+  const roleLabel = isPlatformAdmin
+    ? "Platform Administrator"
+    : isAdmin
     ? "Clinic Administrator"
     : isDoctor
       ? "Doctor"

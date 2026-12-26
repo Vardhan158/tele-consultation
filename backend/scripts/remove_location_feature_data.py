@@ -7,12 +7,11 @@ It never touches users, patients, doctors, clinics, appointments, payments, or o
 import argparse
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from bson import json_util
 from pymongo import AsyncMongoClient
-
 
 EXCLUSIVE_COLLECTIONS = ("location_geocode_cache", "location_geocode_gate")
 PROFILE_FIELDS = ("discovery_location", "discovery_location_consent")
@@ -30,7 +29,7 @@ async def main() -> None:
     client = AsyncMongoClient(args.uri, serverSelectionTimeoutMS=10000)
     db = client[args.database]
     await client.admin.command("ping")
-    report = {"database": args.database, "generated_at": datetime.now(timezone.utc).isoformat(), "collections": {}}
+    report = {"database": args.database, "generated_at": datetime.now(UTC).isoformat(), "collections": {}}
     names = set(await db.list_collection_names())
     for name in EXCLUSIVE_COLLECTIONS:
         if name in names:

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { API_BASE_URL, adminApi } from "../../../lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
 const ITEMS_PER_PAGE = 5;
@@ -19,7 +19,7 @@ export default function DoctorManagementTab() {
   const [suspendReason, setSuspendReason] = useState("");
   const [uploadDocType, setUploadDocType] = useState("medical_council_certificate");
 
-  const loadDoctors = () => {
+  const loadDoctors = useCallback(() => {
     setLoading(true);
     adminApi
       .doctors()
@@ -33,11 +33,11 @@ export default function DoctorManagementTab() {
         );
       })
       .finally(() => setLoading(false));
-  };
+  }, [showToast]);
 
   useEffect(() => {
     loadDoctors();
-  }, []);
+  }, [loadDoctors]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -994,6 +994,7 @@ export default function DoctorManagementTab() {
             {paginatedDoctors.map((doc, idx) => (
               <div
                 key={`${doc.id || doc.user_id || "doc"}-${idx}`}
+                data-testid={`admin-row-${doc.id}`}
                 className="care-card p-5 transition hover:border-[#25836F]/40"
               >
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -1117,6 +1118,7 @@ export default function DoctorManagementTab() {
                     {doc.approval_status === "pending" && (
                       <>
                         <button
+                          data-testid={`approve-${doc.id}`}
                           onClick={() =>
                             setReasonModal({
                               type: "approve",
@@ -1129,6 +1131,7 @@ export default function DoctorManagementTab() {
                           Approve
                         </button>
                         <button
+                          data-testid={`reject-${doc.id}`}
                           onClick={() =>
                             setReasonModal({ type: "reject", doctorId: doc.id })
                           }

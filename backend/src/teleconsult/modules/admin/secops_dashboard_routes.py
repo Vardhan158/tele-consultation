@@ -4,8 +4,8 @@ Provides security analysts, operations engineers, clinic administrators, and sys
 with centralized operational health, security threat monitoring, audit logs, incident management,
 provider status, backup readiness, and operational alerts.
 """
-from datetime import UTC, datetime, timedelta
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -1613,7 +1613,7 @@ async def record_provider_maintenance(
     except Exception as e:
         import logging
         logging.getLogger("uvicorn").error(f"Error in record_provider_maintenance: {e}")
-        raise HTTPException(500, f"Failed to record provider maintenance: {str(e)}")
+        raise HTTPException(500, f"Failed to record provider maintenance: {str(e)}") from e
 
 
 @router.post("/providers/{provider_key}/check")

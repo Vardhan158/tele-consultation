@@ -98,6 +98,18 @@ async def doctor_join_consultation(appointment_id: str, principal: Principal = D
         video = {"id": f"vses-{secrets.token_hex(6)}", "tenant_id": principal.tenant_id, "appointment_id": appointment_id, "patient_id": appointment.get("patient_id"), "room_id": f"teleconsult-{appointment_id}", "provider": "webrtc", "status": "waiting", "created_at": now.isoformat()}
         await db["video_sessions"].insert_one(dict(video))
     await db["video_sessions"].update_one({"id": video["id"]}, {"$set": {"doctor_token_hash": hashlib.sha256(raw_token.encode()).hexdigest(), "token_expires_at": (now + timedelta(minutes=15)).isoformat(), "status": video.get("status", "waiting")}})
+    from teleconsult.services.missed_consultation import record_attendance_event
+    await record_attendance_event(
+        db,
+        tenant_id=str(principal.tenant_id),
+        appointment_id=str(appointment.get("id") or appointment_id),
+        role="doctor",
+        actor_id=str(principal.user_id),
+        event_type="joined",
+        session_id=str(video["id"]),
+        source="doctor_routes",
+        now=now,
+    )
     return {"session_id": UUID(int=hash(video["id"]) & 0xffffffffffffffffffffffffffffffff) if len(video["id"]) != 36 else UUID(video["id"]), "room_id": video.get("room_id", f"teleconsult-{appointment_id}"), "room_url": None, "token": raw_token, "status": video.get("status", "waiting")}
 
 

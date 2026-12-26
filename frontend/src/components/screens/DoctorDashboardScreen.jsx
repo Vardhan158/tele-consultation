@@ -653,8 +653,8 @@ export default function DoctorDashboardScreen({ onNavigate, user }) {
                   {hint}
                 </p>
               </div>
-              <div className="w-9 h-9 rounded-xl bg-[#EEF6F3] text-[#25836F] flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-lg">
+              <div className="w-9 h-9 rounded-xl bg-[#EEF6F3] text-[#25836F] flex items-center justify-center shrink-0 overflow-hidden select-none">
+                <span className="material-symbols-outlined text-lg leading-none">
                   {icon}
                 </span>
               </div>
@@ -823,8 +823,8 @@ export default function DoctorDashboardScreen({ onNavigate, user }) {
               onClick={() => onNavigate(action.target)}
               className="care-card p-4 text-left rounded-2xl bg-white border border-[#577877]/15 hover:border-[#25836F] transition-all group cursor-pointer flex flex-col h-full w-full"
             >
-              <div className="w-9 h-9 rounded-xl bg-[#EEF6F3] text-[#25836F] group-hover:bg-[#25836F] group-hover:text-white flex items-center justify-center transition-colors mb-2.5 shrink-0">
-                <span className="material-symbols-outlined text-lg">
+              <div className="w-9 h-9 rounded-xl bg-[#EEF6F3] text-[#25836F] group-hover:bg-[#25836F] group-hover:text-white flex items-center justify-center transition-colors mb-2.5 shrink-0 overflow-hidden select-none">
+                <span className="material-symbols-outlined text-lg leading-none">
                   {action.icon}
                 </span>
               </div>

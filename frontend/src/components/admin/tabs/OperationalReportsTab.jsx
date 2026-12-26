@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -8,7 +8,7 @@ export default function OperationalReportsTab() {
   const [loading, setLoading] = useState(true);
   const [timeRange, setTimeRange] = useState("30d");
 
-  const loadReports = () => {
+  const loadReports = useCallback(() => {
     setLoading(true);
     adminApi
       .reports(timeRange)
@@ -20,11 +20,11 @@ export default function OperationalReportsTab() {
         );
       })
       .finally(() => setLoading(false));
-  };
+  }, [timeRange, showToast]);
 
   useEffect(() => {
     loadReports();
-  }, [timeRange]);
+  }, [loadReports]);
 
   const handleExportCSV = () => {
     if (!reports) return;

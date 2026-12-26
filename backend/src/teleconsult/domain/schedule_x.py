@@ -19,8 +19,8 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from fastapi import HTTPException, status
 
+from fastapi import HTTPException, status
 
 # Canonical Schedule X & prohibited psychotropic/narcotic substances under Drugs & Cosmetics Rules and NDPS Act
 PROHIBITED_SCHEDULE_X_SUBSTANCES: frozenset[str] = frozenset({

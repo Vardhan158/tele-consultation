@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { insuranceApi } from "../../../lib/api";
 import { ButtonLoader } from "../../common/LoadingSystem";
 import { useToast } from "../../common/Toast";
@@ -30,6 +30,7 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState("");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedProvider, setSelectedProvider] = useState("all");
   const [activeProviders, setActiveProviders] = useState([]);
@@ -129,85 +130,96 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   }, []);
 
   // Fetch Claims Queue
-  const fetchClaims = async (page = currentPage) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await insuranceApi.listClinicAdminClaims({
-        search: searchTerm,
-        status: selectedStatus,
-        provider_id: selectedProvider,
-        page,
-        limit: pageSize,
-      });
-      setClaims(data?.items || []);
-      setTotal(data?.total || 0);
-      setTotalPages(data?.total_pages || 1);
-      if (data?.stats) {
-        setStats(data.stats);
+  const fetchClaims = useCallback(
+    async (page = currentPage, search = submittedSearch) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await insuranceApi.listClinicAdminClaims({
+          search,
+          status: selectedStatus,
+          provider_id: selectedProvider,
+          page,
+          limit: pageSize,
+        });
+        setClaims(data?.items || []);
+        setTotal(data?.total || 0);
+        setTotalPages(data?.total_pages || 1);
+        if (data?.stats) {
+          setStats(data.stats);
+        }
+      } catch (err) {
+        setError(err.message || "Failed to load insurance claims queue.");
+        showToast(err.message || "Failed to load claims.", "error");
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      setError(err.message || "Failed to load insurance claims queue.");
-      showToast(err.message || "Failed to load claims.", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [currentPage, submittedSearch, selectedStatus, selectedProvider, showToast],
+  );
 
   useEffect(() => {
-    fetchClaims(currentPage);
-  }, [currentPage, selectedStatus, selectedProvider]);
+    fetchClaims(currentPage, submittedSearch);
+  }, [fetchClaims, currentPage, submittedSearch]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setCurrentPage(1);
-    fetchClaims(1);
+    setSubmittedSearch(searchTerm);
+    if (currentPage === 1 && submittedSearch === searchTerm) {
+      fetchClaims(1, searchTerm);
+    }
   };
 
   const handleResetFilters = () => {
     setSearchTerm("");
+    setSubmittedSearch("");
     setSelectedStatus("all");
     setSelectedProvider("all");
     setCurrentPage(1);
   };
 
   // Open Claim Verification / Audit Modal
-  const handleOpenVerification = async (claimId) => {
-    setSelectedClaimId(claimId);
-    setDetailLoading(true);
-    setVerificationRemarks("");
-    setDocumentDecisions({});
-    try {
-      const detail = await insuranceApi.getClinicAdminClaimDetail(claimId);
-      setClaimDetail(detail);
-      const initialDecisions = {};
-      (detail.documents || []).forEach((d) => {
-        const storedStatus =
-          d.verification_status === "verified" || d.verification_status === "rejected"
-            ? d.verification_status
-            : "pending";
-        initialDecisions[d.id] = {
-          status: storedStatus,
-          remarks: d.verification_remarks || "",
-        };
-      });
-      setDocumentDecisions(initialDecisions);
-      if (detail.verification_remarks) {
-        setVerificationRemarks(detail.verification_remarks);
+  const handleOpenVerification = useCallback(
+    async (claimId) => {
+      setSelectedClaimId(claimId);
+      setDetailLoading(true);
+      setVerificationRemarks("");
+      setDocumentDecisions({});
+      try {
+        const detail = await insuranceApi.getClinicAdminClaimDetail(claimId);
+        setClaimDetail(detail);
+        const initialDecisions = {};
+        (detail.documents || []).forEach((d) => {
+          const storedStatus =
+            d.verification_status === "verified" ||
+            d.verification_status === "rejected"
+              ? d.verification_status
+              : "pending";
+          initialDecisions[d.id] = {
+            status: storedStatus,
+            remarks: d.verification_remarks || "",
+          };
+        });
+        setDocumentDecisions(initialDecisions);
+        if (detail.verification_remarks) {
+          setVerificationRemarks(detail.verification_remarks);
+        }
+      } catch (err) {
+        showToast(err.message || "Failed to retrieve claim details.", "error");
+        setSelectedClaimId(null);
+      } finally {
+        setDetailLoading(false);
       }
-    } catch (err) {
-      showToast(err.message || "Failed to retrieve claim details.", "error");
-      setSelectedClaimId(null);
-    } finally {
-      setDetailLoading(false);
-    }
-  };
+    },
+    [showToast],
+  );
 
   useEffect(() => {
     if (initialClaimId) {
       handleOpenVerification(initialClaimId);
     }
-  }, [initialClaimId]);
+  }, [initialClaimId, handleOpenVerification]);
 
   const handleClosePreviewDoc = () => {
     if (previewDoc?.url) {

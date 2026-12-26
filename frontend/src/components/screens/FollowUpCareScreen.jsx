@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { patientApi, supportApi } from "../../lib/api";
-import { SkeletonList, SkeletonWidget } from "../common/LoadingSystem";
+import { SkeletonList } from "../common/LoadingSystem";
 
 const getDefaultLocalDateTime = () => {
   const now = new Date();
@@ -16,7 +16,6 @@ export default function FollowUpCareScreen({ onNavigate }) {
   const [tasks, setTasks] = useState([]);
   const [followUpPlan, setFollowUpPlan] = useState(null);
   const [readings, setReadings] = useState([]);
-  const [loading, setLoading] = useState(true);
 
   // 72-Hour Post-Consultation Follow-Up State
   const [activeFollowUp, setActiveFollowUp] = useState(null);
@@ -161,13 +160,12 @@ export default function FollowUpCareScreen({ onNavigate }) {
   };
 
   useEffect(() => {
-    setLoading(true);
     Promise.all([
       loadTimelineData(),
       loadFollowUpData(),
       loadBpReadings(),
       loadFollowUpThread(),
-    ]).finally(() => setLoading(false));
+    ]);
   }, []);
 
   const isSavingRef = useRef(false);

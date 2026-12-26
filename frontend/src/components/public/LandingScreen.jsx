@@ -1,26 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Lenis from "lenis";
 import PublicNavbar from "./PublicNavbar";
-
-const Stethoscope3D = lazy(() => import("./Stethoscope3D"));
-
-function CinematicStethoscope() {
-  const [ref, inView] = useInView({ threshold: 0, rootMargin: "200px" });
-  return (
-    <div ref={ref} className="absolute inset-0">
-      {inView && (
-        <Suspense fallback={null}>
-          <Stethoscope3D
-            className="absolute inset-0 !h-full !w-full"
-            interactive={false}
-            cinematic
-          />
-        </Suspense>
-      )}
-    </div>
-  );
-}
 
 // ============================================================================
 // Scroll Animation Hooks & Components
@@ -35,25 +16,33 @@ function useInView(
 ) {
   const [inView, setInView] = useState(false);
   const ref = useRef(null);
+  const {
+    threshold = 0.15,
+    rootMargin = "0px 0px -40px 0px",
+    triggerOnce = true,
+  } = options;
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
 
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setInView(true);
-        if (options.triggerOnce !== false) {
-          observer.unobserve(el);
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setInView(true);
+          if (triggerOnce !== false) {
+            observer.unobserve(el);
+          }
+        } else if (triggerOnce === false) {
+          setInView(false);
         }
-      } else if (options.triggerOnce === false) {
-        setInView(false);
-      }
-    }, options);
+      },
+      { threshold, rootMargin },
+    );
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [options.threshold, options.rootMargin, options.triggerOnce]);
+  }, [threshold, rootMargin, triggerOnce]);
 
   return [ref, inView];
 }
@@ -100,53 +89,11 @@ function ScrollReveal({
   );
 }
 
-function AnimatedNumber({ target, suffix = "", duration = 1600 }) {
-  const [ref, inView] = useInView();
-  const [count, setCount] = useState(0);
-
-  useEffect(() => {
-    if (!inView) return;
-    let startTime = null;
-    let frameId;
-
-    const step = (timestamp) => {
-      if (!startTime) startTime = timestamp;
-      const progress = Math.min((timestamp - startTime) / duration, 1);
-      // easeOutExpo
-      const ease = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
-      setCount(Math.floor(ease * target));
-      if (progress < 1) {
-        frameId = requestAnimationFrame(step);
-      } else {
-        setCount(target);
-      }
-    };
-
-    frameId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frameId);
-  }, [inView, target, duration]);
-
-  return (
-    <span ref={ref}>
-      {count}
-      {suffix}
-    </span>
-  );
-}
-
-// ============================================================================
-// Main Landing Screen Component
-// ============================================================================
-
 export default function LandingScreen({
-  onSignIn,
   onRegister,
-  onDoctorRegister,
   onFindDoctor,
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [heroMounted, setHeroMounted] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [newsletterEmail, setNewsletterEmail] = useState("");
@@ -222,17 +169,6 @@ export default function LandingScreen({
     };
     motion.addEventListener("change", syncMotion);
 
-    let headerScrolled;
-    const onScroll = ({ scroll }) => {
-      const next = scroll > 40;
-      if (next !== headerScrolled) {
-        headerScrolled = next;
-        setScrolled(next);
-      }
-    };
-    lenis.on("scroll", onScroll);
-    onScroll({ scroll: lenis.scroll });
-
     let rafId;
     function raf(time) {
       lenis.raf(time);
@@ -276,14 +212,6 @@ export default function LandingScreen({
   }, []);
 
   useEffect(() => {
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  useEffect(() => {
     if (location.hash) {
       const target = document.getElementById(location.hash.slice(1));
       if (target) {
@@ -296,10 +224,7 @@ export default function LandingScreen({
     }
   }, [location.hash]);
 
-  const closeMenu = () => setMenuOpen(false);
-
   const scrollToSection = (id) => {
-    closeMenu();
     const el = document.getElementById(id);
     if (el) {
       if (lenisRef.current) {

@@ -33,6 +33,15 @@ class _InMemoryCollection:
                 return dict(doc)
         return None
 
+    def find(self, query: dict):
+        matched = [dict(doc) for doc in self.docs if self._matches(doc, query)]
+
+        class _Cursor:
+            async def to_list(self, _limit=None):
+                return matched
+
+        return _Cursor()
+
     async def insert_one(self, doc: dict):
         d = dict(doc)
         d.setdefault("_id", f"oid-{len(self.docs) + 1}")
@@ -133,15 +142,33 @@ async def test_profile_photo_falls_back_to_mongo_and_serves_bytes(monkeypatch):
         avatar_url = upload_res.json()["avatar_url"]
         assert avatar_url.startswith("/patient/profile/photo/av-")
 
-        # 3. Serving endpoint returns exact bytes with cache headers
-        img_res = await client.get(avatar_url)
+        # 3. Unauthenticated request is rejected (fail-closed)
+        unauth_res = await client.get(avatar_url)
+        assert unauth_res.status_code == 401
+
+        # 4. Cross-patient request in the same tenant is rejected with 403
+        other_patient_headers = {"X-Dev-Patient-Id": "other-patient-2", "X-Dev-Tenant-Id": tenant_id}
+        cross_patient_res = await client.get(avatar_url, headers=other_patient_headers)
+        assert cross_patient_res.status_code == 403
+
+        # 5. Cross-tenant request does not leak photo existence (404)
+        cross_tenant_headers = {"X-Dev-Patient-Id": user_id, "X-Dev-Tenant-Id": "other-tenant"}
+        cross_tenant_res = await client.get(avatar_url, headers=cross_tenant_headers)
+        assert cross_tenant_res.status_code == 404
+
+        # 6. Authenticated owner receives exact bytes with private cache headers
+        img_res = await client.get(avatar_url, headers=headers)
         assert img_res.status_code == 200
         assert img_res.content == fake_jpeg
         assert img_res.headers["content-type"] == "image/jpeg"
+        assert "private" in img_res.headers["cache-control"]
         assert "max-age=86400" in img_res.headers["cache-control"]
 
-        # 4. Invalid / missing photo IDs return 404
-        bad_res = await client.get("/patient/profile/photo/not-a-valid-id")
+        # 7. Invalid / missing photo IDs return 404 for authenticated user
+        bad_res = await client.get("/patient/profile/photo/not-a-valid-id", headers=headers)
         assert bad_res.status_code == 404
-        missing_res = await client.get("/patient/profile/photo/av-00000000000000000000000000000000")
+        missing_res = await client.get(
+            "/patient/profile/photo/av-00000000000000000000000000000000",
+            headers=headers,
+        )
         assert missing_res.status_code == 404

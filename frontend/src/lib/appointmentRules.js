@@ -90,6 +90,42 @@ export function isAppointmentEnded(appointment, now = Date.now()) {
   return endTs > 0 && endTs <= nowTs;
 }
 
+export const MISSED_CONSULTATION_STATUSES = new Set([
+  "patient_no_show",
+  "doctor_no_show",
+  "technical_failure",
+  "not_conducted",
+  "no_show",
+]);
+
+export const ACTION_REQUIRED_RESOLUTION_STATUSES = new Set([
+  "review_required",
+  "resolution_available",
+  "reschedule_requested",
+  "refund_requested",
+  "under_review",
+]);
+
+export function isActionRequiredAppointment(appointment) {
+  if (!appointment) return false;
+  const status = String(
+    appointment.rawStatus ?? appointment.status ?? "",
+  )
+    .trim()
+    .toLowerCase();
+  const resStatus = String(
+    appointment.resolution_status ?? appointment.resolutionStatus ?? "none",
+  )
+    .trim()
+    .toLowerCase();
+  if (appointment.payment_transferred_to_appointment_id) return false;
+  if (status === "completed" || status === "expired") return false;
+  return (
+    ACTION_REQUIRED_RESOLUTION_STATUSES.has(resStatus) ||
+    MISSED_CONSULTATION_STATUSES.has(status)
+  );
+}
+
 export function getAppointmentStatusBadgeClasses(rawStatus, isSessionEnded = false) {
   const key = String(rawStatus || "")
     .trim()
@@ -116,6 +152,12 @@ export function getAppointmentStatusBadgeClasses(rawStatus, isSessionEnded = fal
   if (key === "requested" || key === "pending_payment" || key === "pending") {
     return "bg-amber-100 text-amber-800 border border-amber-200";
   }
+  if (key === "doctor_no_show" || key === "technical_failure") {
+    return "bg-orange-50 text-orange-800 border border-orange-200";
+  }
+  if (key === "patient_no_show" || key === "not_conducted") {
+    return "bg-amber-50 text-amber-800 border border-amber-200";
+  }
   if (key === "cancelled") {
     return "bg-rose-50 text-rose-700 border border-rose-200";
   }
@@ -133,9 +175,14 @@ export function isAppointmentClaimEligibleClient(appointment) {
   const payment = String(
     appointment.rawPaymentStatus ?? appointment.payment_status ?? "",
   ).trim().toLowerCase();
+  const isTransferredOrigin = Boolean(
+    appointment.payment_transferred_to_appointment_id,
+  );
+  if (isTransferredOrigin) return false;
+  if (MISSED_CONSULTATION_STATUSES.has(status)) return false;
   return (
     status === "completed" &&
-    ["captured", "success", "paid"].includes(payment)
+    ["captured", "success", "paid", "partially_refunded", "transferred"].includes(payment)
   );
 }
 
@@ -145,7 +192,17 @@ export function canJoinAppointment(appointment, now = Date.now()) {
     appointment.rawStatus ?? appointment.status ?? "",
   ).toLowerCase();
   if (
-    ["completed", "ended", "cancelled", "expired", "no_show"].includes(status)
+    [
+      "completed",
+      "ended",
+      "cancelled",
+      "expired",
+      "no_show",
+      "patient_no_show",
+      "doctor_no_show",
+      "technical_failure",
+      "not_conducted",
+    ].includes(status)
   ) {
     return false;
   }
@@ -165,7 +222,7 @@ export function canJoinAppointment(appointment, now = Date.now()) {
 
   return (
     joinable.has(status) &&
-    settled.has(payment) &&
+    (settled.has(payment) || payment === "transferred") &&
     nowTs >= startTs - minutes * 60000 &&
     nowTs <= endTs
   );

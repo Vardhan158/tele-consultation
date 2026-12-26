@@ -20,8 +20,9 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -171,7 +172,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
                     return False, 0, retry_after
 
                 # Record new event with TTL expiration
-                expires_at = datetime.now(timezone.utc) + timedelta(seconds=self.limiter.window_seconds)
+                expires_at = datetime.now(UTC) + timedelta(seconds=self.limiter.window_seconds)
                 await col.insert_one({
                     "client_ip": client_ip,
                     "tier": tier,

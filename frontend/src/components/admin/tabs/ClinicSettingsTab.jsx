@@ -55,7 +55,7 @@ export default function ClinicSettingsTab() {
         showToast(err.message || "Failed to load clinic settings.", "error");
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [showToast]);
 
   const handleAddAdmin = () => {
     if (!newAdminEmail || !newAdminEmail.includes("@")) {

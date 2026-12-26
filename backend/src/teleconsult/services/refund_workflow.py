@@ -1,8 +1,10 @@
 """Refund authorization, provider submission, and webhook reconciliation."""
 from __future__ import annotations
 
+import asyncio
+import random
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -12,7 +14,12 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from teleconsult.config.settings import get_settings
 from teleconsult.modules.patient_portal.appointment_access import appointment_times
+from teleconsult.services.payout_ledger import sync_payout_ledger_reversal
+from teleconsult.services.refund_calculator import REASON_CODES, calculate_refund
+from teleconsult.services.refund_policy import get_policy_for_appointment
 
+REQUESTED = "Requested"
+UNDER_REVIEW = "Under Review"
 PENDING = "Pending Approval"
 APPROVED = "Approved"
 REJECTED = "Rejected"
@@ -22,14 +29,134 @@ FAILED = "Failed"
 
 PROCESSED_STATUSES = frozenset({PROCESSED, "refunded", "confirmed", "processed", "settled"})
 RESERVED_STATUSES = frozenset({
+    REQUESTED,
+    UNDER_REVIEW,
     PENDING,
     APPROVED,
     PROCESSING,
+    "requested",
+    "under_review",
     "pending_approval",
     "refund_pending",
     "processing",
 })
 CAPTURED_PAYMENT_STATUSES = frozenset({"captured"})
+
+
+def _can_use_collection(db: Any, name: str) -> bool:
+    if isinstance(db, dict):
+        return name in db
+    return True
+
+
+async def _acquire_payment_entitlement_lock(
+    db: Any,
+    *,
+    tenant_id: str,
+    payment_id: str,
+    appointment_id: str,
+    lock_type: str,
+    reference_id: str,
+    session: Any = None,
+) -> None:
+    """Durable mutual-exclusion lock between refund allocation and reschedule transfer.
+
+    Multiple partial refunds on the same payment share a single 'refund' lock
+    (tracked via `reference_ids`) while optimistic balance checks enforce the
+    captured ceiling. Any simultaneous 'refund' vs 'reschedule' or duplicate
+    'reschedule' is strictly blocked at the database level.
+    """
+    if not _can_use_collection(db, "payment_entitlements"):
+        return
+    now_iso = datetime.now(UTC).isoformat()
+    col = db["payment_entitlements"]
+    existing = await col.find_one(
+        {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True},
+        session=session,
+    )
+    if existing:
+        existing_type = str(existing.get("lock_type") or "")
+        if existing_type == "refund" and lock_type == "refund":
+            # Share the active refund lock across valid partial refunds on this payment
+            await col.update_one(
+                {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True, "lock_type": "refund"},
+                {"$addToSet": {"reference_ids": str(reference_id)}, "$set": {"updated_at": now_iso}},
+                session=session,
+            )
+            return
+        if str(existing.get("reference_id") or "") == str(reference_id) and existing_type == lock_type:
+            return
+        raise HTTPException(
+            409,
+            f"Payment is currently locked for {existing_type or 'another operation'}; concurrent refund/reschedule prevented",
+        )
+    doc = {
+        "id": f"pent-{uuid4().hex[:12]}",
+        "tenant_id": tenant_id,
+        "payment_id": payment_id,
+        "appointment_id": appointment_id,
+        "lock_type": lock_type,
+        "reference_id": reference_id,
+        "reference_ids": [str(reference_id)],
+        "active_lock": True,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    try:
+        await col.insert_one(doc, session=session)
+    except DuplicateKeyError:
+        if lock_type == "refund":
+            existing_after = await col.find_one(
+                {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True, "lock_type": "refund"},
+                session=session,
+            )
+            if existing_after:
+                await col.update_one(
+                    {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True, "lock_type": "refund"},
+                    {"$addToSet": {"reference_ids": str(reference_id)}, "$set": {"updated_at": now_iso}},
+                    session=session,
+                )
+                return
+        raise HTTPException(
+            409,
+            "Payment is concurrently locked by another refund or reschedule operation",
+        ) from None
+
+
+async def _release_payment_entitlement_lock(
+    db: Any,
+    *,
+    tenant_id: str,
+    payment_id: str,
+    reference_id: str,
+    session: Any = None,
+) -> None:
+    if not _can_use_collection(db, "payment_entitlements"):
+        return
+    col = db["payment_entitlements"]
+    existing = await col.find_one(
+        {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True},
+        session=session,
+    )
+    if not existing:
+        return
+    now_iso = datetime.now(UTC).isoformat()
+    refs = {str(r) for r in (existing.get("reference_ids") or [])}
+    if existing.get("reference_id"):
+        refs.add(str(existing["reference_id"]))
+    refs.discard(str(reference_id))
+    if refs:
+        await col.update_one(
+            {"_id": existing["_id"]} if "_id" in existing else {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True},
+            {"$set": {"reference_ids": sorted(refs), "reference_id": sorted(refs)[0], "updated_at": now_iso}},
+            session=session,
+        )
+    else:
+        await col.update_one(
+            {"_id": existing["_id"]} if "_id" in existing else {"tenant_id": tenant_id, "payment_id": payment_id, "active_lock": True},
+            {"$set": {"active_lock": False, "reference_ids": [], "released_at": now_iso, "updated_at": now_iso}},
+            session=session,
+        )
 
 
 def _provider_payment_id(payment: Mapping[str, Any]) -> str:
@@ -109,12 +236,40 @@ async def _active_refund_status(
 async def _refund_transaction(
     client: Any,
     operation: Callable[[Any], Awaitable[Any]],
+    *,
+    max_attempts: int = 5,
 ) -> Any:
     if client is None or not hasattr(client, "start_session"):
         raise HTTPException(503, "Refund workflow requires MongoDB transaction support")
-    async with client.start_session() as session:
-        async with await session.start_transaction():
-            return await operation(session)
+    last_err: OperationFailure | None = None
+    for attempt in range(max_attempts):
+        try:
+            async with client.start_session() as session:
+                async with await session.start_transaction():
+                    return await operation(session)
+        except OperationFailure as exc:
+            is_transient = exc.has_error_label("TransientTransactionError") or exc.code == 112
+            if not is_transient or attempt >= max_attempts - 1:
+                raise
+            last_err = exc
+            await asyncio.sleep(0.05 * (attempt + 1) + random.uniform(0.0, 0.05))  # noqa: S311
+    if last_err is not None:  # pragma: no cover
+        raise last_err
+    raise RuntimeError("Transaction retry exhausted")
+
+
+def _infer_reason_code(appointment: Mapping[str, Any], explicit_reason_code: str | None = None) -> str:
+    if explicit_reason_code:
+        code = str(explicit_reason_code).strip().lower()
+        if code in REASON_CODES:
+            return code
+        raise HTTPException(422, f"Unsupported refund reason code: {explicit_reason_code}")
+    apt_status = str(appointment.get("status") or "").strip().lower()
+    if apt_status in {"doctor_no_show", "technical_failure", "not_conducted", "patient_no_show"}:
+        return apt_status
+    if apt_status == "cancelled":
+        return "doctor_cancelled" if str(appointment.get("cancelled_by_role") or "").lower() == "doctor" else "patient_cancelled"
+    return "patient_cancelled"
 
 
 async def _eligible_limit(
@@ -122,6 +277,9 @@ async def _eligible_limit(
     tenant_id: str,
     payment: dict[str, Any],
     session: Any,
+    *,
+    reason_code: str | None = None,
+    allow_exception: bool = False,
 ) -> tuple[int, list[dict[str, Any]]]:
     if payment.get("status") not in CAPTURED_PAYMENT_STATUSES:
         raise HTTPException(409, "Only captured payments are eligible for refund")
@@ -137,23 +295,20 @@ async def _eligible_limit(
     )
     if not appointment:
         raise HTTPException(409, "Payment is not linked to an appointment in this tenant")
-    if str(appointment.get("status") or "").lower() in {"completed", "no_show"}:
+    if appointment.get("payment_transferred_to_appointment_id") or payment.get("transferred_to_appointment_id"):
+        raise HTTPException(409, "This payment has already been transferred to a replacement appointment")
+
+    apt_status = str(appointment.get("status") or "").lower()
+    resolved_reason = _infer_reason_code(appointment, reason_code)
+    if apt_status == "completed" and resolved_reason not in {"exception_refund", "duplicate_payment"}:
+        raise HTTPException(409, "Completed or missed appointments are not eligible for refund")
+    if apt_status == "no_show" and resolved_reason not in {"exception_refund", "doctor_no_show", "technical_failure", "patient_no_show"}:
         raise HTTPException(409, "Completed or missed appointments are not eligible for refund")
 
     try:
-        starts_at, _ = appointment_times(appointment)
+        appointment_times(appointment)
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(409, "Appointment time is invalid; refund eligibility cannot be calculated") from exc
-
-    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id}, session=session)
-    deadline_hours = int(
-        (clinic_settings or {}).get("cancellation_deadline_hours")
-        or get_settings().cancellation_deadline_hours
-        or 24
-    )
-    now = datetime.now(UTC)
-    if starts_at <= now or starts_at - now < timedelta(hours=deadline_hours):
-        raise HTTPException(409, "The existing cancellation refund deadline has passed")
 
     refunds = await _to_list(
         db["refunds"],
@@ -163,7 +318,83 @@ async def _eligible_limit(
     remaining = calculate_remaining_refundable_paise(payment, refunds)
     if remaining <= 0:
         raise HTTPException(409, "No refundable balance remains for this payment")
-    return remaining, refunds
+
+    if allow_exception and resolved_reason == "exception_refund":
+        return remaining, refunds
+
+    # Enforce versioned database-backed policy calculator
+    policy = await get_policy_for_appointment(db, tenant_id, appointment, session=session)
+    calc = calculate_refund(
+        payment=payment,
+        appointment=appointment,
+        policy=policy,
+        reason_code=resolved_reason,
+        remaining_refundable_paise=remaining,
+        already_refunded_paise=int(payment.get("refunded_amount_paise") or 0),
+        reserved_refund_paise=int(payment.get("refund_reserved_paise") or 0),
+        free_reschedule_used_count=int(appointment.get("free_reschedule_used_count") or 0),
+    )
+    if not calc["eligible"] or int(calc["refundable_amount_paise"]) <= 0:
+        if resolved_reason == "patient_cancelled":
+            raise HTTPException(409, "The existing cancellation refund deadline has passed")
+        raise HTTPException(409, calc.get("explanation") or "Payment is not eligible for refund under the active policy")
+    return int(calc["refundable_amount_paise"]), refunds
+
+
+async def quote_refund(
+    db: Any,
+    *,
+    tenant_id: str,
+    payment_id: str,
+    reason_code: str | None = None,
+    requested_amount_paise: int | None = None,
+    patient_id: str | None = None,
+) -> dict[str, Any]:
+    """Read-only authoritative refund quotation backed by versioned DB policy."""
+    query: dict[str, Any] = {"tenant_id": str(tenant_id), "id": str(payment_id)}
+    if patient_id:
+        query["patient_id"] = str(patient_id)
+    payment = await db["payments"].find_one(query)
+    if not payment:
+        raise HTTPException(404, "Payment record not found")
+
+    apt_id = str(payment.get("appointment_id") or "")
+    appointment = await db["appointments"].find_one({"tenant_id": str(tenant_id), "id": apt_id})
+    if not appointment:
+        raise HTTPException(404, "Linked appointment not found")
+
+    refunds = await _to_list(
+        db["refunds"],
+        {"tenant_id": str(tenant_id), "payment_id": str(payment.get("id"))},
+        None,
+    )
+    remaining = calculate_remaining_refundable_paise(payment, refunds)
+    processed = max(
+        int(payment.get("refunded_amount_paise") or 0),
+        sum(int(item.get("amount_paise") or 0) for item in refunds if item.get("status") in PROCESSED_STATUSES),
+    )
+    reserved = max(
+        int(payment.get("refund_reserved_paise") or 0),
+        sum(int(item.get("amount_paise") or 0) for item in refunds if item.get("status") in RESERVED_STATUSES),
+    )
+    resolved_reason = _infer_reason_code(appointment, reason_code)
+    policy = await get_policy_for_appointment(db, str(tenant_id), appointment)
+    quote = calculate_refund(
+        payment=payment,
+        appointment=appointment,
+        policy=policy,
+        reason_code=resolved_reason,
+        remaining_refundable_paise=remaining,
+        already_refunded_paise=processed,
+        reserved_refund_paise=reserved,
+        requested_amount_paise=requested_amount_paise,
+        free_reschedule_used_count=int(appointment.get("free_reschedule_used_count") or 0),
+    )
+    quote["payment_id"] = str(payment.get("id"))
+    quote["appointment_id"] = apt_id
+    quote["appointment_status"] = str(appointment.get("status") or "")
+    quote["resolution_status"] = str(appointment.get("resolution_status") or "none")
+    return quote
 
 
 def _audit_document(
@@ -204,12 +435,14 @@ def _notification_document(
     amount_paise: int,
     now: datetime,
 ) -> dict[str, Any]:
+    slug = status_text.lower().replace(" ", "_")
     return {
         "id": str(uuid4()),
         "tenant_id": tenant_id,
         "recipient_id": patient_id,
         "patient_id": patient_id,
-        "event_type": f"refund_{status_text.lower().replace(' ', '_')}",
+        "dedup_key": f"refund:{refund_id}:{slug}",
+        "event_type": f"refund_{slug}",
         "subject": f"Refund update: {status_text}",
         "body": f"Refund request {refund_id} for ₹{amount_paise / 100:.2f} is {status_text.lower()}.",
         "channel": "in_app",
@@ -325,10 +558,19 @@ async def create_refund_request(
         if not updated_payment:
             raise HTTPException(409, "Payment refund balance changed concurrently")
 
+        await _acquire_payment_entitlement_lock(
+            db,
+            tenant_id=tenant_id,
+            payment_id=payment_id,
+            appointment_id=str(payment["appointment_id"]),
+            lock_type="refund",
+            reference_id=refund["id"],
+            session=session,
+        )
         await db["refunds"].insert_one(refund, session=session)
         await db["appointments"].update_one(
             {"tenant_id": tenant_id, "id": str(payment["appointment_id"])},
-            {"$set": {"refund_status": PENDING, "payment_status": "refund_pending_approval"}},
+            {"$set": {"refund_status": PENDING, "payment_status": "refund_pending_approval", "resolution_status": "refund_requested"}},
             session=session,
         )
         await db["audit_logs"].insert_one(
@@ -458,11 +700,20 @@ async def start_policy_refund(
         )
         if not updated_payment:
             raise HTTPException(409, "Payment refund balance changed concurrently")
+        await _acquire_payment_entitlement_lock(
+            db,
+            tenant_id=tenant_id,
+            payment_id=payment_id,
+            appointment_id=str(payment.get("appointment_id") or ""),
+            lock_type="refund",
+            reference_id=refund["id"],
+            session=session,
+        )
         await db["refunds"].insert_one(refund, session=session)
         if refund["appointment_id"]:
             await db["appointments"].update_one(
                 {"tenant_id": tenant_id, "id": refund["appointment_id"]},
-                {"$set": {"refund_status": PROCESSING, "payment_status": "refund_processing"}},
+                {"$set": {"refund_status": PROCESSING, "payment_status": "refund_processing", "resolution_status": "refund_requested"}},
                 session=session,
             )
         await db["audit_logs"].insert_one(
@@ -510,6 +761,13 @@ async def _release_reservation(db: Any, session: Any, refund: dict[str, Any]) ->
     await db["payments"].update_one(
         {"tenant_id": refund["tenant_id"], "id": refund["payment_id"]},
         {"$set": {"refund_reserved_paise": reserved, "refund_status": refund_status}},
+        session=session,
+    )
+    await _release_payment_entitlement_lock(
+        db,
+        tenant_id=refund["tenant_id"],
+        payment_id=refund["payment_id"],
+        reference_id=refund["id"],
         session=session,
     )
     if refund.get("appointment_id"):
@@ -1033,10 +1291,28 @@ async def reconcile_refund_webhook(
                             "payment_status": "refunded" if full_refund else "partially_refunded",
                             "refunded_amount_paise": refunded_total,
                             "refund_status": refund_status,
+                            "resolution_status": "resolved",
+                            "resolved_at": now.isoformat(),
                         }
                     },
                     session=session,
                 )
+            await _release_payment_entitlement_lock(
+                db,
+                tenant_id=tenant_id,
+                payment_id=payment_id,
+                reference_id=str(refund["id"]),
+                session=session,
+            )
+            await sync_payout_ledger_reversal(
+                db,
+                tenant_id,
+                payment_id=payment_id,
+                appointment_id=str(payment.get("appointment_id") or "") or None,
+                reason=f"Verified Razorpay refund {provider_refund_id}",
+                reversal_status="refunded" if full_refund else "partially_refunded",
+                session=session,
+            )
         else:
             await db["payments"].update_one(
                 {"tenant_id": tenant_id, "id": payment_id},
@@ -1096,4 +1372,132 @@ async def reconcile_refund_webhook(
         return await _refund_transaction(client, reconcile)
     except DuplicateKeyError:
         return None
+
+
+async def retry_failed_refund(
+    db: Any,
+    client: Any,
+    *,
+    tenant_id: str,
+    refund_id: str,
+    actor_id: str,
+    actor_role: str,
+    reason: str = "Safe retry of failed refund",
+) -> dict[str, Any]:
+    """Safely retry a Failed refund without risking double refund."""
+    if str(actor_role).lower() not in {"finance", "refund_supervisor", "supervisor", "platform_admin", "admin", "clinic_admin"}:
+        raise HTTPException(403, "Finance or authorized approver permission required to retry refunds")
+
+    async def prepare_retry(session: Any) -> dict[str, Any]:
+        refund = await db["refunds"].find_one({"tenant_id": tenant_id, "id": refund_id}, session=session)
+        if not refund:
+            raise HTTPException(404, "Refund request not found")
+        if refund.get("status") == PROCESSED:
+            return refund
+        if refund.get("status") != FAILED:
+            raise HTTPException(409, f"Only Failed refunds may be retried (current status: {refund.get('status')})")
+        if refund.get("provider_refund_id"):
+            raise HTTPException(409, "Refund already has a gateway reference; reconcile webhook before retrying")
+
+        payment = await db["payments"].find_one({"tenant_id": tenant_id, "id": refund["payment_id"]}, session=session)
+        if not payment:
+            raise HTTPException(404, "Payment not found")
+        all_refunds = await _to_list(db["refunds"], {"tenant_id": tenant_id, "payment_id": refund["payment_id"]}, session)
+        remaining = calculate_remaining_refundable_paise(payment, all_refunds)
+        amt = int(refund.get("amount_paise") or 0)
+        if amt <= 0 or amt > remaining:
+            raise HTTPException(409, "Insufficient remaining refundable balance to retry")
+
+        await _acquire_payment_entitlement_lock(
+            db,
+            tenant_id=tenant_id,
+            payment_id=str(refund["payment_id"]),
+            appointment_id=str(refund.get("appointment_id") or ""),
+            lock_type="refund",
+            reference_id=str(refund["id"]),
+            session=session,
+        )
+        now = datetime.now(UTC)
+        updated = await db["refunds"].find_one_and_update(
+            {"tenant_id": tenant_id, "id": refund_id, "status": FAILED},
+            {
+                "$set": {
+                    "status": PROCESSING,
+                    "provider_error": None,
+                    "provider_submission_started_at": now.isoformat(),
+                    "updated_at": now.isoformat(),
+                },
+                "$push": {
+                    "approval_history": {
+                        "actor_id": actor_id,
+                        "actor_role": actor_role,
+                        "action": "retry_requested",
+                        "reason": reason,
+                        "created_at": now.isoformat(),
+                    }
+                },
+            },
+            return_document=ReturnDocument.AFTER,
+            session=session,
+        )
+        if not updated:
+            raise HTTPException(409, "Refund state changed concurrently")
+        await db["payments"].update_one(
+            {"tenant_id": tenant_id, "id": refund["payment_id"]},
+            {
+                "$set": {
+                    "refund_reserved_paise": int(payment.get("refund_reserved_paise") or 0) + amt,
+                    "refund_status": PROCESSING,
+                }
+            },
+            session=session,
+        )
+        return updated
+
+    retrying = await _refund_transaction(client, prepare_retry)
+    if retrying.get("status") == PROCESSED:
+        return retrying
+    return await _submit_to_razorpay(db, client, retrying, actor_id)
+
+
+async def build_refund_acknowledgement(
+    db: Any,
+    *,
+    tenant_id: str,
+    refund_id: str,
+    patient_id: str | None = None,
+) -> dict[str, Any]:
+    """Return structured, downloadable refund acknowledgement payload."""
+    query: dict[str, Any] = {"tenant_id": str(tenant_id), "id": str(refund_id)}
+    if patient_id:
+        query["patient_id"] = str(patient_id)
+    refund = await db["refunds"].find_one(query)
+    if not refund:
+        raise HTTPException(404, "Refund record not found")
+    payment = await db["payments"].find_one({"tenant_id": str(tenant_id), "id": str(refund.get("payment_id"))})
+    apt = await db["appointments"].find_one({"tenant_id": str(tenant_id), "id": str(refund.get("appointment_id"))})
+    amount_paise = int(refund.get("amount_paise") or 0)
+    return {
+        "acknowledgement_number": f"KC-RFD-{str(refund['id'])[:8].upper()}",
+        "refund_id": str(refund["id"]),
+        "status": str(refund.get("status") or ""),
+        "booking_id": str(refund.get("appointment_id") or ""),
+        "payment_id": str(refund.get("payment_id") or ""),
+        "payment_reference": str((payment or {}).get("provider_transaction_id") or (payment or {}).get("razorpay_payment_id") or ""),
+        "gateway_refund_id": str(refund.get("provider_refund_id") or ""),
+        "currency": str(refund.get("currency") or "INR"),
+        "amount_paise": amount_paise,
+        "amount_formatted": f"₹{amount_paise / 100:.2f}",
+        "reason": str(refund.get("reason") or ""),
+        "refund_reason_code": str(refund.get("refund_reason_code") or ""),
+        "policy_version": refund.get("policy_version") or (apt or {}).get("refund_policy_version") or 1,
+        "consultation_fee_deduction_paise": int(refund.get("consultation_fee_deduction_paise") or 0),
+        "platform_fee_deduction_paise": int(refund.get("platform_fee_deduction_paise") or 0),
+        "gateway_fee_deduction_paise": int(refund.get("gateway_fee_deduction_paise") or 0),
+        "processing_fee_deduction_paise": int(refund.get("processing_fee_deduction_paise") or 0),
+        "requested_at": refund.get("created_at"),
+        "processed_at": refund.get("processed_at"),
+        "updated_at": refund.get("updated_at"),
+        "test_mode": get_settings().razorpay_key_id.startswith("rzp_test_"),
+    }
 

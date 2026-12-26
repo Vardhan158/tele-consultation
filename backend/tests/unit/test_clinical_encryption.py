@@ -1,4 +1,3 @@
-import pytest
 from teleconsult.services.encryption import (
     ENCRYPTION_PREFIX,
     decrypt_clinical_text,

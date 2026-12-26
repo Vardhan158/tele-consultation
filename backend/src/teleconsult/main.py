@@ -52,6 +52,7 @@ from teleconsult.modules.records.clinical_routes import clinician_router
 from teleconsult.modules.records.clinical_routes import router as clinical_router
 from teleconsult.modules.records.patient_routes import router as records_router
 from teleconsult.modules.reporting.routes import router as reporting_router
+from teleconsult.modules.resolution.routes import router as resolution_router
 from teleconsult.modules.scheduling.admin_routes import router as scheduling_admin_router
 from teleconsult.modules.scheduling.routes import router as scheduling_router
 from teleconsult.modules.support_access.patient_routes import router as support_router
@@ -69,6 +70,7 @@ PUBLIC_PATHS = frozenset({
     "/api/v1/auth/recovery", "/api/v1/auth/recovery/reset", "/api/v1/auth/me",
     "/api/v1/auth/logout", "/api/v1/patient/payments/webhook",
     "/api/v1/patient/doctors", "/api/v1/patient/doctors/{doctor_id}/availability",
+    "/resolution/policy/disclosure", "/api/v1/resolution/policy/disclosure",
     "/doctor/register", "/contact/inquiries", "/video-consultation",
 })
 
@@ -108,6 +110,23 @@ def create_app() -> FastAPI:
             sla_worker_task = asyncio.create_task(start_sla_background_worker(poll_interval_seconds=5.0))
             outbox_worker_task = asyncio.create_task(_background_outbox_loop())
             outage_worker_task = asyncio.create_task(start_outage_detector_worker(poll_interval_seconds=10.0))
+
+            from teleconsult.services.missed_consultation import reconcile_missed_appointments
+
+            async def _background_missed_reconciler():
+                while True:
+                    try:
+                        await asyncio.sleep(60.0)
+                        if mongo_database.enabled:
+                            await reconcile_missed_appointments(mongo_database.database())
+                    except asyncio.CancelledError:
+                        break
+                    except Exception:
+                        pass
+
+            missed_worker_task = asyncio.create_task(_background_missed_reconciler())
+        else:
+            missed_worker_task = None
         try:
             yield
         finally:
@@ -117,6 +136,8 @@ def create_app() -> FastAPI:
                 outbox_worker_task.cancel()
             if outage_worker_task:
                 outage_worker_task.cancel()
+            if missed_worker_task:
+                missed_worker_task.cancel()
             await mongo_database.close()
 
     app = FastAPI(title="Teleconsult API", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -263,6 +284,9 @@ def create_app() -> FastAPI:
     app.include_router(clinic_admin_router)
     app.include_router(insurance_router)
     app.include_router(insurance_router, prefix="/api/v1")
+    app.include_router(resolution_router)
+    app.include_router(resolution_router, prefix="/api/v1",
+        generate_unique_id_function=lambda route: f"v1_res_{route.name}_{route.path.replace('/', '_')}")
     app.include_router(support_dashboard_router)
     app.include_router(support_dashboard_router, prefix="/api/v1/support")
     app.include_router(secops_dashboard_router)

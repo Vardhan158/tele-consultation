@@ -1,10 +1,9 @@
 import logging
 import re
 from datetime import UTC, datetime
-from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from teleconsult.config.settings import get_settings

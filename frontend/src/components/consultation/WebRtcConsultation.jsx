@@ -93,6 +93,16 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
   const startingRef = useRef(false);
   const remoteKindsRef = useRef(new Set());
   const remoteStreamRef = useRef(null);
+  const statusRef = useRef(status);
+  const onPrescriptionPublishedRef = useRef(onPrescriptionPublished);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    onPrescriptionPublishedRef.current = onPrescriptionPublished;
+  }, [onPrescriptionPublished]);
 
   // Re-bind streams when DOM mounts or toggles
   useEffect(() => {
@@ -658,7 +668,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             } else {
               socket.emit("request_ice_restart");
             }
-          } else if (active && status !== "in_progress") {
+          } else if (active && statusRef.current !== "in_progress") {
             setStatus("waiting");
           }
         });
@@ -671,11 +681,11 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
         socket.on("room_joined", (info) => diagnostic("room-joined", info));
         socket.on("prescription_published", (data) => {
           diagnostic("prescription_published-received", data);
-          onPrescriptionPublished?.(data);
+          onPrescriptionPublishedRef.current?.(data);
         });
         socket.on("peer_presence", (info) => {
           diagnostic("peer-presence", info);
-          if (active && status !== "in_progress") setStatus("connecting");
+          if (active && statusRef.current !== "in_progress") setStatus("connecting");
         });
         socket.on("signaling_error", (info) => {
           diagnostic("signaling-error", info);

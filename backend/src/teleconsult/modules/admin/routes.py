@@ -4,7 +4,6 @@ import os
 import secrets
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
-from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -14,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, get_principal, require
 from teleconsult.kernel.mongodb.client import mongo_database
-from teleconsult.kernel.timezone import get_ist_timezone, get_safe_timezone
+from teleconsult.kernel.timezone import get_ist_timezone
 from teleconsult.services.refund_workflow import create_refund_request
 
 router = APIRouter(
@@ -896,12 +895,20 @@ async def get_overview(
 async def get_doctors(
     request: Request,
 ) -> list[dict[str, Any]]:
-    await _verify_admin(request)
+    principal = await _verify_admin(request)
     settings = get_settings()
 
     if settings.mongodb_enabled:
         db = mongo_database.database()
-        docs = await db["doctors"].find({"tenant_id": settings.default_tenant_id}).to_list(200)
+        doctor_query: dict[str, Any] = {"tenant_id": str(principal.tenant_id or settings.default_tenant_id)}
+        if "platform_admin" not in principal.roles:
+            admin_user = await db["users"].find_one({
+                "tenant_id": str(principal.tenant_id or settings.default_tenant_id),
+                "id": str(principal.user_id),
+            })
+            if admin_user and admin_user.get("clinic_id"):
+                doctor_query["clinic_id"] = str(admin_user["clinic_id"])
+        docs = await db["doctors"].find(doctor_query).to_list(200)
         users_by_id = {}
         user_ids = [
             d.get("user_account_id") or d.get("user_id") or d.get("id") for d in docs
@@ -1278,7 +1285,7 @@ async def get_schedules(request: Request, doctor_id: str | None = None) -> dict[
             clinic_zone = ZoneInfo(clinic_timezone)
         except (ZoneInfoNotFoundError, Exception):
             from datetime import timezone
-            clinic_zone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(clinic_timezone).lower() else timezone.utc
+            clinic_zone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(clinic_timezone).lower() else UTC
         active_blocked_dates = await db["blocked_dates"].find({
             "tenant_id": settings.default_tenant_id,
         }).to_list(500)
@@ -1362,7 +1369,7 @@ async def block_clinic_date(
             clinic_timezone = ZoneInfo(timezone_name)
         except (ZoneInfoNotFoundError, Exception):
             from datetime import timezone
-            clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(timezone_name).lower() else timezone.utc
+            clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(timezone_name).lower() else UTC
         existing = await db["blocked_dates"].find_one({
             "tenant_id": settings.default_tenant_id,
             "date": payload.date,
@@ -1432,7 +1439,7 @@ async def unblock_clinic_date(blocked_date: str, request: Request) -> dict[str, 
         clinic_timezone = ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, Exception):
         from datetime import timezone
-        clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(timezone_name).lower() else timezone.utc
+        clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(timezone_name).lower() else UTC
     local_day_start = datetime.combine(datetime.strptime(blocked_date, "%Y-%m-%d").date(), time.min, tzinfo=clinic_timezone).astimezone(UTC)
     local_day_end = local_day_start + timedelta(days=1)
     result = await db["blocked_dates"].delete_one({"tenant_id": settings.default_tenant_id, "date": blocked_date})
@@ -1504,7 +1511,7 @@ async def create_doctor_shift(
             clinic_timezone = ZoneInfo(clinic_timezone_name)
         except (ZoneInfoNotFoundError, Exception):
             from datetime import timezone
-            clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(clinic_timezone_name).lower() else timezone.utc
+            clinic_timezone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(clinic_timezone_name).lower() else UTC
 
         for dt in target_dates:
             shift_start = datetime.combine(dt, time(start_h, start_m), tzinfo=clinic_timezone)
@@ -1903,7 +1910,7 @@ async def get_payments(
                 all_captured_by_apt.setdefault(rec_apt, []).append(rec_id)
         # Earliest captured payment is primary; subsequent captures on same appointment are duplicate excess
         duplicate_pay_ids: set[str] = set()
-        for apt_key, pay_ids_desc in all_captured_by_apt.items():
+        for _apt_key, pay_ids_desc in all_captured_by_apt.items():
             if len(pay_ids_desc) > 1:
                 for dup_pid in pay_ids_desc[:-1]:
                     duplicate_pay_ids.add(dup_pid)
@@ -2405,6 +2412,7 @@ async def export_clinic_payout_ledger_csv(
     """Export verified Doctor Earnings, TDS, and Payout Ledger as CSV matching backend records."""
     import csv
     import io
+
     from fastapi.responses import Response
 
     principal = await _verify_admin(request)

@@ -9,7 +9,6 @@ Checklist References:
 import contextvars
 import logging
 import re
-from typing import Any
 
 # ContextVar for propagating the current request's correlation ID across async coroutines
 _correlation_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar("correlation_id", default="-")

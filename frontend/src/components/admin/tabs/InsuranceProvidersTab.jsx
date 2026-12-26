@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { insuranceApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -22,6 +22,7 @@ export default function InsuranceProvidersTab() {
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState("");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedType, setSelectedType] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
@@ -52,43 +53,50 @@ export default function InsuranceProvidersTab() {
   const [formErrors, setFormErrors] = useState({});
 
   // Fetch Providers
-  const fetchProviders = async (page = currentPage) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await insuranceApi.listProviders({
-        search: searchTerm,
-        status: selectedStatus,
-        provider_type: selectedType,
-        page,
-        limit: pageSize,
-      });
-      setProviders(data?.items || []);
-      setTotal(data?.total || 0);
-      setTotalPages(data?.total_pages || 1);
-      if (data?.stats) {
-        setStats(data.stats);
+  const fetchProviders = useCallback(
+    async (page = currentPage, search = submittedSearch) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await insuranceApi.listProviders({
+          search,
+          status: selectedStatus,
+          provider_type: selectedType,
+          page,
+          limit: pageSize,
+        });
+        setProviders(data?.items || []);
+        setTotal(data?.total || 0);
+        setTotalPages(data?.total_pages || 1);
+        if (data?.stats) {
+          setStats(data.stats);
+        }
+      } catch (err) {
+        setError(err.message || "Failed to load insurance providers");
+        addToast(err.message || "Failed to load insurance providers", "error");
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      setError(err.message || "Failed to load insurance providers");
-      addToast(err.message || "Failed to load insurance providers", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [currentPage, submittedSearch, selectedStatus, selectedType, addToast],
+  );
 
   useEffect(() => {
-    fetchProviders(currentPage);
-  }, [currentPage, selectedStatus, selectedType]);
+    fetchProviders(currentPage, submittedSearch);
+  }, [fetchProviders, currentPage, submittedSearch]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setCurrentPage(1);
-    fetchProviders(1);
+    setSubmittedSearch(searchTerm);
+    if (currentPage === 1 && submittedSearch === searchTerm) {
+      fetchProviders(1, searchTerm);
+    }
   };
 
   const handleResetFilters = () => {
     setSearchTerm("");
+    setSubmittedSearch("");
     setSelectedStatus("all");
     setSelectedType("all");
     setCurrentPage(1);

@@ -20,7 +20,7 @@ def get_safe_timezone(tz_name: str | None = None) -> Any:
         from zoneinfo import ZoneInfo
         return ZoneInfo(tz_name)
     except Exception:
-        return timezone.utc
+        return UTC
 
 
 def to_utc_datetime(value: Any, *, default_tz: Any = UTC) -> datetime:

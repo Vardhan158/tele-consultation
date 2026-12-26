@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { insuranceApi } from "../../lib/api";
-import { ButtonLoader, ModalLoader, SkeletonCard } from "../common/LoadingSystem";
+import { SkeletonCard } from "../common/LoadingSystem";
 
 const RELATIONSHIP_OPTIONS = ["Self", "Spouse", "Child", "Parent", "Other"];
 const INSURANCE_TYPE_OPTIONS = [
@@ -124,9 +124,7 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
   const [policies, setPolicies] = useState([]);
   const [activeProviders, setActiveProviders] = useState([]);
   const [claims, setClaims] = useState([]);
-  const [claimsLoading, setClaimsLoading] = useState(false);
   const [viewingClaim, setViewingClaim] = useState(null);
-  const [claimDetailLoading, setClaimDetailLoading] = useState(false);
   const [resubmitNotes, setResubmitNotes] = useState("");
   const [resubmitting, setResubmitting] = useState(false);
   const [claimPreflight, setClaimPreflight] = useState(null);
@@ -139,7 +137,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
   const [viewingPolicy, setViewingPolicy] = useState(null);
   const [editingPolicy, setEditingPolicy] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null); // { id, name, url, contentType, isReimbursementEvidence, claimId, downloadUrl }
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [previewLoadingDocId, setPreviewLoadingDocId] = useState(null);
   const [downloadingDocId, setDownloadingDocId] = useState(null);
   const [reimbursementDocError, setReimbursementDocError] = useState("");
@@ -191,10 +188,10 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
   const [uploadingAdditional, setUploadingAdditional] = useState(false);
   const [submittingAdditional, setSubmittingAdditional] = useState(false);
 
-  const showToast = (message, type = "success") => {
+  const showToast = useCallback((message, type = "success") => {
     setToast({ message, type });
     setTimeout(() => setToast({ message: "", type: "info" }), 5000);
-  };
+  }, []);
 
   const loadInsuranceData = async () => {
     setLoading(true);
@@ -219,24 +216,27 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
     loadInsuranceData();
   }, []);
 
-  const handleRunPreflightAudit = async (appointmentId, policyId) => {
-    if (!appointmentId) return;
-    setClaimPreflightLoading(true);
-    try {
-      const res = await insuranceApi.preflightValidateClaim({
-        appointment_id: appointmentId,
-        policy_id: policyId || null,
-      });
-      setClaimPreflight(res);
-    } catch (err) {
-      showToast(
-        err.message || "Unable to run pre-flight claim health check.",
-        "error",
-      );
-    } finally {
-      setClaimPreflightLoading(false);
-    }
-  };
+  const handleRunPreflightAudit = useCallback(
+    async (appointmentId, policyId) => {
+      if (!appointmentId) return;
+      setClaimPreflightLoading(true);
+      try {
+        const res = await insuranceApi.preflightValidateClaim({
+          appointment_id: appointmentId,
+          policy_id: policyId || null,
+        });
+        setClaimPreflight(res);
+      } catch (err) {
+        showToast(
+          err.message || "Unable to run pre-flight claim health check.",
+          "error",
+        );
+      } finally {
+        setClaimPreflightLoading(false);
+      }
+    },
+    [showToast],
+  );
 
   useEffect(() => {
     if (navParams?.tab) {
@@ -244,7 +244,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
     }
     if (navParams?.claimId) {
       setActiveTab("claims");
-      setClaimDetailLoading(true);
       insuranceApi
         .getPatientClaimDetail(navParams.claimId)
         .then((detail) => {
@@ -255,10 +254,9 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
             handleRunPreflightAudit(detail.appointment_id, detail.policy_id);
           }
         })
-        .catch(() => {})
-        .finally(() => setClaimDetailLoading(false));
+        .catch(() => {});
     }
-  }, [navParams]);
+  }, [navParams, handleRunPreflightAudit]);
 
   const handleResubmitClaim = async (claimId) => {
     setResubmitting(true);
@@ -553,7 +551,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
   // Handle Secure Document Preview (Policy & General Documents)
   const handlePreviewDocument = async (doc) => {
     if (!doc || !doc.id) return;
-    setPreviewLoading(true);
     setPreviewLoadingDocId(doc.id);
     try {
       const { objectUrl, contentType } =
@@ -572,7 +569,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
     } catch (err) {
       showToast(err.message || "Unable to load document preview.", "error");
     } finally {
-      setPreviewLoading(false);
       setPreviewLoadingDocId(null);
     }
   };
@@ -608,7 +604,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
       return;
     }
 
-    setPreviewLoading(true);
     setPreviewLoadingDocId(loadKey);
     try {
       const { objectUrl, contentType } =
@@ -637,7 +632,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
       setReimbursementDocError(msg);
       showToast(msg, "error");
     } finally {
-      setPreviewLoading(false);
       setPreviewLoadingDocId(null);
     }
   };
@@ -1229,7 +1223,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                         <button
                           type="button"
                           onClick={async () => {
-                            setClaimDetailLoading(true);
                             try {
                               const detail =
                                 await insuranceApi.getPatientClaimDetail(
@@ -1249,8 +1242,6 @@ export default function MyInsuranceScreen({ onNavigate, patient, navParams }) {
                                 err.message || "Failed to load claim detail.",
                                 "error",
                               );
-                            } finally {
-                              setClaimDetailLoading(false);
                             }
                           }}
                           className={`px-3 py-1 text-xs font-semibold rounded-lg transition flex items-center gap-1 cursor-pointer ${

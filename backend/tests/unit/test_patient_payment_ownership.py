@@ -1,11 +1,11 @@
-from uuid import uuid4
 import pytest
 from fastapi import HTTPException
+
 from teleconsult.kernel.authz.policy import Principal
 from teleconsult.modules.payments.patient_routes import (
     _resolve_patient_ids,
-    get_payment_receipt,
     download_payment_receipt,
+    get_payment_receipt,
 )
 
 
