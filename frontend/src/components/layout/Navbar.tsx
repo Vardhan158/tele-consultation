@@ -263,7 +263,12 @@ export default function Navbar() {
 
   const getDashboardPath = () => {
     if (!currentUser) return "/dashboard";
-    if (currentUser.role === "clinic_admin") return "/clinic/overview";
+    if (
+      currentUser.role === "clinic_admin" ||
+      currentUser.role === "platform_admin" ||
+      currentUser.role === "admin"
+    )
+      return "/clinic/overview";
     if (currentUser.role === "doctor") return "/doctor/dashboard";
     if (currentUser.role === "support") return "/support";
     if (currentUser.role === "secops") return "/secops";
@@ -272,7 +277,13 @@ export default function Navbar() {
 
   const userName =
     currentUser?.full_name ||
-    (currentUser?.role === "doctor" ? "Doctor" : "Patient");
+    (currentUser?.role === "platform_admin"
+      ? "Platform Admin"
+      : currentUser?.role === "clinic_admin"
+        ? "Clinic Admin"
+        : currentUser?.role === "doctor"
+          ? "Doctor"
+          : "Patient");
   const userInitials =
     userName
       .split(/\s+/)
@@ -283,11 +294,13 @@ export default function Navbar() {
       .toUpperCase() || "A";
 
   const roleLabel =
-    currentUser?.role === "clinic_admin"
-      ? "Clinic Administrator"
-      : currentUser?.role === "doctor"
-        ? "Doctor"
-        : "Patient";
+    currentUser?.role === "platform_admin"
+      ? "Platform Administrator"
+      : currentUser?.role === "clinic_admin" || currentUser?.role === "admin"
+        ? "Clinic Administrator"
+        : currentUser?.role === "doctor"
+          ? "Doctor"
+          : "Patient";
 
   return (
     <header

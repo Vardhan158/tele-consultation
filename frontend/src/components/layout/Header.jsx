@@ -275,11 +275,13 @@ export default function Header({
               )
             }
           >
-            {isAdmin
-              ? "Clinic Admin Workspace"
-              : isDoctor
-                ? "Doctor Portal"
-                : "Patient Portal"}
+            {isPlatformAdmin
+              ? "Platform Admin Workspace"
+              : isAdmin
+                ? "Clinic Admin Workspace"
+                : isDoctor
+                  ? "Doctor Portal"
+                  : "Patient Portal"}
           </span>
           <span className="hidden sm:inline">/</span>
           <span className="font-semibold text-[#162623] truncate">

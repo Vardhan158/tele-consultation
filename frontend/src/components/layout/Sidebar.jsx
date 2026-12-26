@@ -64,6 +64,41 @@ const roleNavigation = {
     { id: "clinic-settings", label: "Clinic settings", icon: "settings" },
     { id: "clinic-support", label: "Help & support", icon: "headset_mic" },
   ],
+  platform_admin: [
+    { id: "clinic-overview", label: "Overview", icon: "dashboard" },
+    { id: "clinic-doctors", label: "Doctors", icon: "badge" },
+    {
+      id: "clinic-services",
+      label: "Services & fees",
+      icon: "medical_services",
+    },
+    { id: "clinic-schedules", label: "Schedules", icon: "schedule" },
+    {
+      id: "clinic-appointments",
+      label: "Appointments",
+      icon: "calendar_month",
+    },
+    { id: "clinic-payments", label: "Payments", icon: "payments" },
+    {
+      id: "clinic-insurance",
+      label: "Insurance Management",
+      icon: "health_and_safety",
+    },
+    { id: "clinic-reports", label: "Reports", icon: "analytics" },
+    { id: "clinic-audit", label: "Audit logs", icon: "history_edu" },
+    {
+      id: "clinic-support-staff",
+      label: "Support staff",
+      icon: "support_agent",
+    },
+    {
+      id: "clinic-secops",
+      label: "Security & Operations",
+      icon: "shield_person",
+    },
+    { id: "clinic-settings", label: "Platform & Refund Settings", icon: "settings" },
+    { id: "clinic-support", label: "Help & support", icon: "headset_mic" },
+  ],
   secops: [
     { id: "secops-health", label: "System Health", icon: "monitor_heart" },
     {
@@ -116,15 +151,19 @@ export default function Sidebar({
   onCloseMobile,
   patient,
 }) {
+  const userRole = String(patient?.role || "").toLowerCase();
   const role =
-    patient?.role === "doctor" || patient?.role === "support"
-      ? patient.role
-      : patient?.role === "clinic_admin" || patient?.role === "platform_admin" || patient?.role === "admin"
-        ? "clinic_admin"
-        : "patient";
+    userRole === "doctor" || userRole === "support" || userRole === "secops"
+      ? userRole
+      : userRole === "platform_admin"
+        ? "platform_admin"
+        : userRole === "clinic_admin" || userRole === "admin"
+          ? "clinic_admin"
+          : "patient";
   const isDoctor = role === "doctor";
-  const isAdmin = role === "clinic_admin";
-  const navigation = roleNavigation[role];
+  const isPlatformAdmin = role === "platform_admin";
+  const isAdmin = role === "clinic_admin" || role === "platform_admin";
+  const navigation = roleNavigation[role] || roleNavigation.patient;
 
   const sidebarContent = (
     <div
@@ -173,11 +212,13 @@ export default function Sidebar({
               Kaizen Care
             </span>
             <span className="text-[10px] text-[#F0F5F7]/80 tracking-widest uppercase font-semibold mt-0.5 truncate">
-              {isAdmin
-                ? "Clinic Admin Workspace"
-                : isDoctor
-                  ? "Doctor Portal"
-                  : "Patient Portal"}
+              {isPlatformAdmin
+                ? "Platform Admin"
+                : isAdmin
+                  ? "Clinic Admin"
+                  : isDoctor
+                    ? "Doctor Portal"
+                    : "Patient Portal"}
             </span>
           </div>
         </div>
