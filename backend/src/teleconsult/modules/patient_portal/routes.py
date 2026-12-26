@@ -2096,39 +2096,34 @@ async def list_appointments(
                 payment = await latest_payment(database, principal.tenant_id, apt_id_str)
 
                 if payment:
-                    fee_paise = fee_paise or _to_int(payment.get("amount_paise") or payment.get("amount"))
+                    fee_paise = fee_paise if fee_paise is not None else _to_int(payment.get("amount_paise") or payment.get("amount"))
                     base_fee_paise = base_fee_paise if base_fee_paise is not None else _to_int(payment.get("base_fee_paise"))
                     platform_fee_paise = platform_fee_paise if platform_fee_paise is not None else _to_int(payment.get("platform_fee_paise"))
 
-                total_payable_paise = fee_paise or (
-                    (base_fee_paise or 0) + (platform_fee_paise or 0) if base_fee_paise is not None else None
+                total_payable_paise = (
+                    fee_paise
+                    if fee_paise is not None
+                    else (
+                        (base_fee_paise or 0) + (platform_fee_paise or 0)
+                        if base_fee_paise is not None or platform_fee_paise is not None
+                        else None
+                    )
                 )
                 payment_status = str((payment or {}).get("status") or appointment.get("payment_status") or "pending")
+                payment_reference = (
+                    (payment or {}).get("provider_transaction_id")
+                    or (payment or {}).get("razorpay_payment_id")
+                    or appointment.get("razorpay_payment_id")
+                    or ((payment or {}).get("id") if payment else None)
+                )
+                currency = str(appointment.get("currency") or ((payment or {}).get("currency") if payment else None) or "INR")
 
-                apt_status = str(appointment.get("status", "confirmed")).lower()
-                v_session = None
-                if not isinstance(database, dict) or "video_sessions" in database:
-                    v_session = await database["video_sessions"].find_one({
-                        "tenant_id": str(principal.tenant_id),
-                        "appointment_id": apt_id_str,
-                    })
-                c_session = None
-                if not isinstance(database, dict) or "video_sessions" in database:
-                    c_session = await database["video_sessions"].find_one({
-                        "tenant_id": str(principal.tenant_id),
-                        "appointment_id": apt_id_str,
-                    })
-
-                if (
-                    (v_session and str(v_session.get("status", "")).lower() in {"completed", "ended"})
-                    or (c_session and str(c_session.get("status", "")).lower() in {"completed", "ended"})
-                ):
-                    apt_status = "completed"
-                    if appointment.get("status") != "completed":
-                        await database["appointments"].update_one(
-                            {"tenant_id": str(principal.tenant_id), "id": apt_id_str},
-                            {"$set": {"status": "completed"}},
-                        )
+                # Always return the authoritative stored appointment status.
+                # Never mutate appointments.status to "completed" during a read or
+                # solely because a video session ended or time elapsed.
+                apt_status = str(appointment.get("status") or "confirmed").strip().lower()
+                now_utc = datetime.now(UTC)
+                is_session_ended = ends_at_dt <= now_utc
 
                 results.append(AppointmentResponse(
                     id=apt_id_str,
@@ -2142,7 +2137,13 @@ async def list_appointments(
                     base_fee_paise=base_fee_paise,
                     platform_fee_paise=platform_fee_paise,
                     total_payable_paise=total_payable_paise,
-                    currency=str(appointment.get("currency") or (payment.get("currency") if payment else "INR")),
+                    currency=currency,
+                    payment_reference=str(payment_reference) if payment_reference else None,
+                    appointment_type=str(appointment.get("appointment_type") or appointment.get("type")) if (appointment.get("appointment_type") or appointment.get("type")) else None,
+                    visit_format=str(appointment.get("visit_format")) if appointment.get("visit_format") else None,
+                    completed_at=appointment.get("completed_at"),
+                    checked_in_at=appointment.get("checked_in_at"),
+                    is_session_ended=is_session_ended,
                     doctor=doctor_response,
                 ))
             except Exception as exc:

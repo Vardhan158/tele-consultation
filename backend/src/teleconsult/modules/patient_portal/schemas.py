@@ -128,6 +128,12 @@ class AppointmentResponse(BaseModel):
     platform_fee_paise: int | None = None
     total_payable_paise: int | None = None
     currency: str | None = None
+    payment_reference: str | None = None
+    appointment_type: str | None = None
+    visit_format: str | None = None
+    completed_at: datetime | str | None = None
+    checked_in_at: datetime | str | None = None
+    is_session_ended: bool | None = None
     doctor: DoctorResponse | None = None
     join_window_minutes: int = 30
 

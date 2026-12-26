@@ -168,6 +168,15 @@ export function formatAppointmentStatusLabel(
   if (key === "checked_in" && isSessionEnded) {
     return "Checked In · Ended";
   }
+  if (key === "in_progress" && isSessionEnded) {
+    return "In Progress · Ended";
+  }
+  if (
+    (key === "confirmed" || key === "rescheduled" || key === "scheduled") &&
+    isSessionEnded
+  ) {
+    return "Unattended · Review Required";
+  }
   if (APPOINTMENT_STATUS_LABELS[key]) {
     return APPOINTMENT_STATUS_LABELS[key];
   }
@@ -182,11 +191,32 @@ export function formatPaymentStatusLabel(rawStatus) {
   const p = String(rawStatus || "")
     .trim()
     .toLowerCase();
+  if (!p) return "Payment Pending";
   if (p === "captured" || p === "success" || p === "paid") return "Paid";
   if (p === "not_required" || p === "no_payment_required" || p === "not_needed")
     return "No Payment Required";
-  if (p === "failed" || p === "payment failed") return "Payment Failed";
-  if (p === "expired" || p === "payment expired") return "Payment Expired";
+  if (p === "refund_pending_approval") return "Refund Pending Approval";
+  if (p === "refund_processing") return "Refund Processing";
+  if (p === "refund_failed") return "Refund Failed";
+  if (p === "partially_refunded") return "Partially Refunded";
   if (p === "refunded") return "Refunded";
+  if (p === "failed" || p === "payment failed" || p === "payment_failed")
+    return "Payment Failed";
+  if (p === "expired" || p === "payment expired" || p === "payment_expired")
+    return "Payment Expired";
   return "Payment Pending";
+}
+
+export function formatCurrencyAmount(amountPaise, currency = "INR") {
+  if (amountPaise === null || amountPaise === undefined || amountPaise === "") {
+    return "";
+  }
+  const numeric = Number(amountPaise);
+  if (!Number.isFinite(numeric)) return "";
+  const code = String(currency || "INR").trim().toUpperCase();
+  const formatted = (numeric / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return code === "INR" ? `₹${formatted}` : `${code} ${formatted}`;
 }

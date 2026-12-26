@@ -9,7 +9,7 @@ import json
 import math
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -1245,39 +1245,86 @@ async def _fetch_claim_appointment_context(
             doctor_name = doc_record.get("full_name") or doc_record.get("name") or doctor_name
             specialty = doc_record.get("specialty") or specialty
 
-    # Payment lookup
-    payment_doc = await db["payments"].find_one({
-        "tenant_id": tenant_id,
-        "appointment_id": appointment_id,
-    })
-    apt_payment_status = str(apt.get("payment_status", "")).lower()
-    is_payment_captured = apt_payment_status in {"captured", "success", "paid"} or (
-        payment_doc is not None and str(payment_doc.get("status", "")).lower() in {"captured", "success"}
+    # Payment lookup (prefer most recent payment record)
+    try:
+        payment_doc = await db["payments"].find_one(
+            {"tenant_id": tenant_id, "appointment_id": appointment_id},
+            sort=[("created_at", -1)],
+        )
+    except TypeError:
+        payment_doc = await db["payments"].find_one({
+            "tenant_id": tenant_id,
+            "appointment_id": appointment_id,
+        })
+
+    apt_status = str(apt.get("status", "")).strip().lower()
+    apt_payment_status = str(apt.get("payment_status", "")).strip().lower()
+    pay_doc_status = str(payment_doc.get("status", "")).strip().lower() if payment_doc else ""
+    effective_payment_status = pay_doc_status or apt_payment_status or "pending"
+    ineligible_payment_statuses = {
+        "refunded",
+        "partially_refunded",
+        "refund_pending_approval",
+        "refund_processing",
+        "refund_failed",
+        "failed",
+        "expired",
+        "cancelled",
+    }
+    is_payment_captured = (
+        apt_status not in {"cancelled", "expired", "no_show"}
+        and apt_payment_status not in ineligible_payment_statuses
+        and pay_doc_status not in ineligible_payment_statuses
+        and effective_payment_status in {"captured", "success", "paid"}
     )
     rzp_id = (
-        apt.get("razorpay_payment_id")
-        or (payment_doc.get("provider_transaction_id") if payment_doc else None)
+        (payment_doc.get("provider_transaction_id") if payment_doc else None)
+        or (payment_doc.get("razorpay_payment_id") if payment_doc else None)
+        or apt.get("razorpay_payment_id")
         or (payment_doc.get("id") if payment_doc else None)
     )
 
-    raw_fee = (
-        apt.get("total_payable_paise")
-        or apt.get("fee_paise")
-        or (payment_doc.get("amount_paise") if payment_doc else None)
-        or (payment_doc.get("amount") if payment_doc else None)
-        or 50000
-    )
-    try:
-        fee_paise = int(round(float(raw_fee)))
-    except (TypeError, ValueError):
-        fee_paise = 50000
-    currency = apt.get("currency") or "INR"
-    curr_sym = "₹" if currency.upper() in {"INR", ""} else f"{currency} "
-    fee_formatted = f"{curr_sym}{(fee_paise / 100):.2f}"
+    def _int_or_none(val: Any) -> int | None:
+        if val is None or val == "":
+            return None
+        try:
+            return int(round(float(val)))
+        except (TypeError, ValueError):
+            return None
 
-    # Appointment Completion
-    apt_status = str(apt.get("status", "")).lower()
-    is_completed = apt_status in {"completed", "ended"}
+    base_fee_paise = _int_or_none(apt.get("base_fee_paise"))
+    if base_fee_paise is None and payment_doc:
+        base_fee_paise = _int_or_none(payment_doc.get("base_fee_paise"))
+    platform_fee_paise = _int_or_none(apt.get("platform_fee_paise"))
+    if platform_fee_paise is None and payment_doc:
+        platform_fee_paise = _int_or_none(payment_doc.get("platform_fee_paise"))
+
+    total_payable_paise = _int_or_none(
+        apt.get("total_payable_paise")
+        if apt.get("total_payable_paise") is not None
+        else apt.get("fee_paise")
+    )
+    if total_payable_paise is None and payment_doc:
+        total_payable_paise = _int_or_none(
+            payment_doc.get("amount_paise")
+            if payment_doc.get("amount_paise") is not None
+            else payment_doc.get("amount")
+        )
+    if total_payable_paise is None and (base_fee_paise is not None or platform_fee_paise is not None):
+        total_payable_paise = (base_fee_paise or 0) + (platform_fee_paise or 0)
+
+    fee_paise = total_payable_paise if total_payable_paise is not None else 0
+    currency = apt.get("currency") or (payment_doc.get("currency") if payment_doc else None) or "INR"
+    curr_sym = "₹" if str(currency).upper() in {"INR", ""} else f"{currency} "
+    total_paid_formatted = f"{curr_sym}{(fee_paise / 100):.2f}"
+    fee_formatted = (
+        f"{curr_sym}{(base_fee_paise / 100):.2f}"
+        if base_fee_paise is not None
+        else total_paid_formatted
+    )
+
+    # Appointment Completion — requires authoritative completed status only
+    is_completed = apt_status == "completed"
 
     # Consultation Summary lookup
     summary = await db["consultation_summaries"].find_one({
@@ -1334,9 +1381,13 @@ async def _fetch_claim_appointment_context(
         "appointment_status": apt.get("status", "pending"),
         "is_completed": is_completed,
         "fee_paise": fee_paise,
+        "base_fee_paise": base_fee_paise,
+        "platform_fee_paise": platform_fee_paise,
+        "total_payable_paise": total_payable_paise,
+        "total_paid": total_paid_formatted,
         "currency": currency,
         "consultation_fee": fee_formatted,
-        "payment_status": apt.get("payment_status") or (payment_doc.get("status") if payment_doc else "pending"),
+        "payment_status": effective_payment_status,
         "payment_verified": is_payment_captured,
         "razorpay_payment_id": rzp_id,
         "summary_id": summary_id,
@@ -1369,13 +1420,31 @@ async def check_appointment_claim_eligibility(
         user_id=principal.user_id,
     )
 
-    raw_apt_st = str(ctx["appointment_status"]).lower()
+    raw_apt_st = str(ctx["appointment_status"]).strip().lower()
+    raw_ends = ctx["appointment"].get("ends_at") or ctx["appointment"].get("starts_at")
+    is_apt_ended = False
+    if raw_ends:
+        try:
+            end_dt = raw_ends if isinstance(raw_ends, datetime) else datetime.fromisoformat(str(raw_ends).replace("Z", "+00:00"))
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=UTC)
+            if not ctx["appointment"].get("ends_at"):
+                end_dt = end_dt + timedelta(minutes=int(ctx["appointment"].get("duration_minutes") or 30))
+            is_apt_ended = end_dt <= datetime.now(UTC)
+        except (ValueError, TypeError):
+            is_apt_ended = False
     formatted_apt_st = (
-        "Checked In · Ended" if raw_apt_st == "checked_in"
-        else "In Progress · Ended" if raw_apt_st == "in_progress"
+        "Checked In · Ended" if raw_apt_st == "checked_in" and is_apt_ended
+        else "In Progress · Ended" if raw_apt_st == "in_progress" and is_apt_ended
+        else "Unattended · Review Required" if raw_apt_st in {"confirmed", "rescheduled", "scheduled"} and is_apt_ended
         else "Pending Payment" if raw_apt_st == "pending_payment"
+        else "No Show" if raw_apt_st == "no_show"
+        else "Expired" if raw_apt_st == "expired"
+        else "Cancelled" if raw_apt_st == "cancelled"
+        else "Checked In" if raw_apt_st == "checked_in"
+        else "In Progress" if raw_apt_st == "in_progress"
         else "Confirmed" if raw_apt_st == "confirmed"
-        else raw_apt_st.capitalize()
+        else raw_apt_st.replace("_", " ").title()
     )
 
     # Compile 5 detailed prerequisites
@@ -1457,6 +1526,10 @@ async def check_appointment_claim_eligibility(
         "appointment_status": ctx["appointment_status"],
         "consultation_fee": ctx["consultation_fee"],
         "fee_paise": ctx["fee_paise"],
+        "base_fee_paise": ctx["base_fee_paise"],
+        "platform_fee_paise": ctx["platform_fee_paise"],
+        "total_payable_paise": ctx["total_payable_paise"],
+        "total_paid": ctx["total_paid"],
         "currency": ctx["currency"],
         "payment_status": ctx["payment_status"],
         "razorpay_payment_id": ctx["razorpay_payment_id"],

@@ -46,7 +46,14 @@ export function appointmentCategory(appointment, now = Date.now()) {
   ).toLowerCase();
 
   if (status === "cancelled") return "cancelled";
-  if (status === "completed" || status === "ended" || status === "no_show") return "past";
+  if (
+    status === "completed" ||
+    status === "ended" ||
+    status === "no_show" ||
+    status === "expired"
+  ) {
+    return "past";
+  }
 
   const nowTs = typeof now === "number" ? now : new Date(now).getTime();
   const endTs = parseAppointmentEnd(appointment);
@@ -66,11 +73,70 @@ export function appointmentCategory(appointment, now = Date.now()) {
     return "past";
   }
 
-  if (["confirmed", "requested", "pending_payment", "checked_in", "scheduled"].includes(status)) {
+  if (["confirmed", "requested", "pending_payment", "checked_in", "scheduled", "rescheduled"].includes(status)) {
     return "upcoming";
   }
 
   return "past";
+}
+
+export function isAppointmentEnded(appointment, now = Date.now()) {
+  if (!appointment) return false;
+  if (typeof appointment.is_session_ended === "boolean") {
+    return appointment.is_session_ended;
+  }
+  const endTs = parseAppointmentEnd(appointment);
+  const nowTs = typeof now === "number" ? now : new Date(now).getTime();
+  return endTs > 0 && endTs <= nowTs;
+}
+
+export function getAppointmentStatusBadgeClasses(rawStatus, isSessionEnded = false) {
+  const key = String(rawStatus || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (key === "completed") {
+    return "bg-emerald-50 text-emerald-700 border border-emerald-200";
+  }
+  if (key === "checked_in") {
+    return isSessionEnded
+      ? "bg-sky-50 text-sky-900 border border-sky-200"
+      : "bg-blue-100 text-blue-800 border border-blue-200";
+  }
+  if (key === "in_progress") {
+    return isSessionEnded
+      ? "bg-amber-50 text-amber-900 border border-amber-200"
+      : "bg-cyan-100 text-cyan-800 border border-cyan-200";
+  }
+  if (key === "confirmed" || key === "rescheduled" || key === "scheduled") {
+    return isSessionEnded
+      ? "bg-amber-50 text-amber-900 border border-amber-200"
+      : "bg-indigo-50 text-indigo-800 border border-indigo-200";
+  }
+  if (key === "requested" || key === "pending_payment" || key === "pending") {
+    return "bg-amber-100 text-amber-800 border border-amber-200";
+  }
+  if (key === "cancelled") {
+    return "bg-rose-50 text-rose-700 border border-rose-200";
+  }
+  if (key === "expired" || key === "no_show") {
+    return "bg-slate-100 text-slate-700 border border-slate-200";
+  }
+  return "bg-slate-100 text-slate-700 border border-slate-200";
+}
+
+export function isAppointmentClaimEligibleClient(appointment) {
+  if (!appointment) return false;
+  const status = String(
+    appointment.rawStatus ?? appointment.status ?? "",
+  ).trim().toLowerCase();
+  const payment = String(
+    appointment.rawPaymentStatus ?? appointment.payment_status ?? "",
+  ).trim().toLowerCase();
+  return (
+    status === "completed" &&
+    ["captured", "success", "paid"].includes(payment)
+  );
 }
 
 export function canJoinAppointment(appointment, now = Date.now()) {
@@ -78,8 +144,11 @@ export function canJoinAppointment(appointment, now = Date.now()) {
   const status = String(
     appointment.rawStatus ?? appointment.status ?? "",
   ).toLowerCase();
-  if (status === "completed" || status === "ended" || status === "cancelled")
+  if (
+    ["completed", "ended", "cancelled", "expired", "no_show"].includes(status)
+  ) {
     return false;
+  }
   const payment = String(
     appointment.rawPaymentStatus ?? appointment.payment_status ?? "",
   ).toLowerCase();

@@ -286,11 +286,8 @@ async def complete_consultation(
         {"_id": video["_id"]},
         {"$set": {"status": "completed", "ended_at": now_iso}}
     )
-    if video.get("appointment_id"):
-        await db["appointments"].update_one(
-            {"id": str(video["appointment_id"]), "tenant_id": str(principal.tenant_id)},
-            {"$set": {"status": "completed"}}
-        )
+    # Ending the video call does NOT clinically complete the appointment;
+    # completion requires authorized clinical encounter finalization.
     v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
     return VideoStatusResponse(session_id=v_id, status="completed")
 

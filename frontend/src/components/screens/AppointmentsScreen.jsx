@@ -9,8 +9,16 @@ import {
 import {
   appointmentCategory,
   canJoinAppointment,
+  getAppointmentStatusBadgeClasses,
+  isAppointmentClaimEligibleClient,
+  isAppointmentEnded,
 } from "../../lib/appointmentRules";
-import { formatDoctorName } from "../../lib/formatters";
+import {
+  formatAppointmentStatusLabel,
+  formatCurrencyAmount,
+  formatDoctorName,
+  formatPaymentStatusLabel,
+} from "../../lib/formatters";
 import { ButtonLoader, ModalLoader, SkeletonCard, SkeletonList } from "../common/LoadingSystem";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 
@@ -89,68 +97,71 @@ function formatDbAppointment(apt) {
     .join("")
     .toUpperCase();
 
+  const toNumberOrNull = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const baseFeePaise = toNumberOrNull(apt.base_fee_paise);
+  const platformFeePaise = toNumberOrNull(apt.platform_fee_paise);
+  const rawTotalPaise = toNumberOrNull(
+    apt.total_payable_paise ?? apt.fee_paise,
+  );
   const totalPaise =
-    apt.total_payable_paise || apt.fee_paise || (apt.doctor?.fee_paise ?? null);
-  const currency = apt.currency || "";
+    rawTotalPaise != null
+      ? rawTotalPaise
+      : baseFeePaise != null || platformFeePaise != null
+        ? (baseFeePaise || 0) + (platformFeePaise || 0)
+        : toNumberOrNull(apt.doctor?.fee_paise);
+  const currency = apt.currency || "INR";
 
+  const baseFeeDisplay =
+    baseFeePaise != null ? formatCurrencyAmount(baseFeePaise, currency) : "";
+  const platformFeeDisplay =
+    platformFeePaise != null
+      ? formatCurrencyAmount(platformFeePaise, currency)
+      : "";
   const feeFull =
-    totalPaise != null ? `${currency} ${(totalPaise / 100).toFixed(2)}` : "";
+    totalPaise != null ? formatCurrencyAmount(totalPaise, currency) : "";
 
+  const normalizedPaymentStatus = String(apt.payment_status || "")
+    .trim()
+    .toLowerCase();
   const isPaid =
-    apt.payment_status === "captured" || apt.payment_status === "success";
+    normalizedPaymentStatus === "captured" ||
+    normalizedPaymentStatus === "success" ||
+    normalizedPaymentStatus === "paid";
+  const isRefunded = [
+    "refunded",
+    "partially_refunded",
+    "refund_pending_approval",
+    "refund_processing",
+  ].includes(normalizedPaymentStatus);
   const isExplicitlyFree =
-    apt.payment_status === "not_required" ||
-    apt.payment_status === "no_payment_required";
+    normalizedPaymentStatus === "not_required" ||
+    normalizedPaymentStatus === "no_payment_required" ||
+    normalizedPaymentStatus === "not_needed";
   const isPendingPayment =
     totalPaise != null &&
     (apt.status === "pending_payment" ||
-      apt.payment_status === "pending" ||
-      apt.payment_status === "pending_payment");
+      normalizedPaymentStatus === "pending" ||
+      normalizedPaymentStatus === "pending_payment");
   const isExpiredPendingPayment =
     isPendingPayment && endDate.getTime() < Date.now();
-
-  const formatStatus = (rawStr) => {
-    if (!rawStr) return "Confirmed";
-    const s = String(rawStr).toLowerCase().replace(/\s+/g, "_");
-    const map = {
-      checked_in: "Checked In",
-      in_progress: "In Progress",
-      pending_payment: "Pending Payment",
-      confirmed: "Confirmed",
-      completed: "Completed",
-      cancelled: "Cancelled",
-      requested: "Requested",
-      scheduled: "Scheduled",
-      no_show: "No Show",
-    };
-    return map[s] || rawStr.charAt(0).toUpperCase() + rawStr.slice(1).replace(/_/g, " ");
-  };
+  const isSessionEnded = isAppointmentEnded(apt);
 
   const statusLabel = isExpiredPendingPayment
     ? "Booking Expired"
-    : formatStatus(apt.status);
+    : formatAppointmentStatusLabel(apt.status, { isSessionEnded });
 
   const paymentStatusLabel = isExpiredPendingPayment
     ? "Payment Expired"
-    : apt.payment_status === "refund_pending_approval"
-      ? "Refund Pending Approval"
-      : apt.payment_status === "refund_processing"
-        ? "Refund Processing"
-        : apt.payment_status === "refund_failed"
-          ? "Refund Failed"
-          : apt.payment_status === "partially_refunded"
-            ? "Partially Refunded"
-            : isPaid
-      ? "Paid"
-      : isExplicitlyFree
-        ? "No Payment Required"
-        : totalPaise == null
-          ? ""
-          : apt.payment_status === "failed"
-            ? "Payment Failed"
-            : apt.payment_status === "refunded"
-              ? "Refunded"
-              : "Payment Pending";
+    : !normalizedPaymentStatus && totalPaise == null
+      ? ""
+      : formatPaymentStatusLabel(apt.payment_status);
+
+  const paymentReference = apt.payment_reference || apt.razorpay_payment_id || "";
 
   const rawId = strVal(apt.id);
   const displayId = rawId
@@ -184,12 +195,24 @@ function formatDbAppointment(apt) {
     rawStatus: apt.status,
     paymentStatus: paymentStatusLabel,
     rawPaymentStatus: apt.payment_status,
+    paymentReference,
     isPaid,
+    isRefunded,
+    isExplicitlyFree,
     isPendingPayment,
     isExpiredPendingPayment,
+    isSessionEnded,
+    is_session_ended: isSessionEnded,
+    completedAt: apt.completed_at || null,
+    checkedInAt: apt.checked_in_at || null,
     join_window_minutes: apt.join_window_minutes,
     fee: feeFull,
     feePaise: totalPaise,
+    baseFeePaise,
+    platformFeePaise,
+    totalPayablePaise: totalPaise,
+    baseFeeDisplay,
+    platformFeeDisplay,
     currency,
     starts_at: apt.starts_at,
     ends_at: apt.ends_at,
@@ -522,10 +545,14 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       }
       setActiveMasterProviders(Array.isArray(providersRes) ? providersRes : []);
 
-      // Auto-fetch Checkpoint 5 dossier, Checkpoint 6 consent status, and Phase 1 Preflight Claim Health Check
-      loadDossier(apt.id, initialPolId);
-      loadClaimConsent(apt.id, initialPolId);
-      loadPreflightCheck(apt.id, initialPolId);
+      const isCompletedApt =
+        String(apt.rawStatus || "").toLowerCase() === "completed";
+      if (isCompletedApt) {
+        // Auto-fetch Checkpoint 5 dossier, Checkpoint 6 consent status, and Phase 1 Preflight Claim Health Check
+        loadDossier(apt.id, initialPolId);
+        loadClaimConsent(apt.id, initialPolId);
+        loadPreflightCheck(apt.id, initialPolId);
+      }
     } catch (err) {
       setEligibilityError(err.message || "Failed to load claim details.");
     } finally {
@@ -1855,29 +1882,36 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 key={`${apt.id || "apt"}-${idx}`}
                 className="care-card p-6 space-y-4 shadow-sm hover:border-[#25836F]/30"
               >
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2 flex-wrap">
                   <span className="font-mono text-[#577877]">
                     {apt.displayId}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span
-                      className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                        apt.isPendingPayment
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-emerald-100 text-emerald-800"
-                      }`}
+                      className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${getAppointmentStatusBadgeClasses(
+                        apt.rawStatus,
+                        apt.isSessionEnded,
+                      )}`}
                     >
                       {apt.status}
                     </span>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                        apt.isPaid
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-900"
-                      }`}
-                    >
-                      {apt.paymentStatus}
-                    </span>
+                    {apt.paymentStatus && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                          apt.isPaid
+                            ? "bg-emerald-100 text-emerald-800"
+                            : apt.isRefunded
+                              ? "bg-slate-100 text-slate-700"
+                              : ["failed", "payment_failed", "expired", "payment_expired"].includes(
+                                    String(apt.rawPaymentStatus || "").toLowerCase(),
+                                  )
+                                ? "bg-rose-100 text-rose-800"
+                                : "bg-amber-100 text-amber-900"
+                        }`}
+                      >
+                        {apt.paymentStatus}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1896,8 +1930,23 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   </div>
 
                   <div className="text-right space-y-2">
-                    <div className="text-lg font-bold text-[#25836F]">
-                      {apt.fee}
+                    <div className="space-y-0.5">
+                      <div className="text-lg font-bold text-[#25836F]">
+                        {apt.fee}
+                      </div>
+                      {(apt.baseFeeDisplay || apt.platformFeeDisplay) && (
+                        <p className="text-[11px] text-[#577877]">
+                          {apt.baseFeeDisplay && (
+                            <span>Consultation: {apt.baseFeeDisplay}</span>
+                          )}
+                          {apt.baseFeeDisplay && apt.platformFeeDisplay && (
+                            <span> &bull; </span>
+                          )}
+                          {apt.platformFeeDisplay && (
+                            <span>Platform: {apt.platformFeeDisplay}</span>
+                          )}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
@@ -1919,14 +1968,25 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         </button>
                       ) : (
                         <span className="text-xs text-[#577877]">
-                          {["completed", "ended"].includes(apt.rawStatus)
+                          {["completed", "ended"].includes(
+                            String(apt.rawStatus || "").toLowerCase(),
+                          )
                             ? "Consultation completed."
                             : "Joining is available during the consultation window after payment verification."}
                         </span>
                       )}
 
                       {!apt.isPendingPayment &&
-                        !["completed", "ended"].includes(apt.rawStatus) && (
+                        !apt.isSessionEnded &&
+                        ![
+                          "completed",
+                          "ended",
+                          "expired",
+                          "no_show",
+                          "cancelled",
+                        ].includes(
+                          String(apt.rawStatus || "").toLowerCase(),
+                        ) && (
                           <>
                             <button
                               type="button"
@@ -1961,83 +2021,168 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
               No past consultation records found.
             </div>
           ) : (
-            activePastList.map((apt, idx) => (
-              <div
-                key={`${apt.id || "apt"}-${idx}`}
-                className="care-card p-5 sm:p-6 transition hover:border-[#185A4D]/40 space-y-4 shadow-2xs"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] font-bold text-sm flex items-center justify-center shrink-0">
-                      {apt.doctor?.initials || "DR"}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="font-bold text-sm text-[#162623]">
-                          {apt.doctor?.name}
-                        </h4>
-                        <span className="font-mono text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
-                          {apt.displayId}
-                        </span>
+            activePastList.map((apt, idx) => {
+              const claimEligible = isAppointmentClaimEligibleClient(apt);
+              const normalizedRaw = String(apt.rawStatus || "").toLowerCase();
+              const statusDotClass =
+                normalizedRaw === "completed"
+                  ? "bg-emerald-500"
+                  : normalizedRaw === "checked_in"
+                    ? "bg-sky-500"
+                    : normalizedRaw === "expired" || normalizedRaw === "no_show"
+                      ? "bg-slate-400"
+                      : "bg-amber-500";
+              const paymentBadgeClasses = apt.isPaid
+                ? "bg-sky-50 text-sky-800 border border-sky-200"
+                : apt.isRefunded
+                  ? "bg-slate-100 text-slate-700 border border-slate-200"
+                  : ["failed", "payment_failed", "expired", "payment_expired"].includes(
+                        String(apt.rawPaymentStatus || "").toLowerCase(),
+                      )
+                    ? "bg-rose-50 text-rose-700 border border-rose-200"
+                    : "bg-amber-50 text-amber-800 border border-amber-200";
+              return (
+                <div
+                  key={`${apt.id || "apt"}-${idx}`}
+                  className="care-card p-5 sm:p-6 transition hover:border-[#185A4D]/40 space-y-4 shadow-2xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#F0F5F7] text-[#185A4D] font-bold text-sm flex items-center justify-center shrink-0">
+                        {apt.doctor?.initials || "DR"}
                       </div>
-                      <p className="text-xs text-[#577877]">
-                        {apt.doctor?.specialty || "General Medicine"}
-                      </p>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="font-bold text-sm text-[#162623]">
+                            {apt.doctor?.name}
+                          </h4>
+                          <span className="font-mono text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
+                            {apt.displayId}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#577877]">
+                          {apt.doctor?.specialty || "General Medicine"}
+                        </p>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      Completed
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-800 border border-sky-200">
-                      <span className="material-symbols-outlined text-xs">
-                        verified
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${getAppointmentStatusBadgeClasses(
+                          apt.rawStatus,
+                          apt.isSessionEnded,
+                        )}`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`}
+                        />
+                        {apt.status}
                       </span>
-                      {apt.isPaid
-                        ? "Paid (Razorpay)"
-                        : apt.paymentStatus || "Paid"}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="space-y-1">
-                    <p className="text-zinc-700 font-medium flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-xs text-zinc-400">
-                        calendar_month
-                      </span>
-                      <span>
-                        {apt.dateShort} &bull; {apt.timeRange}
-                      </span>
-                    </p>
-                    <p className="text-zinc-500 text-[11px]">
-                      Consultation Fee:{" "}
-                      <span className="font-bold text-zinc-800">{apt.fee}</span>
-                      {apt.reason && (
-                        <span className="ml-2 text-zinc-400">
-                          &bull; {apt.reason}
+                      {apt.paymentStatus && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${paymentBadgeClasses}`}
+                        >
+                          <span className="material-symbols-outlined text-xs">
+                            {apt.isPaid
+                              ? "verified"
+                              : apt.isRefunded
+                                ? "currency_exchange"
+                                : "info"}
+                          </span>
+                          {apt.paymentStatus}
                         </span>
                       )}
-                    </p>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCompletedDetails(apt)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] shadow-xs transition active:scale-[0.98] cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-base">
-                        shield
-                      </span>
-                      <span>View Details &amp; Insurance Claim</span>
-                    </button>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-1">
+                      <p className="text-zinc-700 font-medium flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-xs text-zinc-400">
+                          calendar_month
+                        </span>
+                        <span>
+                          {apt.dateShort} &bull; {apt.timeRange}
+                        </span>
+                      </p>
+                      <div className="text-zinc-500 text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        {apt.baseFeeDisplay && (
+                          <span>
+                            Consultation Fee:{" "}
+                            <span className="font-semibold text-zinc-700">
+                              {apt.baseFeeDisplay}
+                            </span>
+                          </span>
+                        )}
+                        {apt.platformFeeDisplay && (
+                          <span>
+                            &bull; Platform Fee:{" "}
+                            <span className="font-semibold text-zinc-700">
+                              {apt.platformFeeDisplay}
+                            </span>
+                          </span>
+                        )}
+                        {apt.fee && (
+                          <span>
+                            {(apt.baseFeeDisplay || apt.platformFeeDisplay) &&
+                              "• "}
+                            {apt.isPaid ? "Total Paid" : "Total Amount"}:{" "}
+                            <span className="font-bold text-zinc-800">
+                              {apt.fee}
+                            </span>
+                          </span>
+                        )}
+                        {apt.paymentReference && (
+                          <span className="font-mono text-[10px] text-zinc-400">
+                            &bull; Ref: {apt.paymentReference}
+                          </span>
+                        )}
+                        {apt.reason && (
+                          <span className="text-zinc-400">
+                            &bull; {apt.reason}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {(apt.isPaid || apt.isRefunded) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNavigate?.("payments", { appointmentId: apt.id })
+                          }
+                          className="btn-secondary !py-2 !px-3.5 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <span className="material-symbols-outlined text-sm">
+                            receipt_long
+                          </span>
+                          <span>Receipt</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCompletedDetails(apt)}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shadow-xs transition active:scale-[0.98] cursor-pointer ${
+                          claimEligible
+                            ? "text-white bg-[#185A4D] hover:bg-[#13493E]"
+                            : "text-[#185A4D] bg-[#F0F5F7] hover:bg-[#E1ECEF] border border-[#185A4D]/20"
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-base">
+                          {claimEligible ? "shield" : "visibility"}
+                        </span>
+                        <span>
+                          {claimEligible
+                            ? "View Details & Insurance Claim"
+                            : "View Details"}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -2052,17 +2197,83 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             activeCancelledList.map((apt, idx) => (
               <div
                 key={`${apt.id || "apt"}-${idx}`}
-                className="care-card p-6 space-y-2"
+                className="care-card p-5 sm:p-6 space-y-3"
               >
-                <div className="flex justify-between text-xs">
-                  <span className="font-bold text-[#162623]">
-                    {apt.doctor.name}
-                  </span>
-                  <span className="text-red-700 font-bold">Cancelled</span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-sm text-[#162623]">
+                      {apt.doctor.name}
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
+                      {apt.displayId}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-semibold text-xs ${getAppointmentStatusBadgeClasses(
+                        apt.rawStatus,
+                        apt.isSessionEnded,
+                      )}`}
+                    >
+                      Cancelled
+                    </span>
+                    {apt.paymentStatus && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full font-semibold text-xs ${
+                          apt.isRefunded
+                            ? "bg-slate-100 text-slate-700 border border-slate-200"
+                            : apt.isPaid
+                              ? "bg-sky-50 text-sky-800 border border-sky-200"
+                              : "bg-amber-50 text-amber-800 border border-amber-200"
+                        }`}
+                      >
+                        {apt.paymentStatus}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="text-xs text-[#577877]">
-                  {apt.dateShort} • {apt.fee}
-                </p>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-1 text-[#577877]">
+                    <p>
+                      {apt.dateShort} &bull; {apt.timeRange}
+                      {apt.doctor?.specialty ? ` • ${apt.doctor.specialty}` : ""}
+                    </p>
+                    <p className="text-[11px] flex flex-wrap items-center gap-x-2">
+                      {apt.baseFeeDisplay && (
+                        <span>Consultation Fee: {apt.baseFeeDisplay}</span>
+                      )}
+                      {apt.platformFeeDisplay && (
+                        <span>&bull; Platform Fee: {apt.platformFeeDisplay}</span>
+                      )}
+                      {apt.fee && (
+                        <span>
+                          {(apt.baseFeeDisplay || apt.platformFeeDisplay) && "• "}
+                          {apt.isPaid ? "Total Paid" : "Total Amount"}:{" "}
+                          <span className="font-semibold text-[#162623]">
+                            {apt.fee}
+                          </span>
+                        </span>
+                      )}
+                      {apt.paymentReference && (
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          &bull; Ref: {apt.paymentReference}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCompletedDetails(apt)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#185A4D] bg-[#F0F5F7] hover:bg-[#E1ECEF] border border-[#185A4D]/20 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-base">
+                        visibility
+                      </span>
+                      <span>View Details</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             ))
           )}
@@ -2275,8 +2486,26 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   {cancelApt.dateShort} at {cancelApt.timeRange}
                 </span>
               </div>
+              {cancelApt.baseFeeDisplay && (
+                <div className="flex justify-between">
+                  <span className="text-[#577877]">Consultation Fee:</span>
+                  <span className="font-medium text-[#162623]">
+                    {cancelApt.baseFeeDisplay}
+                  </span>
+                </div>
+              )}
+              {cancelApt.platformFeeDisplay && (
+                <div className="flex justify-between">
+                  <span className="text-[#577877]">Platform Fee:</span>
+                  <span className="font-medium text-[#162623]">
+                    {cancelApt.platformFeeDisplay}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
-                <span className="text-[#577877]">Consultation Fee:</span>
+                <span className="text-[#577877]">
+                  {cancelApt.isPaid ? "Total Paid:" : "Total Amount:"}
+                </span>
                 <span className="font-semibold text-[#162623]">
                   {cancelApt.fee}
                 </span>
@@ -2356,24 +2585,36 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       {/* CHECKPOINT 4: APPOINTMENT DETAILS & INSURANCE REIMBURSEMENT CLAIM MODAL */}
       {/* ========================================================================= */}
       {selectedCompletedApt && (() => {
-        const formatStatus = (rawStr) => {
-          if (!rawStr) return "Confirmed";
-          const s = String(rawStr).toLowerCase().replace(/\s+/g, "_");
-          const map = {
-            checked_in: "Checked In",
-            in_progress: "In Progress",
-            pending_payment: "Pending Payment",
-            confirmed: "Confirmed",
-            completed: "Completed",
-            cancelled: "Cancelled",
-            requested: "Requested",
-            scheduled: "Scheduled",
-            no_show: "No Show",
-          };
-          return map[s] || rawStr.charAt(0).toUpperCase() + rawStr.slice(1).replace(/_/g, " ");
-        };
-        const isGenuinelyCompleted = String(selectedCompletedApt.rawStatus || selectedCompletedApt.status || "").toLowerCase() === "completed";
-        const formattedAptStatus = formatStatus(selectedCompletedApt.rawStatus || selectedCompletedApt.status);
+        const isGenuinelyCompleted =
+          String(selectedCompletedApt.rawStatus || "").toLowerCase() ===
+          "completed";
+        const formattedAptStatus = formatAppointmentStatusLabel(
+          selectedCompletedApt.rawStatus || selectedCompletedApt.status,
+          { isSessionEnded: selectedCompletedApt.isSessionEnded },
+        );
+        const modalPaymentRef =
+          claimEligibility?.razorpay_payment_id ||
+          selectedCompletedApt.paymentReference ||
+          "";
+        const modalPaymentStatus = formatPaymentStatusLabel(
+          selectedCompletedApt.rawPaymentStatus,
+        );
+        const modalBaseFee =
+          claimEligibility?.base_fee_paise != null
+            ? formatCurrencyAmount(
+                claimEligibility.base_fee_paise,
+                selectedCompletedApt.currency,
+              )
+            : selectedCompletedApt.baseFeeDisplay;
+        const modalPlatformFee =
+          claimEligibility?.platform_fee_paise != null
+            ? formatCurrencyAmount(
+                claimEligibility.platform_fee_paise,
+                selectedCompletedApt.currency,
+              )
+            : selectedCompletedApt.platformFeeDisplay;
+        const modalTotalFee =
+          claimEligibility?.total_paid || selectedCompletedApt.fee;
 
         return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#162623]/60 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
@@ -2408,15 +2649,17 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
             {/* Modal Scrollable Content */}
             <div className="p-6 space-y-6 overflow-y-auto text-xs sm:text-sm">
               {/* Manual Reimbursement Transparency Banner (PA-08) */}
-              <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-900 text-xs space-y-1">
-                <div className="flex items-center gap-2 font-bold text-blue-950">
-                  <span className="material-symbols-outlined text-blue-600 text-base">info</span>
-                  <span>Manual Insurance Reimbursement Workflow</span>
+              {isGenuinelyCompleted && (
+                <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-900 text-xs space-y-1">
+                  <div className="flex items-center gap-2 font-bold text-blue-950">
+                    <span className="material-symbols-outlined text-blue-600 text-base">info</span>
+                    <span>Manual Insurance Reimbursement Workflow</span>
+                  </div>
+                  <p className="text-[11px] text-blue-800 leading-relaxed">
+                    Kaizen Care compiles and verifies your clinical and payment dossier for self-submission to your insurer/TPA. External transmission to third-party insurers is not automatically performed without explicit patient submission.
+                  </p>
                 </div>
-                <p className="text-[11px] text-blue-800 leading-relaxed">
-                  Kaizen Care compiles and verifies your clinical and payment dossier for self-submission to your insurer/TPA. External transmission to third-party insurers is not automatically performed without explicit patient submission.
-                </p>
-              </div>
+              )}
 
               {/* Section 1: Encounter & Invoicing Summary */}
               <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
@@ -2429,8 +2672,13 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                       ✓ Completed Visit
                     </span>
                   ) : (
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                      {formattedAptStatus} · Ended
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getAppointmentStatusBadgeClasses(
+                        selectedCompletedApt.rawStatus,
+                        selectedCompletedApt.isSessionEnded,
+                      )}`}
+                    >
+                      {formattedAptStatus}
                     </span>
                   )}
                 </div>
@@ -2456,29 +2704,51 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                       {selectedCompletedApt.timeRange}
                     </span>
                   </div>
-                  <div>
+                  <div className="space-y-0.5">
                     <span className="text-zinc-400 block text-[11px]">
-                      Actual Consultation Fee
+                      {selectedCompletedApt.isPaid
+                        ? "Total Amount Paid"
+                        : "Total Amount"}
                     </span>
                     <span className="text-base font-bold text-[#185A4D]">
-                      {claimEligibility?.consultation_fee ||
-                        selectedCompletedApt.fee}
+                      {modalTotalFee || "Not recorded"}
                     </span>
+                    {(modalBaseFee || modalPlatformFee) && (
+                      <div className="text-[11px] text-zinc-500 space-y-0.5 pt-0.5">
+                        {modalBaseFee && (
+                          <div>Consultation Fee: {modalBaseFee}</div>
+                        )}
+                        {modalPlatformFee && (
+                          <div>Platform Fee: {modalPlatformFee}</div>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <span className="text-zinc-400 block text-[11px]">
                       Payment Status
                     </span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    <span
+                      className={`inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded border flex-wrap ${
+                        selectedCompletedApt.isPaid
+                          ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                          : selectedCompletedApt.isRefunded
+                            ? "text-slate-700 bg-slate-100 border-slate-200"
+                            : "text-amber-800 bg-amber-50 border-amber-200"
+                      }`}
+                    >
                       <span className="material-symbols-outlined text-xs">
-                        verified
+                        {selectedCompletedApt.isPaid
+                          ? "verified"
+                          : selectedCompletedApt.isRefunded
+                            ? "currency_exchange"
+                            : "info"}
                       </span>
-                      <span>Paid via Razorpay</span>
-                      {claimEligibility?.razorpay_payment_id && (
-                        <span className="font-mono text-[10px] text-zinc-500 ml-1">
-                          ({claimEligibility.razorpay_payment_id})
-                        </span>
-                      )}
+                      <span>
+                        {selectedCompletedApt.isPaid && modalPaymentRef
+                          ? `${modalPaymentStatus} (Ref: ${modalPaymentRef})`
+                          : modalPaymentStatus}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -2542,6 +2812,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                 </div>
               </div>
 
+              {isGenuinelyCompleted && (
+                <>
               {/* ================================================================= */}
               {/* CHECKPOINT 5: CLAIM SUPPORTING DOCUMENTS SECTION                   */}
               {/* ================================================================= */}
@@ -2566,10 +2838,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
 
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] font-bold text-[#185A4D] bg-[#F0F5F7] px-2.5 py-1 rounded-lg">
-                      Paid:{" "}
-                      {claimDossier?.paid_amount ||
-                        claimEligibility?.consultation_fee ||
-                        selectedCompletedApt.fee}
+                      {selectedCompletedApt.isPaid ? "Paid:" : "Amount:"}{" "}
+                      {modalTotalFee || claimDossier?.paid_amount || "—"}
                     </span>
                   </div>
                 </div>
@@ -3173,6 +3443,8 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                   </div>
                 )}
               </div>
+                </>
+              )}
 
               {/* Section 2: Post-Consultation Insurance Claim */}
               <div className="p-4 rounded-xl border border-[#25836F]/25 bg-white space-y-4 shadow-2xs">
@@ -3290,33 +3562,35 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                         )}
 
                       {/* Eligible Callout & Request Button */}
-                      {claimEligibility.is_eligible && !showClaimForm && (
-                        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                          <div className="space-y-0.5">
-                            <p className="font-bold text-emerald-950 flex items-center gap-1">
-                              <span className="material-symbols-outlined text-sm text-emerald-600">
-                                verified
-                              </span>
-                              Consultation is Claim-Eligible
-                            </p>
-                            <p className="text-[11px] text-emerald-800">
-                              Payment verified, consultation completed, and
-                              clinical records signed.
-                            </p>
-                          </div>
+                      {claimEligibility.is_eligible &&
+                        isGenuinelyCompleted &&
+                        !showClaimForm && (
+                          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                            <div className="space-y-0.5">
+                              <p className="font-bold text-emerald-950 flex items-center gap-1">
+                                <span className="material-symbols-outlined text-sm text-emerald-600">
+                                  verified
+                                </span>
+                                Consultation is Claim-Eligible
+                              </p>
+                              <p className="text-[11px] text-emerald-800">
+                                Payment verified, consultation completed, and
+                                clinical records signed.
+                              </p>
+                            </div>
 
-                          <button
-                            type="button"
-                            onClick={() => setShowClaimForm(true)}
-                            className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto flex items-center gap-1.5"
-                          >
-                            <span className="material-symbols-outlined text-base">
-                              receipt_long
-                            </span>
-                            <span>Request Insurance Claim</span>
-                          </button>
-                        </div>
-                      )}
+                            <button
+                              type="button"
+                              onClick={() => setShowClaimForm(true)}
+                              className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#185A4D] hover:bg-[#13493E] transition shadow-xs cursor-pointer shrink-0 self-start sm:self-auto flex items-center gap-1.5"
+                            >
+                              <span className="material-symbols-outlined text-base">
+                                receipt_long
+                              </span>
+                              <span>Request Insurance Claim</span>
+                            </button>
+                          </div>
+                        )}
 
                       {/* Claim Preparation & Policy Selection Form */}
                       {showClaimForm && (
@@ -3326,7 +3600,10 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                               Select Health Insurance Policy
                             </h5>
                             <span className="font-bold text-xs text-[#185A4D]">
-                              Claim Amount: {claimEligibility.consultation_fee}
+                              Claim Amount:{" "}
+                              {claimEligibility.total_paid ||
+                                claimEligibility.consultation_fee ||
+                                selectedCompletedApt.fee}
                             </span>
                           </div>
 
@@ -3623,12 +3900,12 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
                                   </div>
                                   <div>
                                     <span className="text-zinc-500 block">
-                                      Consultation Fee (Actual Paid):
+                                      Total Amount Paid:
                                     </span>
                                     <span className="font-bold text-[#185A4D]">
-                                      {claimDossier?.paid_amount ||
-                                        claimEligibility.consultation_fee ||
-                                        selectedCompletedApt.fee}
+                                      {modalTotalFee ||
+                                        claimDossier?.paid_amount ||
+                                        "—"}
                                     </span>
                                   </div>
                                   <div>

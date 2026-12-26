@@ -268,6 +268,10 @@ class ClaimEligibilityResponse(BaseModel):
     appointment_status: str
     consultation_fee: str
     fee_paise: int
+    base_fee_paise: int | None = None
+    platform_fee_paise: int | None = None
+    total_payable_paise: int | None = None
+    total_paid: str | None = None
     currency: str
     payment_status: str
     razorpay_payment_id: str | None = None

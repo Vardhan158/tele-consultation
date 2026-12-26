@@ -9,14 +9,17 @@ import {
   serializeClinicalNote,
 } from "../../lib/clinicalNotes";
 
+import {
+  getAppointmentStatusBadgeClasses,
+  isAppointmentEnded,
+} from "../../lib/appointmentRules";
+import {
+  formatAppointmentStatusLabel,
+  formatPaymentStatusLabel,
+} from "../../lib/formatters";
+
 function formatPaymentLabel(raw) {
-  const p = (raw || "").toLowerCase();
-  if (p === "captured" || p === "success" || p === "paid") return "Paid";
-  if (p === "not_required" || p === "no_payment_required")
-    return "No Payment Required";
-  if (p === "failed") return "Payment Failed";
-  if (p === "refunded") return "Refunded";
-  return "Payment Pending";
+  return formatPaymentStatusLabel(raw);
 }
 
 function formatAptDate(startsAt) {
@@ -251,15 +254,10 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
             const visitType = item.type || "Follow-up Consultation";
             const payLabel = formatPaymentLabel(item.payment_status);
 
-            const startTime = item.starts_at
-              ? new Date(item.starts_at).getTime()
-              : 0;
-            const endTime = item.ends_at
-              ? new Date(item.ends_at).getTime()
-              : startTime
-                ? startTime + 60 * 60000
-                : 0;
-            const isWindowExpired = endTime > 0 && endTime < nowMs;
+            const isWindowExpired = isAppointmentEnded(item, nowMs);
+            const statusLabel = formatAppointmentStatusLabel(item.status, {
+              isSessionEnded: isWindowExpired,
+            });
 
             return (
               <div
@@ -274,8 +272,10 @@ export default function DoctorAppointmentsScreen({ onNavigate }) {
                     <h3 className="font-bold text-sm text-[#162623]">
                       {patientName}
                     </h3>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold uppercase text-[10px]">
-                      {item.status}
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] ${getAppointmentStatusBadgeClasses(item.status, isWindowExpired)}`}
+                    >
+                      {statusLabel}
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 font-bold uppercase text-[10px]">
                       {payLabel}

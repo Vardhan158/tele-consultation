@@ -521,10 +521,8 @@ async def end_consultation(sid: str) -> None:
             {"id": ctx["session_id"]},
             {"$set": {"status": "completed", "ended_at": now_iso}},
         )
-        await db["appointments"].update_one(
-            {"id": ctx["appointment_id"]},
-            {"$set": {"status": "completed"}},
-        )
+        # Ending the signaling session ends the video call only; clinical
+        # completion requires authorized encounter finalization.
         await db["video_session_events"].insert_one({
             "id": f"event-{secrets.token_hex(6)}",
             "tenant_id": ctx["tenant_id"],
