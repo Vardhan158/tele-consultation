@@ -3,6 +3,7 @@
 These routes deliberately do not use the legacy SQL session. Every query carries
 the authenticated tenant (and, where present, clinic) scope explicitly.
 """
+import inspect
 import re
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -255,8 +256,14 @@ async def reports(start: str = "", end: str = "", doctor_id: str = "", principal
     if start or end: match["starts_at"] = {**({"$gte": start} if start else {}), **({"$lte": end} if end else {})}
     collection = mongo_database.database()["appointments"]
     grouped = [{"$group": {"_id": "$status", "count": {"$sum": 1}}}]
-    counts = {row["_id"]: row["count"] async for row in collection.aggregate([{"$match": match}, *grouped])}
-    doctor_utilization = [row async for row in collection.aggregate([{"$match": match}, {"$group": {"_id": "$doctor_id", "appointments": {"$sum": 1}, "completed": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}}}}, {"$sort": {"appointments": -1}}, {"$limit": 50}])]
+    counts_cursor = collection.aggregate([{"$match": match}, *grouped])
+    if inspect.isawaitable(counts_cursor):
+        counts_cursor = await counts_cursor
+    counts = {row["_id"]: row["count"] async for row in counts_cursor}
+    utilization_cursor = collection.aggregate([{"$match": match}, {"$group": {"_id": "$doctor_id", "appointments": {"$sum": 1}, "completed": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}}}}, {"$sort": {"appointments": -1}}, {"$limit": 50}])
+    if inspect.isawaitable(utilization_cursor):
+        utilization_cursor = await utilization_cursor
+    doctor_utilization = [row async for row in utilization_cursor]
     return {"total": sum(counts.values()), "by_status": counts, "doctor_utilization": [_clean(x) for x in doctor_utilization]}
 
 

@@ -652,3 +652,30 @@ async def test_dashboard_kpis_over_1000_appointments_aggregate_pipeline(isolated
     assert len(agg_col.find_queries) == 1
     assert "$or" in agg_col.find_queries[0]
 
+
+class AsyncAggregateFakeCollection(AggregateFakeCollection):
+    """Matches pymongo.AsyncMongoClient where .aggregate() is async def and returns a coroutine."""
+
+    async def aggregate(self, pipeline: list[dict]):
+        return super().aggregate(pipeline)
+
+
+@pytest.mark.asyncio
+async def test_dashboard_kpis_aggregate_coroutine_matches_pymongo_async(isolated_db):
+    """Regression test: dashboard() must await coroutine-returning AsyncCollection.aggregate()."""
+    db = isolated_db
+    agg_col = AsyncAggregateFakeCollection()
+    db.cols["appointments"] = agg_col
+    expected = await _seed_large_appointments(db, "ten-1", "doc-1")
+    assert len(agg_col.docs) == 1265
+
+    res = await dashboard(principal=_doctor_principal())
+    assert res["today"] == expected["today"]
+    assert res["upcoming"] == expected["upcoming"]
+    assert res["completed"] == expected["completed"]
+    assert res["expired_checked_in_count"] == expected["expired_checked_in_count"]
+    assert res["pending_notes"] == expected["pending_notes"]
+    assert len(agg_col.aggregate_calls) == 1
+    assert "$facet" in agg_col.aggregate_calls[0][-1]
+
+

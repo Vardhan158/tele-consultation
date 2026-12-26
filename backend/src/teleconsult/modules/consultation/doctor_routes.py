@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import math
 import re
 import secrets
@@ -229,8 +230,11 @@ async def dashboard(principal: Principal = Depends(require("doctor:appointment:r
                         }
                     },
                 ]
+                agg_cursor = aggregate_fn(pipeline)
+                if inspect.isawaitable(agg_cursor):
+                    agg_cursor = await agg_cursor
                 agg_rows = []
-                async for row in aggregate_fn(pipeline):
+                async for row in agg_cursor:
                     agg_rows.append(row)
                 facet = agg_rows[0] if agg_rows else {}
 
