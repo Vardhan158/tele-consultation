@@ -15,6 +15,7 @@ COLLECTIONS = {
     "clinics": {"bsonType": "object", "required": ["tenant_id"]},
     "doctor_credentials": {"bsonType": "object", "required": ["tenant_id", "doctor_id"]},
     "doctor_availability": {"bsonType": "object", "required": ["tenant_id", "doctor_id", "starts_at"]},
+    "doctor_availability_locks": {"bsonType": "object", "required": ["tenant_id", "doctor_id", "owner", "expires_at"]},
     "appointments": {"bsonType": "object", "required": ["tenant_id", "patient_id", "doctor_id", "starts_at"]},
     "consultation_sessions": {"bsonType": "object", "required": ["tenant_id", "appointment_id"]},
     "consultation_participants": {"bsonType": "object", "required": ["tenant_id", "session_id", "user_id"]},
@@ -73,7 +74,26 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
         ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING)], {}),
         ([("tenant_id", ASCENDING), ("registration_number", ASCENDING)], {}),
     ],
-    "doctor_availability": [([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)], {})],
+    "doctor_availability": [
+        ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)], {}),
+        (
+            [("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)],
+            {
+                "name": "uq_active_doctor_availability_start",
+                "unique": True,
+                "partialFilterExpression": {
+                    "status": {"$in": ["available", "reserved", "booked"]},
+                },
+            },
+        ),
+    ],
+    "doctor_availability_locks": [
+        (
+            [("tenant_id", ASCENDING), ("doctor_id", ASCENDING)],
+            {"name": "uq_doctor_availability_lock", "unique": True},
+        ),
+        ([("expires_at", ASCENDING)], {"name": "idx_doctor_availability_lock_expiry"}),
+    ],
     "appointments": [
         ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("starts_at", ASCENDING)], {}),
         ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("starts_at", ASCENDING)], {}),

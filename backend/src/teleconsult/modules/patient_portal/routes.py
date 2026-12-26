@@ -347,14 +347,19 @@ async def public_doctor_availability(
         }).sort("starts_at", 1)
         clinic_timezone = timezone_name
         now_utc = datetime.now(UTC)
-        active_appointments = await db["appointments"].find({
+        active_appointments: list[tuple[datetime, datetime]] = []
+        async for item in db["appointments"].find({
             "tenant_id": str(tenant_id), "doctor_id": str(doctor_id), "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
-        }).to_list(500)
+        }):
+            if item.get("starts_at") and item.get("ends_at"):
+                active_appointments.append((_parse_datetime(item.get("starts_at")), _parse_datetime(item.get("ends_at"))))
         result = []
         async for document in documents:
+            if document.get("booked") is True or document.get("is_booked") is True:
+                continue
             start = _parse_datetime(document["starts_at"])
             end = _parse_datetime(document["ends_at"])
-            occupied = any(_parse_datetime(item.get("starts_at")) < end and _parse_datetime(item.get("ends_at")) > start for item in active_appointments)
+            occupied = any(a_start < end and a_end > start for a_start, a_end in active_appointments)
             if end <= now_utc or occupied:
                 continue
             result.append(AvailabilityResponse(id=str(document["id"]), doctor_id=UUID(document["doctor_id"]), starts_at=start, ends_at=end, timezone=clinic_timezone))
@@ -1781,7 +1786,12 @@ async def doctor_availability(
         documents = db["doctor_availability"].find({
             "tenant_id": str(principal.tenant_id), "doctor_id": str(doctor_id), "status": "available",
         }).sort("starts_at", 1)
-        active_appointments = await db["appointments"].find({"tenant_id": str(principal.tenant_id), "doctor_id": str(doctor_id), "status": {"$in": list(ACTIVE_BOOKING_STATUSES)}}).to_list(500)
+        active_appointments: list[tuple[datetime, datetime]] = []
+        async for item in db["appointments"].find({
+            "tenant_id": str(principal.tenant_id), "doctor_id": str(doctor_id), "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
+        }):
+            if item.get("starts_at") and item.get("ends_at"):
+                active_appointments.append((_parse_datetime(item.get("starts_at")), _parse_datetime(item.get("ends_at"))))
         now_utc = datetime.now(UTC)
         result = []
         async for document in documents:
@@ -1791,7 +1801,7 @@ async def doctor_availability(
             end = _parse_datetime(document["ends_at"], default_tz=clinic_zone)
             if blocked_date_set and start.astimezone(clinic_zone).date().isoformat() in blocked_date_set:
                 continue
-            occupied = any(_parse_datetime(item.get("starts_at")) < end and _parse_datetime(item.get("ends_at")) > start for item in active_appointments)
+            occupied = any(a_start < end and a_end > start for a_start, a_end in active_appointments)
             if end <= now_utc or occupied:
                 continue
             result.append(AvailabilityResponse(
@@ -1867,24 +1877,26 @@ async def book_appointment(
         slot_end = starts_utc + timedelta(minutes=payload.duration_minutes)
         if starts_utc <= now_utc or slot_end <= now_utc:
             raise HTTPException(status_code=409, detail="Selected appointment slot has expired")
-        active_apts = await db["appointments"].find({
+        occupied = False
+        async for item in db["appointments"].find({
             "tenant_id": principal.tenant_id,
             "doctor_id": str(payload.doctor_id),
             "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
-        }).to_list(500)
-        occupied = any(
-            _parse_datetime(item.get("starts_at")) < slot_end and _parse_datetime(item.get("ends_at")) > starts_utc
-            for item in active_apts
-        )
+        }):
+            if item.get("starts_at") and item.get("ends_at"):
+                if _parse_datetime(item.get("starts_at")) < slot_end and _parse_datetime(item.get("ends_at")) > starts_utc:
+                    occupied = True
+                    break
         if occupied:
             raise HTTPException(status_code=409, detail="Doctor is not available for this time")
-        candidate_slots = await db["doctor_availability"].find({
+        matched_slot_id = None
+        async for cand in db["doctor_availability"].find({
             "tenant_id": principal.tenant_id,
             "doctor_id": str(payload.doctor_id),
             "status": "available",
-        }).to_list(1000)
-        matched_slot_id = None
-        for cand in candidate_slots:
+            "starts_at": {"$lt": (slot_end + timedelta(hours=15)).isoformat()},
+            "ends_at": {"$gt": (starts_utc - timedelta(hours=15)).isoformat()},
+        }):
             if cand.get("booked") is True or cand.get("is_booked") is True:
                 continue
             try:
@@ -1933,10 +1945,23 @@ async def book_appointment(
             from pymongo.errors import DuplicateKeyError
             if isinstance(exc, DuplicateKeyError):
                 if slot and slot.get("id"):
-                    await db["doctor_availability"].update_one(
-                        {"tenant_id": principal.tenant_id, "id": slot.get("id")},
-                        {"$set": {"status": "available", "booked": False}},
-                    )
+                    existing_active = await db["appointments"].find_one({
+                        "tenant_id": principal.tenant_id,
+                        "doctor_id": str(payload.doctor_id),
+                        "slot_id": str(slot.get("id")),
+                        "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
+                    })
+                    if existing_active is None:
+                        await db["doctor_availability"].update_one(
+                            {
+                                "tenant_id": principal.tenant_id,
+                                "doctor_id": str(payload.doctor_id),
+                                "id": slot.get("id"),
+                                "status": "reserved",
+                                "booked": True,
+                            },
+                            {"$set": {"status": "available", "booked": False}},
+                        )
                 if effective_idempotency_key:
                     existing = await db["appointments"].find_one({
                         "tenant_id": principal.tenant_id,

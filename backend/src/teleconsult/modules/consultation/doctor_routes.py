@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import math
+import re
 import secrets
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Any
 from uuid import UUID, uuid4
+from weakref import WeakKeyDictionary
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
@@ -445,46 +451,440 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
         ) from exc
 
 
+_AVAILABILITY_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Lock]] = WeakKeyDictionary()
+_ACTIVE_AVAILABILITY_STATUSES = ["available", "reserved", "booked"]
+_ACTIVE_APPOINTMENT_STATUSES = ["requested", "pending_payment", "confirmed", "checked_in", "in_progress", "rescheduled"]
+_DEFAULT_ALLOWED_DURATIONS = [15, 30, 45, 60]
+_DEFAULT_MAX_RECURRING_DAYS = 112  # 16 weeks
+
+
+def _get_availability_lock(tenant_id: str, doctor_id: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    loop_locks = _AVAILABILITY_LOCKS.setdefault(loop, {})
+    key = (str(tenant_id), str(doctor_id))
+    lock = loop_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        loop_locks[key] = lock
+    return lock
+
+
+@asynccontextmanager
+async def _acquire_doctor_availability_lock(
+    db: Any,
+    tenant_id: str,
+    doctor_id: str,
+    *,
+    lease_seconds: float = 30.0,
+    timeout_seconds: float = 15.0,
+):
+    """Serialize availability mutations per doctor across both coroutines and backend processes.
+
+    Uses an in-process asyncio.Lock plus a durable MongoDB lease document in
+    `doctor_availability_locks` (unique `_id = "{tenant_id}:{doctor_id}"`) when backed
+    by Motor/PyMongo. Owner-checked release guarantees a stalled worker can never release
+    another worker's lease.
+    """
+    local_lock = _get_availability_lock(tenant_id, doctor_id)
+    async with local_lock:
+        if not _is_motor_collection(db["doctor_availability"]):
+            yield
+            return
+
+        lock_col = db["doctor_availability_locks"]
+        lock_id = f"{tenant_id}:{doctor_id}"
+        owner = str(uuid4())
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        acquired = False
+
+        while True:
+            now_dt = datetime.now(UTC)
+            expires_at = now_dt + timedelta(seconds=lease_seconds)
+            try:
+                await lock_col.insert_one({
+                    "_id": lock_id,
+                    "tenant_id": str(tenant_id),
+                    "doctor_id": str(doctor_id),
+                    "owner": owner,
+                    "acquired_at": now_dt,
+                    "expires_at": expires_at,
+                })
+                acquired = True
+                break
+            except DuplicateKeyError:
+                stolen = await lock_col.find_one_and_update(
+                    {"_id": lock_id, "expires_at": {"$lte": now_dt}},
+                    {"$set": {"owner": owner, "acquired_at": now_dt, "expires_at": expires_at}},
+                )
+                if stolen is not None:
+                    acquired = True
+                    break
+
+            if loop.time() >= deadline:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Another availability update is currently in progress. Please retry.",
+                )
+            await asyncio.sleep(0.015 + (secrets.randbelow(31) / 1000.0))
+
+        try:
+            yield
+        finally:
+            if acquired:
+                try:
+                    await lock_col.delete_one({"_id": lock_id, "owner": owner})
+                except Exception:
+                    pass
+
+
+async def _safe_rollback_unbooked_slot(
+    db: Any,
+    tenant_id: str,
+    doctor_id: str,
+    slot_id: str,
+) -> bool:
+    """Delete a newly inserted slot ONLY if it is still unbooked/available.
+
+    Returns True if rolled back, False if the slot was already booked, reserved,
+    or otherwise modified (in which case it must NEVER be deleted or invalidated).
+    """
+    col = db["doctor_availability"]
+    if not hasattr(col, "delete_one"):
+        return False
+    res = await col.delete_one({
+        "tenant_id": str(tenant_id),
+        "doctor_id": str(doctor_id),
+        "id": str(slot_id),
+        "status": "available",
+        "booked": {"$ne": True},
+        "is_booked": {"$ne": True},
+    })
+    return bool(getattr(res, "deleted_count", 0) == 1)
+
+
+def _resolve_doctor_timezone_name(doctor_doc: dict | None, clinic_settings: dict | None) -> str:
+    return (
+        (doctor_doc or {}).get("timezone")
+        or (clinic_settings or {}).get("timezone")
+        or DEFAULT_CLINIC_TIMEZONE
+    )
+
+
+def _resolve_duration_rules(clinic_settings: dict | None, doctor_doc: dict | None = None) -> tuple[list[int], int]:
+    raw_allowed = (
+        (doctor_doc or {}).get("allowed_slot_durations")
+        or (clinic_settings or {}).get("allowed_slot_durations")
+    )
+    allowed: list[int] = []
+    if isinstance(raw_allowed, list):
+        for val in raw_allowed:
+            try:
+                ival = int(val)
+                if 5 <= ival <= 240 and ival not in allowed:
+                    allowed.append(ival)
+            except (TypeError, ValueError):
+                continue
+    if not allowed:
+        allowed = list(_DEFAULT_ALLOWED_DURATIONS)
+    allowed.sort()
+
+    raw_default = (
+        (doctor_doc or {}).get("default_slot_duration_minutes")
+        or (clinic_settings or {}).get("slot_duration_minutes")
+        or (clinic_settings or {}).get("default_slot_duration_minutes")
+    )
+    try:
+        default_dur = int(raw_default) if raw_default is not None else 30
+    except (TypeError, ValueError):
+        default_dur = 30
+    if default_dur not in allowed:
+        default_dur = 30 if 30 in allowed else allowed[0]
+    return allowed, default_dur
+
+
+def _validate_slot_duration(starts_utc: datetime, ends_utc: datetime, allowed_durations: list[int]) -> int:
+    total_seconds = (ends_utc - starts_utc).total_seconds()
+    if total_seconds <= 0:
+        raise HTTPException(status_code=422, detail="Slot end must be after slot start")
+    if total_seconds % 60 != 0:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Slot duration must be a whole number of minutes ({', '.join(str(d) for d in allowed_durations)} min).",
+        )
+    duration_minutes = int(total_seconds // 60)
+    if duration_minutes not in allowed_durations:
+        allowed_label = ", ".join(f"{d}" for d in allowed_durations)
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid slot duration ({duration_minutes} min). Allowed durations: {allowed_label} minutes.",
+        )
+    return duration_minutes
+
+
+def _is_motor_collection(collection: Any) -> bool:
+    return type(collection).__module__.startswith(("motor", "pymongo"))
+
+
+async def _fetch_active_slots_in_window(
+    db: Any,
+    tenant_id: str,
+    doctor_id: str,
+    window_start_utc: datetime,
+    window_end_utc: datetime,
+    *,
+    exclude_id: str | None = None,
+) -> list[tuple[str, datetime, datetime, dict[str, Any]]]:
+    """Fetch all active doctor_availability records overlapping the UTC window without any row cap.
+
+    Uses a ±15h padded ISO string range query (covers all UTC offsets -12:00..+14:00)
+    and, on real MongoDB, also checks BSON Date fields so mixed legacy formats cannot slip through.
+    """
+    padded_start = (window_start_utc - timedelta(hours=15)).isoformat()
+    padded_end = (window_end_utc + timedelta(hours=15)).isoformat()
+    col = db["doctor_availability"]
+
+    base_query: dict[str, Any] = {
+        "tenant_id": str(tenant_id),
+        "doctor_id": str(doctor_id),
+        "status": {"$in": _ACTIVE_AVAILABILITY_STATUSES},
+        "starts_at": {"$lt": padded_end},
+        "ends_at": {"$gt": padded_start},
+    }
+
+    seen_ids: set[str] = set()
+    records: list[tuple[str, datetime, datetime, dict[str, Any]]] = []
+
+    async def _consume(cursor: Any) -> None:
+        async for doc in cursor:
+            doc_id = str(doc.get("id", doc.get("_id", "")))
+            if exclude_id is not None and doc_id == str(exclude_id):
+                continue
+            if doc_id in seen_ids:
+                continue
+            raw_start = doc.get("starts_at")
+            raw_end = doc.get("ends_at")
+            if not raw_start or not raw_end:
+                continue
+            try:
+                s_utc = to_utc_datetime(raw_start, default_tz=UTC)
+                e_utc = to_utc_datetime(raw_end, default_tz=UTC)
+            except (ValueError, TypeError):
+                continue
+            if s_utc < window_end_utc and e_utc > window_start_utc:
+                seen_ids.add(doc_id)
+                records.append((doc_id, s_utc, e_utc, doc))
+
+    await _consume(col.find(base_query))
+
+    if _is_motor_collection(col):
+        await _consume(col.find({
+            "tenant_id": str(tenant_id),
+            "doctor_id": str(doctor_id),
+            "status": {"$in": _ACTIVE_AVAILABILITY_STATUSES},
+            "starts_at": {"$type": "date", "$lt": window_end_utc},
+            "ends_at": {"$type": "date", "$gt": window_start_utc},
+        }))
+
+    return records
+
+
+async def _fetch_active_appointments_in_window(
+    db: Any,
+    tenant_id: str,
+    doctor_id: str,
+    window_start_utc: datetime | None = None,
+    window_end_utc: datetime | None = None,
+) -> list[tuple[str, datetime, datetime, dict[str, Any]]]:
+    """Fetch active appointments for the doctor without an artificial row cap."""
+    col = db["appointments"]
+    query: dict[str, Any] = {
+        "tenant_id": str(tenant_id),
+        "doctor_id": str(doctor_id),
+        "status": {"$in": _ACTIVE_APPOINTMENT_STATUSES},
+    }
+    if window_start_utc is not None and window_end_utc is not None:
+        query["starts_at"] = {"$lt": (window_end_utc + timedelta(hours=15)).isoformat()}
+        query["ends_at"] = {"$gt": (window_start_utc - timedelta(hours=15)).isoformat()}
+
+    seen_ids: set[str] = set()
+    records: list[tuple[str, datetime, datetime, dict[str, Any]]] = []
+
+    async def _consume(cursor: Any) -> None:
+        async for doc in cursor:
+            doc_id = str(doc.get("id", doc.get("_id", "")))
+            if doc_id in seen_ids:
+                continue
+            raw_start = doc.get("starts_at")
+            raw_end = doc.get("ends_at")
+            if not raw_start or not raw_end:
+                continue
+            try:
+                s_utc = to_utc_datetime(raw_start, default_tz=UTC)
+                e_utc = to_utc_datetime(raw_end, default_tz=UTC)
+            except (ValueError, TypeError):
+                continue
+            if window_start_utc is not None and window_end_utc is not None:
+                if not (s_utc < window_end_utc and e_utc > window_start_utc):
+                    continue
+            seen_ids.add(doc_id)
+            records.append((doc_id, s_utc, e_utc, doc))
+
+    await _consume(col.find(query))
+
+    if window_start_utc is not None and window_end_utc is not None and _is_motor_collection(col):
+        await _consume(col.find({
+            "tenant_id": str(tenant_id),
+            "doctor_id": str(doctor_id),
+            "status": {"$in": _ACTIVE_APPOINTMENT_STATUSES},
+            "starts_at": {"$type": "date", "$lt": window_end_utc},
+            "ends_at": {"$type": "date", "$gt": window_start_utc},
+        }))
+
+    return records
+
+
+def _parse_hhmm(raw: str, field_label: str) -> int:
+    match = re.fullmatch(r"(\d{2}):(\d{2})", (raw or "").strip())
+    if not match:
+        raise HTTPException(status_code=422, detail=f"{field_label} must be in HH:MM format")
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise HTTPException(status_code=422, detail=f"{field_label} is not a valid time of day")
+    return hour * 60 + minute
+
+
+def _parse_iso_date(raw: str, field_label: str) -> date:
+    try:
+        return date.fromisoformat((raw or "").strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{field_label} must be in YYYY-MM-DD format") from exc
+
+
 @router.get("/availability")
 async def doctor_availability(
     principal: Principal = Depends(require("doctor:availability:read")),
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 10,
+    include_meta: Annotated[bool, Query()] = False,
 ):
     if get_settings().mongodb_enabled and mongo_database.enabled:
         db = mongo_database.database()
         doctor_doc = await _require_approved_doctor(db, principal)
 
+        tenant_id = str(principal.tenant_id)
         doctor_id = str(doctor_doc.get("id"))
-        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
+        clinic_timezone = _resolve_doctor_timezone_name(doctor_doc, clinic_settings)
+        allowed_durations, default_duration = _resolve_duration_rules(clinic_settings, doctor_doc)
         now_utc = datetime.now(UTC)
-        active_appointments = await db["appointments"].find({"tenant_id": str(principal.tenant_id), "doctor_id": doctor_id, "status": {"$in": ["requested", "pending_payment", "confirmed", "checked_in", "in_progress", "rescheduled"]}}).to_list(500)
+
+        active_appointments = await _fetch_active_appointments_in_window(db, tenant_id, doctor_id)
 
         cursor = db["doctor_availability"].find({
-            "tenant_id": str(principal.tenant_id),
+            "tenant_id": tenant_id,
             "doctor_id": doctor_id,
             "status": {"$ne": "deleted"},
         }).sort("starts_at", 1)
 
-        slots = []
+        all_slots: list[dict[str, Any]] = []
+        counts = {"all": 0, "available": 0, "booked": 0, "expired": 0, "blocked": 0}
         async for doc in cursor:
-            starts_at = to_utc_datetime(doc.get("starts_at"), default_tz=UTC)
-            ends_at = to_utc_datetime(doc.get("ends_at"), default_tz=UTC)
-            occupied = bool(doc.get("booked")) or any(
-                to_utc_datetime(item.get("starts_at"), default_tz=UTC) < ends_at
-                and to_utc_datetime(item.get("ends_at"), default_tz=UTC) > starts_at
-                for item in active_appointments
-                if item.get("starts_at") and item.get("ends_at")
+            raw_start = doc.get("starts_at")
+            raw_end = doc.get("ends_at")
+            if not raw_start or not raw_end:
+                continue
+            try:
+                starts_at = to_utc_datetime(raw_start, default_tz=UTC)
+                ends_at = to_utc_datetime(raw_end, default_tz=UTC)
+            except (ValueError, TypeError):
+                continue
+
+            doc_status = str(doc.get("status") or "available").strip().lower()
+            occupied = bool(doc.get("booked")) or bool(doc.get("is_booked")) or any(
+                a_start < ends_at and a_end > starts_at
+                for _, a_start, a_end, _ in active_appointments
             )
-            status_value = "expired" if ends_at <= now_utc else "booked" if occupied or doc.get("status") in {"reserved", "booked"} else "available"
-            slots.append({
+            if ends_at <= now_utc:
+                status_value = "expired"
+            elif occupied or doc_status in {"reserved", "booked"}:
+                status_value = "booked"
+            elif doc_status == "blocked":
+                status_value = "blocked"
+            else:
+                status_value = "available"
+
+            duration_minutes = max(0, int(round((ends_at - starts_at).total_seconds() / 60)))
+            counts["all"] += 1
+            counts[status_value] = counts.get(status_value, 0) + 1
+
+            all_slots.append({
                 "id": str(doc.get("id", doc.get("_id"))),
                 "doctor_id": doc.get("doctor_id"),
                 "starts_at": starts_at.isoformat(),
                 "ends_at": ends_at.isoformat(),
                 "status": status_value,
+                "booked": status_value == "booked",
+                "duration_minutes": duration_minutes,
                 "timezone": clinic_timezone,
+                "_sort_ts": starts_at.timestamp(),
             })
-        return slots
+
+        norm_filter = str(status_filter or "all").strip().lower()
+        if norm_filter not in {"all", "available", "booked", "expired", "blocked"}:
+            norm_filter = "all"
+
+        if norm_filter == "all":
+            upcoming = [s for s in all_slots if s["status"] != "expired"]
+            expired = [s for s in all_slots if s["status"] == "expired"]
+            upcoming.sort(key=lambda s: s["_sort_ts"])
+            expired.sort(key=lambda s: s["_sort_ts"], reverse=True)
+            filtered = upcoming + expired
+        elif norm_filter == "expired":
+            filtered = [s for s in all_slots if s["status"] == "expired"]
+            filtered.sort(key=lambda s: s["_sort_ts"], reverse=True)
+        else:
+            filtered = [s for s in all_slots if s["status"] == norm_filter]
+            filtered.sort(key=lambda s: s["_sort_ts"])
+
+        for s in filtered:
+            s.pop("_sort_ts", None)
+
+        if not include_meta:
+            return filtered
+
+        total = len(filtered)
+        total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+        safe_page = min(page, total_pages)
+        start_idx = (safe_page - 1) * page_size
+        page_items = filtered[start_idx : start_idx + page_size]
+
+        return {
+            "items": page_items,
+            "total": total,
+            "page": safe_page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "counts": counts,
+            "timezone": clinic_timezone,
+            "allowed_durations": allowed_durations,
+            "default_duration_minutes": default_duration,
+        }
+
+    if include_meta:
+        return {
+            "items": [],
+            "total": 0,
+            "page": 1,
+            "page_size": page_size,
+            "total_pages": 1,
+            "counts": {"all": 0, "available": 0, "booked": 0, "expired": 0, "blocked": 0},
+            "timezone": DEFAULT_CLINIC_TIMEZONE,
+            "allowed_durations": list(_DEFAULT_ALLOWED_DURATIONS),
+            "default_duration_minutes": 30,
+        }
     return []
 
 
@@ -500,49 +900,100 @@ async def create_availability(
         db = mongo_database.database()
         doctor_doc = await _require_approved_doctor(db, principal)
 
+        tenant_id = str(principal.tenant_id)
         doctor_id = str(doctor_doc.get("id"))
-        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
+        clinic_timezone = _resolve_doctor_timezone_name(doctor_doc, clinic_settings)
         clinic_zone = get_safe_timezone(clinic_timezone)
+        allowed_durations, _ = _resolve_duration_rules(clinic_settings, doctor_doc)
 
         starts_utc = to_utc_datetime(payload.starts_at, default_tz=clinic_zone)
         ends_utc = to_utc_datetime(payload.ends_at, default_tz=clinic_zone)
+        now_utc = datetime.now(UTC)
+
+        if ends_utc <= starts_utc:
+            raise HTTPException(status_code=422, detail="Slot end must be after slot start")
+        if starts_utc <= now_utc:
+            raise HTTPException(status_code=422, detail="Slot start time cannot be in the past")
+        duration_minutes = _validate_slot_duration(starts_utc, ends_utc, allowed_durations)
+
         starts_iso = starts_utc.isoformat()
         ends_iso = ends_utc.isoformat()
 
-        # Check for overlapping or duplicate slots in MongoDB using UTC datetimes
-        existing_slots = await db["doctor_availability"].find({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-            "status": {"$in": ["available", "reserved", "booked"]},
-        }).to_list(1000)
-        conflict = any(
-            to_utc_datetime(item.get("starts_at"), default_tz=UTC) < ends_utc
-            and to_utc_datetime(item.get("ends_at"), default_tz=UTC) > starts_utc
-            for item in existing_slots
-            if item.get("starts_at") and item.get("ends_at")
-        )
-        if conflict:
-            raise HTTPException(status_code=409, detail="Availability overlaps an existing slot")
+        async with _acquire_doctor_availability_lock(db, tenant_id, doctor_id):
+            overlapping_slots = await _fetch_active_slots_in_window(
+                db, tenant_id, doctor_id, starts_utc, ends_utc
+            )
+            if overlapping_slots:
+                exact_dup = any(s_utc == starts_utc and e_utc == ends_utc for _, s_utc, e_utc, _ in overlapping_slots)
+                raise HTTPException(
+                    status_code=409,
+                    detail="An identical availability slot already exists" if exact_dup else "Availability overlaps an existing slot",
+                )
 
-        slot_id = str(uuid4())
-        slot_doc = {
-            "id": slot_id,
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-            "starts_at": starts_iso,
-            "ends_at": ends_iso,
-            "status": "available",
-            "created_at": datetime.now(UTC).isoformat(),
-        }
-        await db["doctor_availability"].insert_one(slot_doc)
+            overlapping_apts = await _fetch_active_appointments_in_window(
+                db, tenant_id, doctor_id, starts_utc, ends_utc
+            )
+            if overlapping_apts:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Availability overlaps an existing booked appointment",
+                )
+
+            slot_id = str(uuid4())
+            created_at_iso = datetime.now(UTC).isoformat()
+            slot_doc = {
+                "id": slot_id,
+                "tenant_id": tenant_id,
+                "doctor_id": doctor_id,
+                "starts_at": starts_iso,
+                "ends_at": ends_iso,
+                "duration_minutes": duration_minutes,
+                "status": "available",
+                "booked": False,
+                "created_at": created_at_iso,
+            }
+            try:
+                await db["doctor_availability"].insert_one(slot_doc)
+            except DuplicateKeyError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail="An identical availability slot already exists",
+                ) from exc
+
+            # Defense-in-depth post-insert verification: only the strictly losing
+            # writer rolls back, and NEVER deletes a slot that is already booked/reserved.
+            post_check = await _fetch_active_slots_in_window(
+                db, tenant_id, doctor_id, starts_utc, ends_utc, exclude_id=slot_id
+            )
+            if post_check:
+                my_key = (created_at_iso, slot_id)
+                other_booked = any(
+                    bool(doc.get("booked"))
+                    or bool(doc.get("is_booked"))
+                    or str(doc.get("status") or "").lower() in {"booked", "reserved"}
+                    for _, _, _, doc in post_check
+                )
+                lost_race = other_booked or any(
+                    (str(doc.get("created_at") or ""), other_id) < my_key
+                    for other_id, _, _, doc in post_check
+                )
+                if lost_race:
+                    rolled_back = await _safe_rollback_unbooked_slot(db, tenant_id, doctor_id, slot_id)
+                    if rolled_back:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Availability overlaps an existing slot",
+                        )
 
         return {
             "id": slot_id,
             "doctor_id": doctor_id,
             "starts_at": starts_iso,
             "ends_at": ends_iso,
+            "duration_minutes": duration_minutes,
             "status": "available",
+            "booked": False,
             "timezone": clinic_timezone,
         }
     return {}
@@ -557,48 +1008,65 @@ async def delete_availability(
         db = mongo_database.database()
         doctor_doc = await _require_approved_doctor(db, principal)
 
+        tenant_id = str(principal.tenant_id)
         doctor_id = str(doctor_doc.get("id"))
-        slot = await db["doctor_availability"].find_one({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-            "id": slot_id,
-        })
-        if slot is None:
-            raise HTTPException(status_code=404, detail="Availability slot not found")
+        async with _acquire_doctor_availability_lock(db, tenant_id, doctor_id):
+            slot = await db["doctor_availability"].find_one({
+                "tenant_id": tenant_id,
+                "doctor_id": doctor_id,
+                "id": slot_id,
+            })
+            if slot is None:
+                raise HTTPException(status_code=404, detail="Availability slot not found")
 
-        # Protect booked / reserved availability slots against deletion
-        if slot.get("booked") is True or str(slot.get("status", "")).lower() in {"booked", "reserved"}:
-            raise HTTPException(status_code=409, detail="Cannot delete an availability slot that is already booked or reserved")
+            # Protect booked / reserved availability slots against deletion
+            if slot.get("booked") is True or slot.get("is_booked") is True or str(slot.get("status", "")).lower() in {"booked", "reserved"}:
+                raise HTTPException(status_code=409, detail="Cannot delete an availability slot that is already booked or reserved")
 
-        active_statuses = ["requested", "pending_payment", "confirmed", "checked_in", "in_progress", "rescheduled"]
-        slot_start_utc = to_utc_datetime(slot["starts_at"], default_tz=UTC) if slot.get("starts_at") else None
-        active_apts = await db["appointments"].find({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-            "status": {"$in": active_statuses},
-        }).to_list(500)
-        active_apt = next(
-            (
-                item for item in active_apts
-                if item.get("slot_id") == slot_id
-                or (
-                    slot_start_utc is not None
-                    and item.get("starts_at")
-                    and abs((to_utc_datetime(item["starts_at"], default_tz=UTC) - slot_start_utc).total_seconds()) < 1
+            now_utc = datetime.now(UTC)
+            slot_start_utc = to_utc_datetime(slot["starts_at"], default_tz=UTC) if slot.get("starts_at") else None
+            slot_end_utc = to_utc_datetime(slot["ends_at"], default_tz=UTC) if slot.get("ends_at") else None
+            if slot_end_utc is not None and slot_end_utc <= now_utc:
+                raise HTTPException(status_code=409, detail="Cannot delete an expired historical availability slot")
+
+            active_apts = await _fetch_active_appointments_in_window(db, tenant_id, doctor_id)
+            active_apt = next(
+                (
+                    doc for _, a_start, a_end, doc in active_apts
+                    if doc.get("slot_id") == slot_id
+                    or (
+                        slot_start_utc is not None
+                        and slot_end_utc is not None
+                        and a_start < slot_end_utc
+                        and a_end > slot_start_utc
+                    )
+                ),
+                None,
+            )
+            if active_apt:
+                raise HTTPException(status_code=409, detail="Cannot delete an availability slot with an active appointment")
+
+            # Atomic conditional delete prevents TOCTOU race with concurrent book_appointment()
+            result = await db["doctor_availability"].delete_one({
+                "tenant_id": tenant_id,
+                "doctor_id": doctor_id,
+                "id": slot_id,
+                "status": "available",
+                "booked": {"$ne": True},
+                "is_booked": {"$ne": True},
+            })
+            if result.deleted_count == 0:
+                current = await db["doctor_availability"].find_one({
+                    "tenant_id": tenant_id,
+                    "doctor_id": doctor_id,
+                    "id": slot_id,
+                })
+                if current is None:
+                    raise HTTPException(status_code=404, detail="Availability slot not found")
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot delete an availability slot that is already booked or reserved",
                 )
-            ),
-            None,
-        )
-        if active_apt:
-            raise HTTPException(status_code=409, detail="Cannot delete an availability slot with an active appointment")
-
-        result = await db["doctor_availability"].delete_one({
-            "tenant_id": str(principal.tenant_id),
-            "doctor_id": doctor_id,
-            "id": slot_id,
-        })
-        if result.deleted_count == 0:
-            raise HTTPException(status_code=404, detail="Availability slot not found")
         return {"status": "deleted", "slot_id": slot_id}
     return {}
 
@@ -1198,6 +1666,209 @@ class RecurringAvailabilityPayload(BaseModel):
     end_time: str  # "HH:MM" e.g. "17:00"
     slot_duration_minutes: int = 30
     weeks_ahead: int = 4
+    start_date: str | None = None  # "YYYY-MM-DD" in doctor's timezone
+    end_date: str | None = None  # "YYYY-MM-DD" inclusive in doctor's timezone
+    dry_run: bool = False
+
+
+async def _plan_recurring_slots(
+    db: Any,
+    tenant_id: str,
+    doctor_doc: dict[str, Any],
+    payload: RecurringAvailabilityPayload,
+) -> dict[str, Any]:
+    doctor_id = str(doctor_doc["id"])
+
+    if not payload.days_of_week:
+        raise HTTPException(status_code=422, detail="Please select at least one day of the week")
+    invalid_days = [d for d in payload.days_of_week if not isinstance(d, int) or isinstance(d, bool) or d < 0 or d > 6]
+    if invalid_days:
+        raise HTTPException(status_code=422, detail="days_of_week values must be integers from 0 (Monday) to 6 (Sunday)")
+    unique_days = set(payload.days_of_week)
+
+    start_minute = _parse_hhmm(payload.start_time, "Start time")
+    end_minute = _parse_hhmm(payload.end_time, "End time")
+    if start_minute == end_minute:
+        raise HTTPException(status_code=422, detail="End time must be after start time")
+    is_overnight = end_minute < start_minute
+
+    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
+    clinic_timezone = _resolve_doctor_timezone_name(doctor_doc, clinic_settings)
+    clinic_zone = get_safe_timezone(clinic_timezone)
+    allowed_durations, _ = _resolve_duration_rules(clinic_settings, doctor_doc)
+
+    if payload.slot_duration_minutes not in allowed_durations:
+        allowed_label = ", ".join(str(d) for d in allowed_durations)
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid slot duration ({payload.slot_duration_minutes} min). Allowed durations: {allowed_label} minutes.",
+        )
+
+    total_shift_minutes = (24 * 60 + end_minute - start_minute) if is_overnight else (end_minute - start_minute)
+    if total_shift_minutes < payload.slot_duration_minutes:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Shift window ({total_shift_minutes} min) is shorter than the selected slot duration ({payload.slot_duration_minutes} min).",
+        )
+
+    now_utc = datetime.now(UTC)
+    now_local = now_utc.astimezone(clinic_zone)
+    today = now_local.date()
+
+    if payload.start_date is not None or payload.end_date is not None:
+        start_d = _parse_iso_date(payload.start_date, "Start date") if payload.start_date else today
+        if payload.end_date:
+            end_d = _parse_iso_date(payload.end_date, "End date")
+        else:
+            if not (1 <= payload.weeks_ahead <= 16):
+                raise HTTPException(status_code=422, detail="weeks_ahead must be between 1 and 16")
+            end_d = start_d + timedelta(days=payload.weeks_ahead * 7 - 1)
+        if end_d < start_d:
+            raise HTTPException(status_code=422, detail="End date must be on or after start date")
+        if end_d < today:
+            raise HTTPException(status_code=422, detail="End date cannot be in the past")
+        span_days = (end_d - start_d).days + 1
+        if span_days > _DEFAULT_MAX_RECURRING_DAYS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Recurring shift range cannot exceed {_DEFAULT_MAX_RECURRING_DAYS} days (16 weeks)",
+            )
+    else:
+        if not (1 <= payload.weeks_ahead <= 16):
+            raise HTTPException(status_code=422, detail="weeks_ahead must be between 1 and 16")
+        start_d = today
+        end_d = today + timedelta(days=payload.weeks_ahead * 7 - 1)
+        span_days = (end_d - start_d).days + 1
+
+    # Generate candidate future slots with timezone/DST safety
+    candidates: list[tuple[datetime, datetime]] = []
+    skipped_past_count = 0
+    seen_candidate_starts: set[datetime] = set()
+
+    for day_offset in range(span_days):
+        target_date = start_d + timedelta(days=day_offset)
+        if target_date.weekday() not in unique_days:
+            continue
+        total_end_minute = (24 * 60 + end_minute) if is_overnight else end_minute
+        current_m = start_minute
+        while current_m + payload.slot_duration_minutes <= total_end_minute:
+            d = target_date
+            m = current_m
+            if m >= 24 * 60:
+                d = target_date + timedelta(days=1)
+                m -= 24 * 60
+            hour, minute = m // 60, m % 60
+            slot_start_local = datetime(d.year, d.month, d.day, hour, minute, tzinfo=clinic_zone)
+            slot_start_utc = slot_start_local.astimezone(UTC)
+            # Detect DST spring-forward non-existent local wall time
+            round_trip = slot_start_utc.astimezone(clinic_zone)
+            if (round_trip.year, round_trip.month, round_trip.day, round_trip.hour, round_trip.minute) != (d.year, d.month, d.day, hour, minute):
+                current_m += payload.slot_duration_minutes
+                continue
+
+            slot_end_utc = slot_start_utc + timedelta(minutes=payload.slot_duration_minutes)
+            if slot_start_utc <= now_utc:
+                skipped_past_count += 1
+            elif slot_start_utc not in seen_candidate_starts:
+                seen_candidate_starts.add(slot_start_utc)
+                candidates.append((slot_start_utc, slot_end_utc))
+            current_m += payload.slot_duration_minutes
+
+    if not candidates:
+        return {
+            "timezone": clinic_timezone,
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+            "slot_duration_minutes": payload.slot_duration_minutes,
+            "total_candidates": 0,
+            "creatable": [],
+            "conflicting_slots": [],
+            "skipped_past_count": skipped_past_count,
+        }
+
+    window_start = min(s for s, _ in candidates)
+    window_end = max(e for _, e in candidates)
+
+    existing_slots = await _fetch_active_slots_in_window(db, tenant_id, doctor_id, window_start, window_end)
+    active_appointments = await _fetch_active_appointments_in_window(db, tenant_id, doctor_id, window_start, window_end)
+
+    creatable: list[tuple[datetime, datetime]] = []
+    conflicting_slots: list[dict[str, str]] = []
+
+    for s_utc, e_utc in sorted(candidates, key=lambda pair: pair[0]):
+        reason: str | None = None
+        for _, ex_s, ex_e, _ in existing_slots:
+            if ex_s == s_utc and ex_e == e_utc:
+                reason = "duplicate_slot"
+                break
+            if ex_s < e_utc and ex_e > s_utc:
+                reason = "overlaps_existing_slot"
+                break
+        if reason is None:
+            for _, ap_s, ap_e, _ in active_appointments:
+                if ap_s < e_utc and ap_e > s_utc:
+                    reason = "overlaps_booked_appointment"
+                    break
+        if reason is None:
+            for prev_s, prev_e in creatable:
+                if prev_s < e_utc and prev_e > s_utc:
+                    reason = "overlaps_generated_slot"
+                    break
+
+        if reason is not None:
+            conflicting_slots.append({
+                "starts_at": s_utc.isoformat(),
+                "ends_at": e_utc.isoformat(),
+                "reason": reason,
+            })
+        else:
+            creatable.append((s_utc, e_utc))
+
+    return {
+        "timezone": clinic_timezone,
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "slot_duration_minutes": payload.slot_duration_minutes,
+        "total_candidates": len(candidates),
+        "creatable": creatable,
+        "conflicting_slots": conflicting_slots,
+        "skipped_past_count": skipped_past_count,
+    }
+
+
+@router.post("/availability/recurring/preview")
+async def preview_recurring_availability(
+    payload: RecurringAvailabilityPayload,
+    principal: Principal = Depends(require("doctor:availability:write")),
+):
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+    doctor = await _require_approved_doctor(db, principal)
+    tenant_id = str(principal.tenant_id)
+    plan = await _plan_recurring_slots(db, tenant_id, doctor, payload)
+    creatable = [
+        {"starts_at": s.isoformat(), "ends_at": e.isoformat(), "duration_minutes": plan["slot_duration_minutes"]}
+        for s, e in plan["creatable"]
+    ]
+    conflicting = plan["conflicting_slots"]
+    return {
+        "dry_run": True,
+        "timezone": plan["timezone"],
+        "start_date": plan["start_date"],
+        "end_date": plan["end_date"],
+        "slot_duration_minutes": plan["slot_duration_minutes"],
+        "total_candidates": plan["total_candidates"],
+        "slots_to_create_count": len(creatable),
+        "conflicting_count": len(conflicting),
+        "skipped_past_count": plan["skipped_past_count"],
+        "slots_to_create": creatable,
+        "conflicting_slots": conflicting,
+        "message": (
+            f"Preview ready: {len(creatable)} slot(s) will be created, "
+            f"{len(conflicting)} conflicting slot(s) will be skipped."
+        ),
+    }
 
 
 @router.post("/availability/recurring", status_code=201)
@@ -1209,66 +1880,116 @@ async def create_recurring_availability(
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
     doctor = await _require_approved_doctor(db, principal)
+    tenant_id = str(principal.tenant_id)
     doctor_id = str(doctor["id"])
 
-    start_parts = [int(p) for p in payload.start_time.split(":")]
-    end_parts = [int(p) for p in payload.end_time.split(":")]
-    start_minute = start_parts[0] * 60 + start_parts[1]
-    end_minute = end_parts[0] * 60 + end_parts[1]
+    if payload.dry_run:
+        plan = await _plan_recurring_slots(db, tenant_id, doctor, payload)
+        creatable = [
+            {"starts_at": s.isoformat(), "ends_at": e.isoformat(), "duration_minutes": plan["slot_duration_minutes"]}
+            for s, e in plan["creatable"]
+        ]
+        conflicting = plan["conflicting_slots"]
+        return {
+            "dry_run": True,
+            "slots_created": 0,
+            "slots_to_create_count": len(creatable),
+            "conflicting_count": len(conflicting),
+            "skipped_count": len(conflicting),
+            "skipped_past_count": plan["skipped_past_count"],
+            "slots_to_create": creatable,
+            "conflicting_slots": conflicting,
+            "timezone": plan["timezone"],
+            "start_date": plan["start_date"],
+            "end_date": plan["end_date"],
+            "message": (
+                f"Preview ready: {len(creatable)} slot(s) will be created, "
+                f"{len(conflicting)} conflicting slot(s) will be skipped."
+            ),
+        }
 
-    if start_minute == end_minute:
-        raise HTTPException(status_code=422, detail="End time must be after start time")
-    is_overnight = end_minute < start_minute
+    async with _acquire_doctor_availability_lock(db, tenant_id, doctor_id):
+        plan = await _plan_recurring_slots(db, tenant_id, doctor, payload)
+        conflicting_slots = list(plan["conflicting_slots"])
+        created_slots: list[dict[str, Any]] = []
+        now_utc_iso = datetime.now(UTC).isoformat()
 
-    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-    clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
-    clinic_zone = get_safe_timezone(clinic_timezone)
+        for slot_start_utc, slot_end_utc in plan["creatable"]:
+            slot_id = f"slot-{secrets.token_hex(6)}"
+            slot_doc = {
+                "id": slot_id,
+                "tenant_id": tenant_id,
+                "doctor_id": doctor_id,
+                "starts_at": slot_start_utc.isoformat(),
+                "ends_at": slot_end_utc.isoformat(),
+                "duration_minutes": plan["slot_duration_minutes"],
+                "status": "available",
+                "booked": False,
+                "created_at": now_utc_iso,
+            }
+            try:
+                await db["doctor_availability"].insert_one(slot_doc)
+            except DuplicateKeyError:
+                conflicting_slots.append({
+                    "starts_at": slot_start_utc.isoformat(),
+                    "ends_at": slot_end_utc.isoformat(),
+                    "reason": "duplicate_slot",
+                })
+                continue
 
-    slots_to_create = []
-    now_utc = datetime.now(UTC)
-    now_local = now_utc.astimezone(clinic_zone)
-    today = now_local.date()
-
-    for day_offset in range(payload.weeks_ahead * 7):
-        target_date = today + timedelta(days=day_offset)
-        if target_date.weekday() in payload.days_of_week:
-            total_end_minute = (24 * 60 + end_minute) if is_overnight else end_minute
-            current_m = start_minute
-            while current_m + payload.slot_duration_minutes <= total_end_minute:
-                d = target_date
-                m = current_m
-                if m >= 24 * 60:
-                    d = target_date + timedelta(days=1)
-                    m -= 24 * 60
-
-                slot_start_local = datetime(
-                    d.year, d.month, d.day,
-                    m // 60, m % 60, tzinfo=clinic_zone
+            # Defense-in-depth race check: only roll back if STILL unbooked/available
+            race_hits = await _fetch_active_slots_in_window(
+                db, tenant_id, doctor_id, slot_start_utc, slot_end_utc, exclude_id=slot_id
+            )
+            if race_hits:
+                my_key = (now_utc_iso, slot_id)
+                other_booked = any(
+                    bool(doc.get("booked"))
+                    or bool(doc.get("is_booked"))
+                    or str(doc.get("status") or "").lower() in {"booked", "reserved"}
+                    for _, _, _, doc in race_hits
                 )
-                slot_start_utc = slot_start_local.astimezone(UTC)
-                slot_end_utc = slot_start_utc + timedelta(minutes=payload.slot_duration_minutes)
-
-                if slot_start_utc > now_utc:
-                    slot_id = f"slot-{secrets.token_hex(6)}"
-                    slots_to_create.append({
-                        "id": slot_id,
-                        "tenant_id": str(principal.tenant_id),
-                        "doctor_id": doctor_id,
+                lost_race = other_booked or any(
+                    (str(doc.get("created_at") or ""), other_id) < my_key
+                    for other_id, _, _, doc in race_hits
+                )
+                if lost_race and await _safe_rollback_unbooked_slot(db, tenant_id, doctor_id, slot_id):
+                    conflicting_slots.append({
                         "starts_at": slot_start_utc.isoformat(),
                         "ends_at": slot_end_utc.isoformat(),
-                        "status": "available",
-                        "booked": False,
-                        "created_at": now_utc.isoformat(),
+                        "reason": "overlaps_existing_slot",
                     })
-                current_m += payload.slot_duration_minutes
+                    continue
 
-    if slots_to_create:
-        for slot in slots_to_create:
-            await db["doctor_availability"].insert_one(slot)
+            created_slots.append({
+                "id": slot_id,
+                "starts_at": slot_start_utc.isoformat(),
+                "ends_at": slot_end_utc.isoformat(),
+                "duration_minutes": plan["slot_duration_minutes"],
+            })
 
+    conflicting_count = len(conflicting_slots)
+    summary_suffix = (
+        f" ({conflicting_count} conflicting slot{'s' if conflicting_count != 1 else ''} skipped)."
+        if conflicting_count > 0
+        else "."
+    )
+    range_desc = (
+        f"from {plan['start_date']} to {plan['end_date']}"
+        if payload.start_date or payload.end_date
+        else f"over {payload.weeks_ahead} week{'s' if payload.weeks_ahead != 1 else ''}"
+    )
     return {
-        "slots_created": len(slots_to_create),
-        "message": f"Successfully generated {len(slots_to_create)} recurring consultation slots over {payload.weeks_ahead} weeks.",
+        "slots_created": len(created_slots),
+        "conflicting_count": conflicting_count,
+        "skipped_count": conflicting_count,
+        "skipped_past_count": plan["skipped_past_count"],
+        "created_slots": created_slots,
+        "conflicting_slots": conflicting_slots,
+        "timezone": plan["timezone"],
+        "start_date": plan["start_date"],
+        "end_date": plan["end_date"],
+        "message": f"Successfully generated {len(created_slots)} recurring consultation slot{'s' if len(created_slots) != 1 else ''} {range_desc}{summary_suffix}",
     }
 
 

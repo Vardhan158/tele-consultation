@@ -275,7 +275,19 @@ export const doctorApi = {
   markAllNotificationsRead: () =>
     apiRequest("/doctor/notifications/read-all", { method: "POST" }),
   appointments: () => apiRequest("/doctor/appointments"),
-  availability: () => apiRequest("/doctor/availability"),
+  availability: (params) => {
+    if (!params) return apiRequest("/doctor/availability");
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.page != null) qs.set("page", String(params.page));
+    if (params.page_size != null) qs.set("page_size", String(params.page_size));
+    if (params.include_meta != null)
+      qs.set("include_meta", String(Boolean(params.include_meta)));
+    const query = qs.toString();
+    return apiRequest(
+      query ? `/doctor/availability?${query}` : "/doctor/availability",
+    );
+  },
   createAvailability: (slot) =>
     apiRequest("/doctor/availability", {
       method: "POST",
@@ -284,6 +296,11 @@ export const doctorApi = {
   deleteAvailability: (slotId) =>
     apiRequest(`/doctor/availability/${slotId}`, {
       method: "DELETE",
+    }),
+  previewRecurringAvailability: (payload) =>
+    apiRequest("/doctor/availability/recurring/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   createRecurringAvailability: (payload) =>
     apiRequest("/doctor/availability/recurring", {
