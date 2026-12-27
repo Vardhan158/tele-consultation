@@ -142,6 +142,7 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
 
   // Departments & access (Checkpoint 7) — all from MongoDB via the clinic-admin API
   const [departments, setDepartments] = useState([]);
+  const [departmentsLoading, setDepartmentsLoading] = useState(true);
   const [availableModules, setAvailableModules] = useState([]);
   const [accessModalUser, setAccessModalUser] = useState(null);
   const [accessForm, setAccessForm] = useState({
@@ -155,6 +156,7 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
 
   // Workload & capacity policy (Checkpoint 8) — configured per tenant in MongoDB
   const [workloadSettings, setWorkloadSettings] = useState(null);
+  const [policyLoading, setPolicyLoading] = useState(true);
   const [policyForm, setPolicyForm] = useState({
     default_agent_max_active_tickets: "",
     agent_presence_stale_seconds: "300",
@@ -181,12 +183,15 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
   };
 
   const loadDepartments = async () => {
+    setDepartmentsLoading(true);
     try {
       const data = await supportStaffApi.departments();
       setDepartments(data.items || []);
       setAvailableModules(data.available_modules || []);
     } catch (err) {
       addToast(err.message || "Failed to load support departments", "error");
+    } finally {
+      setDepartmentsLoading(false);
     }
   };
 
@@ -206,13 +211,71 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
       });
     } catch (err) {
       addToast(err.message || "Failed to load workload policy", "error");
+    } finally {
+      setPolicyLoading(false);
     }
   };
 
   useEffect(() => {
-    loadStaff();
-    loadDepartments();
-    loadWorkloadSettings();
+    let active = true;
+    (async () => {
+      try {
+        const [staffRes, deptRes, policyRes] = await Promise.allSettled([
+          supportStaffApi.list(),
+          supportStaffApi.departments(),
+          supportStaffApi.workloadSettings(),
+        ]);
+        if (!active) return;
+
+        if (staffRes.status === "fulfilled") {
+          setStaffList(staffRes.value || []);
+        } else {
+          addToast(
+            staffRes.reason?.message || "Failed to load support staff list",
+            "error",
+          );
+        }
+
+        if (deptRes.status === "fulfilled") {
+          setDepartments(deptRes.value?.items || []);
+          setAvailableModules(deptRes.value?.available_modules || []);
+        } else {
+          addToast(
+            deptRes.reason?.message || "Failed to load support departments",
+            "error",
+          );
+        }
+
+        if (policyRes.status === "fulfilled" && policyRes.value) {
+          const data = policyRes.value;
+          setWorkloadSettings(data);
+          setPolicyForm({
+            default_agent_max_active_tickets:
+              data.default_agent_max_active_tickets === null ||
+              data.default_agent_max_active_tickets === undefined
+                ? ""
+                : String(data.default_agent_max_active_tickets),
+            agent_presence_stale_seconds: String(
+              data.agent_presence_stale_seconds ?? 300,
+            ),
+          });
+        } else if (policyRes.status === "rejected") {
+          addToast(
+            policyRes.reason?.message || "Failed to load workload policy",
+            "error",
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+          setDepartmentsLoading(false);
+          setPolicyLoading(false);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -602,11 +665,32 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
             New Department
           </button>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {departments.map((dept) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 min-h-[360px]">
+          {departmentsLoading && departments.length === 0 ? (
+            [0, 1, 2, 3, 4, 5].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 min-h-[172px] animate-pulse space-y-2.5"
+                aria-hidden="true"
+              >
+                <div className="h-4 w-32 rounded bg-zinc-200/80" />
+                <div className="h-3 w-44 rounded bg-zinc-200/60" />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <div className="h-4 w-16 rounded bg-zinc-200/60" />
+                  <div className="h-4 w-20 rounded bg-zinc-200/60" />
+                  <div className="h-4 w-14 rounded bg-zinc-200/60" />
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <div className="h-4 w-20 rounded bg-zinc-200/60" />
+                  <div className="h-4 w-24 rounded bg-zinc-200/60" />
+                </div>
+              </div>
+            ))
+          ) : (
+          departments.map((dept) => (
             <div
               key={dept.id}
-              className={`rounded-xl border p-4 space-y-2 ${
+              className={`rounded-xl border p-4 space-y-2 min-h-[172px] ${
                 dept.active === false
                   ? "border-zinc-200 bg-zinc-50 opacity-70"
                   : "border-zinc-200 bg-white"
@@ -678,7 +762,8 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
                 ))}
               </div>
             </div>
-          ))}
+          ))
+          )}
         </div>
       </div>
 
@@ -686,8 +771,22 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
       <form
         onSubmit={handleSavePolicy}
         data-testid="support-workload-policy"
-        className="bg-white rounded-2xl border border-zinc-200/80 shadow-xs p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4"
+        className="bg-white rounded-2xl border border-zinc-200/80 shadow-xs p-5 min-h-[104px] flex flex-col lg:flex-row lg:items-end justify-between gap-4"
       >
+        {policyLoading ? (
+          <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-4 animate-pulse" aria-hidden="true">
+            <div className="space-y-2">
+              <div className="h-4 w-56 rounded bg-zinc-200/80" />
+              <div className="h-3 w-80 rounded bg-zinc-200/60" />
+            </div>
+            <div className="flex gap-3">
+              <div className="h-9 w-40 rounded-xl bg-zinc-100" />
+              <div className="h-9 w-40 rounded-xl bg-zinc-100" />
+              <div className="h-9 w-24 rounded-xl bg-zinc-200/80" />
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="space-y-1">
           <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
             <span className="material-symbols-outlined text-[#1A7D67] text-lg">
@@ -753,16 +852,18 @@ export default function SupportStaffManagementTab({ currentUser = null }) {
             {savingPolicy ? "Saving…" : "Save Policy"}
           </button>
         </div>
+        </>
+        )}
       </form>
 
       {/* Staff Table */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-xs overflow-hidden min-h-[280px]">
         {loading ? (
-          <div className="p-12 text-center text-zinc-500 flex flex-col items-center gap-3">
-            <span className="material-symbols-outlined text-3xl animate-spin text-[#1A7D67]">
-              progress_activity
-            </span>
-            <p className="text-sm font-medium">Loading support staff list…</p>
+          <div className="p-6 space-y-3 animate-pulse" aria-hidden="true">
+            <div className="h-8 w-full rounded-lg bg-zinc-100" />
+            <div className="h-12 w-full rounded-lg bg-zinc-50" />
+            <div className="h-12 w-full rounded-lg bg-zinc-50" />
+            <div className="h-12 w-full rounded-lg bg-zinc-50" />
           </div>
         ) : staffList.length === 0 ? (
           <div className="p-12 text-center space-y-3">

@@ -62,7 +62,13 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
 
   // Phase 4 (F-11): Collaborative In-Call Teleconsent Check for Patient
   useEffect(() => {
-    if (role === "patient" && appointmentId && !authorization?.mobile_room_token) {
+    if (
+      role === "patient" &&
+      appointmentId &&
+      !authorization?.mobile_room_token &&
+      status !== "ended" &&
+      status !== "completed"
+    ) {
       const checkActiveConsent = () => {
         patientApi
           .getActiveTeleconsent(appointmentId)
@@ -74,10 +80,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
           .catch(() => {});
       };
       checkActiveConsent();
-      const interval = setInterval(checkActiveConsent, 6000);
+      const interval = setInterval(checkActiveConsent, 15000);
       return () => clearInterval(interval);
     }
-  }, [role, appointmentId, authorization?.mobile_room_token]);
+  }, [role, appointmentId, authorization?.mobile_room_token, status]);
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
@@ -265,6 +271,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
     let cleaned = false;
     let handleWindowOffline = null;
     let handleWindowOnline = null;
+    let telemetryInterval = null;
     const diagnostic = (event, value) => {
       if (import.meta.env.DEV) {
         const details = value && typeof value === "object" ? value : { value };
@@ -417,7 +424,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
 
         // Checkpoint 12: Real WebRTC getStats() Telemetry Loop
         let prevStats = { timestamp: 0, bytes: 0, lost: 0, rcvd: 0 };
-        const telemetryInterval = setInterval(async () => {
+        telemetryInterval = setInterval(async () => {
           if (!active || peer.connectionState === "closed" || peer.iceConnectionState === "closed") {
             clearInterval(telemetryInterval);
             return;
@@ -638,6 +645,9 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             ? { mobileRoomToken: room.mobile_room_token, appointmentId }
             : { consultationToken: room.token, sessionId: room.session_id },
           transports: ["websocket"],
+          reconnectionAttempts: 8,
+          reconnectionDelay: 1000,
+          reconnectionDelayMax: 10000,
         });
         socketRef.current = socket;
         const flushIce = async () => {
@@ -814,7 +824,6 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             setStatus("reconnecting");
           }
         });
-        socket.on("connect", () => socket.emit("signaling_ready"));
       } catch (err) {
         if (active) {
           setError(err.message || "Unable to access the consultation.");
@@ -828,6 +837,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
     return () => {
       active = false;
       cleaned = true;
+      if (telemetryInterval) {
+        clearInterval(telemetryInterval);
+        telemetryInterval = null;
+      }
       try {
         if (handleWindowOffline)
           window.removeEventListener("offline", handleWindowOffline);
@@ -838,6 +851,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
       }
       pendingIceRef.current = [];
       socketRef.current?.emit("leave_room");
+      socketRef.current?.removeAllListeners?.();
       socketRef.current?.disconnect();
       streamRef.current?.getTracks().forEach((track) => track.stop());
       peerRef.current?.close();

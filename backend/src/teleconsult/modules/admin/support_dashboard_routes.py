@@ -9,6 +9,7 @@ Provides support agents and administrators with full operational oversight:
 6. Video Consultation Diagnostics & Control
 7. Support Ticket & Escalation Desk
 """
+import asyncio
 import hashlib
 import os
 import re
@@ -27,7 +28,12 @@ from pymongo.errors import PyMongoError
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal
 from teleconsult.kernel.authz.policy import Principal, get_principal
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.mongodb.client import (
+    cursor_to_list,
+    find_one_with_projection,
+    find_with_projection,
+    mongo_database,
+)
 from teleconsult.kernel.timezone import (
     DEFAULT_CLINIC_TIMEZONE,
     get_safe_timezone,
@@ -55,6 +61,9 @@ router = APIRouter(prefix="/api/v1/support-dashboard", tags=["platform-support"]
 
 
 async def support_agent(request: Request) -> MongoPrincipal:
+    cached = getattr(request.state, "_teleconsult_support_principal", None)
+    if cached is not None:
+        return cached
     settings = get_settings()
     if not settings.mongodb_enabled or not mongo_database.enabled:
         raise HTTPException(503, "MongoDB platform support is not enabled")
@@ -68,21 +77,40 @@ async def support_agent(request: Request) -> MongoPrincipal:
     db = mongo_database.database()
     now_dt = datetime.now(UTC)
     now_iso = now_dt.isoformat()
-    session = await db["user_sessions"].find_one({
-        "token_hash": token_hash(raw),
-        "revoked_at": {"$exists": False},
-        "$or": [
-            {"expires_at": {"$gt": now_dt}},
-            {"expires_at": {"$gt": now_iso}},
-            {"expires_at": {"$exists": False}},
-        ],
-    })
+    raw_token_hash = token_hash(raw)
+    session = await find_one_with_projection(
+        db["user_sessions"],
+        {
+            "token_hash": raw_token_hash,
+            "revoked_at": {"$exists": False},
+            "$or": [
+                {"expires_at": {"$gt": now_dt}},
+                {"expires_at": {"$gt": now_iso}},
+                {"expires_at": {"$exists": False}},
+            ],
+        },
+        projection={"_id": 0, "user_id": 1, "tenant_id": 1},
+    )
     if not session:
         raise HTTPException(401, "Session expired or invalid")
-    user = await db["users"].find_one({
-        "tenant_id": session.get("tenant_id", settings.default_tenant_id),
-        "$or": [{"id": session["user_id"]}, {"user_id": session["user_id"]}],
-    })
+    user = await find_one_with_projection(
+        db["users"],
+        {
+            "tenant_id": session.get("tenant_id", settings.default_tenant_id),
+            "$or": [{"id": session["user_id"]}, {"user_id": session["user_id"]}],
+        },
+        projection={
+            "_id": 0,
+            "id": 1,
+            "tenant_id": 1,
+            "role": 1,
+            "clinic_id": 1,
+            "department_ids": 1,
+            "active": 1,
+            "restricted_until": 1,
+            "must_change_password": 1,
+        },
+    )
     if not user:
         raise HTTPException(401, "Session expired or invalid")
     if user.get("active") is False:
@@ -103,26 +131,36 @@ async def support_agent(request: Request) -> MongoPrincipal:
         raise HTTPException(403, "Password change required on first login before accessing Support Portal")
     if user.get("role") not in rbac.SUPPORT_PORTAL_ROLES:
         raise HTTPException(403, "Platform support access required")
-    try:
-        await db["user_sessions"].update_one(
-            {"token_hash": token_hash(raw), "revoked_at": {"$exists": False}},
-            {"$set": {"last_seen_at": now_dt}, "$unset": {"disconnected_at": ""}},
-        )
-        await db["users"].update_one(
-            {"tenant_id": user["tenant_id"], "id": user["id"]},
-            {"$set": {"last_activity_at": now_dt}},
-        )
-    except Exception:
-        pass
+
+    async def _touch_presence() -> None:
+        try:
+            await asyncio.gather(
+                db["user_sessions"].update_one(
+                    {"token_hash": raw_token_hash, "revoked_at": {"$exists": False}},
+                    {"$set": {"last_seen_at": now_dt}, "$unset": {"disconnected_at": ""}},
+                ),
+                db["users"].update_one(
+                    {"tenant_id": user["tenant_id"], "id": user["id"]},
+                    {"$set": {"last_activity_at": now_dt}},
+                ),
+            )
+        except Exception:
+            pass
+
+    async def _load_depts() -> list[dict[str, Any]]:
+        if user.get("role") in rbac.SUPPORT_DESK_ROLES:
+            return await rbac.active_departments_for_ids(db, user["tenant_id"], user.get("department_ids") or [])
+        return []
+
+    _, departments = await asyncio.gather(_touch_presence(), _load_depts())
     department_ids: tuple[str, ...] = ()
     modules: frozenset[str] = frozenset()
     if user.get("role") in rbac.SUPPORT_DESK_ROLES:
         # Resolved from MongoDB on every request: role/department changes apply
         # immediately to existing sessions without re-login.
-        departments = await rbac.active_departments_for_ids(db, user["tenant_id"], user.get("department_ids") or [])
         department_ids = tuple(d["id"] for d in departments)
         modules = frozenset(m for d in departments for m in d.get("modules", []))
-    return MongoPrincipal(
+    principal = MongoPrincipal(
         user_id=user["id"],
         tenant_id=user["tenant_id"],
         role=user["role"],
@@ -130,6 +168,8 @@ async def support_agent(request: Request) -> MongoPrincipal:
         department_ids=department_ids,
         modules=modules,
     )
+    request.state._teleconsult_support_principal = principal
+    return principal
 
 
 setattr(support_agent, "_is_authz", True)  # noqa: B010 - marker checked by architecture test
@@ -1233,16 +1273,93 @@ async def delete_ticket_attachment(
 async def support_overview(principal: MongoPrincipal = Depends(support_agent)) -> dict[str, Any]:
     db = mongo_database.database()
     try:
-        tenant_scope = rbac.merge_scope(_build_tenant_query(principal), await rbac.ticket_scope_clause(db, principal))
+        scope_clause, departments_list, visible_actors = await asyncio.gather(
+            rbac.ticket_scope_clause(db, principal),
+            rbac.list_departments(db, principal.tenant_id, principal.clinic_id),
+            rbac.team_member_ids(db, principal),
+        )
+        tenant_scope = rbac.merge_scope(_build_tenant_query(principal), scope_clause)
         now_dt = datetime.now(UTC)
         today = now_dt.isoformat()[:10]
         start_of_today = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        departments_by_id = {
-            d["id"]: d for d in await rbac.list_departments(db, principal.tenant_id, principal.clinic_id)
-        }
+        departments_by_id = {d["id"]: d for d in departments_list}
         department_summary: dict[str, int] = {}
 
-        scoped_tickets = [_clean(x) async for x in db["support_tickets"].find(tenant_scope)]
+        active_statuses = {"OPEN", "NEW", "IN_PROGRESS", "WAITING_FOR_USER", "WAITING_FOR_INTERNAL_TEAM", "ESCALATED", "REOPENED"}
+        queue_statuses = sorted(active_statuses | {status.lower() for status in active_statuses})
+        kpi_projection = {
+            "_id": 0,
+            "id": 1,
+            "ticket_id": 1,
+            "tenant_id": 1,
+            "status": 1,
+            "priority": 1,
+            "sla_priority": 1,
+            "sla_due_at": 1,
+            "resolution_due_at": 1,
+            "first_response_due_at": 1,
+            "sla_paused": 1,
+            "sla_breached": 1,
+            "created_at": 1,
+            "updated_at": 1,
+            "resolved_at": 1,
+            "assigned_to": 1,
+            "category": 1,
+            "department_id": 1,
+        }
+
+        async def _load_scoped_tickets() -> list[dict[str, Any]]:
+            return [_clean(x) async for x in db["support_tickets"].find(tenant_scope, kpi_projection)]
+
+        async def _count_resolved_today() -> int:
+            try:
+                return await db["support_tickets"].count_documents({"$and": [
+                    tenant_scope,
+                    {"status": {"$in": ["resolved", "closed", "RESOLVED", "CLOSED"]}},
+                    {"$or": [
+                        {"resolved_at": {"$gte": start_of_today}},
+                        {"updated_at": {"$gte": start_of_today}},
+                        {"resolved_at": {"$gte": today}},
+                        {"updated_at": {"$gte": today}},
+                    ]},
+                ]})
+            except Exception:
+                return 0
+
+        async def _load_recent_tickets() -> list[dict[str, Any]]:
+            return [_clean(x) async for x in db["support_tickets"].find(tenant_scope).sort("created_at", -1).limit(6)]
+
+        async def _load_my_tickets() -> list[dict[str, Any]]:
+            return [_clean(x) async for x in db["support_tickets"].find({"$and": [tenant_scope, {"assigned_to": principal.user_id, "status": {"$in": queue_statuses}}]}).sort("created_at", -1).limit(6)]
+
+        async def _load_recent_activity() -> list[dict[str, Any]]:
+            activity_query: dict[str, Any] = _build_tenant_query(principal)
+            if visible_actors is not None:
+                activity_query = {"$and": [activity_query, {"actor_id": {"$in": visible_actors}}]}
+            return [_clean(x) async for x in db["audit_logs"].find(activity_query).sort("created_at", -1).limit(8)]
+
+        async def _count_active_video_rooms() -> int:
+            # Session records in an admitted state; this is workflow status, not media connectivity.
+            video_room_query: dict[str, Any] = {"tenant_id": principal.tenant_id, "status": "in_progress"}
+            if principal.clinic_id:
+                clinic_appointment_ids = await db["appointments"].distinct(
+                    "id", {"tenant_id": principal.tenant_id, "clinic_id": principal.clinic_id}
+                )
+                video_room_query["appointment_id"] = {"$in": clinic_appointment_ids}
+            return await db["video_sessions"].count_documents(video_room_query)
+
+        scoped_tickets, resolved_today, recent_tickets, my_tickets, recent_activity, active_video_rooms = await asyncio.gather(
+            _load_scoped_tickets(),
+            _count_resolved_today(),
+            _load_recent_tickets(),
+            _load_my_tickets(),
+            _load_recent_activity(),
+            _count_active_video_rooms(),
+        )
+
+        missing_sla = [t for t in scoped_tickets if not t.get("sla_due_at")]
+        if missing_sla:
+            await asyncio.gather(*(preserve_ticket_sla_deadline(db, t) for t in missing_sla))
 
         open_tickets = 0
         unassigned_tickets = 0
@@ -1251,9 +1368,7 @@ async def support_overview(principal: MongoPrincipal = Depends(support_agent)) -
         my_assigned_tickets = 0
         category_summary: dict[str, int] = {}
 
-        active_statuses = {"OPEN", "NEW", "IN_PROGRESS", "WAITING_FOR_USER", "WAITING_FOR_INTERNAL_TEAM", "ESCALATED", "REOPENED"}
         for t in scoped_tickets:
-            await preserve_ticket_sla_deadline(db, t)
             status = str(t.get("status") or "OPEN").upper()
             if status not in active_statuses:
                 continue
@@ -1282,42 +1397,11 @@ async def support_overview(principal: MongoPrincipal = Depends(support_agent)) -
             if sla.get("status") == "breached":
                 sla_breaches += 1
 
-        try:
-            resolved_today = await db["support_tickets"].count_documents({"$and": [
-                tenant_scope,
-                {"status": {"$in": ["resolved", "closed", "RESOLVED", "CLOSED"]}},
-                {"$or": [
-                    {"resolved_at": {"$gte": start_of_today}},
-                    {"updated_at": {"$gte": start_of_today}},
-                    {"resolved_at": {"$gte": today}},
-                    {"updated_at": {"$gte": today}},
-                ]},
-            ]})
-        except Exception:
-            resolved_today = 0
-
-        recent_tickets = [_clean(x) async for x in db["support_tickets"].find(tenant_scope).sort("created_at", -1).limit(6)]
         for t in recent_tickets:
             t["sla"] = ticket_sla_info(t)
 
-        queue_statuses = sorted(active_statuses | {status.lower() for status in active_statuses})
-        my_tickets = [_clean(x) async for x in db["support_tickets"].find({"$and": [tenant_scope, {"assigned_to": principal.user_id, "status": {"$in": queue_statuses}}]}).sort("created_at", -1).limit(6)]
         for t in my_tickets:
             t["sla"] = ticket_sla_info(t)
-
-        activity_query: dict[str, Any] = _build_tenant_query(principal)
-        visible_actors = await rbac.team_member_ids(db, principal)
-        if visible_actors is not None:
-            activity_query = {"$and": [activity_query, {"actor_id": {"$in": visible_actors}}]}
-        recent_activity = [_clean(x) async for x in db["audit_logs"].find(activity_query).sort("created_at", -1).limit(8)]
-        # Session records in an admitted state; this is workflow status, not media connectivity.
-        video_room_query: dict[str, Any] = {"tenant_id": principal.tenant_id, "status": "in_progress"}
-        if principal.clinic_id:
-            clinic_appointment_ids = await db["appointments"].distinct(
-                "id", {"tenant_id": principal.tenant_id, "clinic_id": principal.clinic_id}
-            )
-            video_room_query["appointment_id"] = {"$in": clinic_appointment_ids}
-        active_video_rooms = await db["video_sessions"].count_documents(video_room_query)
 
         return {
             "kpis": {
@@ -2158,10 +2242,68 @@ async def support_appointments(
             {"doctor_name": {"$regex": search, "$options": "i"}},
             {"id": {"$regex": search, "$options": "i"}},
         ]
-    items = [_clean(x) async for x in db["appointments"].find(query).sort("starts_at", -1).skip(offset).limit(limit)]
+    async def _load_items() -> list[dict[str, Any]]:
+        return [_clean(x) async for x in db["appointments"].find(query).sort("starts_at", -1).skip(offset).limit(limit)]
 
-    clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+    items, clinic_settings, total = await asyncio.gather(
+        _load_items(),
+        db["clinic_settings"].find_one({"tenant_id": principal.tenant_id}, {"_id": 0, "timezone": 1}),
+        db["appointments"].count_documents(query),
+    )
+
     clinic_timezone = (clinic_settings or {}).get("timezone") or DEFAULT_CLINIC_TIMEZONE
+
+    def _needs_name_resolution(val: Any) -> bool:
+        return not val or val.startswith(("0000", "usr-", "pat-", "doc-")) or len(val) > 28 or "-" in val
+
+    missing_pids = sorted({
+        str(item["patient_id"])
+        for item in items
+        if item.get("patient_id") and _needs_name_resolution(item.get("patient_name"))
+        and not (len(str(item["patient_id"])) < 20 and not str(item["patient_id"]).startswith(("0000", "usr-", "pat-")) and "-" not in str(item["patient_id"]))
+    })
+    missing_dids = sorted({
+        str(item["doctor_id"])
+        for item in items
+        if item.get("doctor_id") and _needs_name_resolution(item.get("doctor_name"))
+        and not (len(str(item["doctor_id"])) < 20 and not str(item["doctor_id"]).startswith(("0000", "usr-", "doc-")) and "-" not in str(item["doctor_id"]))
+    })
+
+    all_missing_ids = sorted(set(missing_pids) | set(missing_dids))
+    name_proj = {"_id": 0, "id": 1, "user_id": 1, "full_name": 1, "email": 1}
+
+    async def _load_patients() -> list[dict[str, Any]]:
+        if not missing_pids:
+            return []
+        return [x async for x in db["patients"].find({"$or": [{"id": {"$in": missing_pids}}, {"user_id": {"$in": missing_pids}}]}, name_proj)]
+
+    async def _load_doctors() -> list[dict[str, Any]]:
+        if not missing_dids:
+            return []
+        return [x async for x in db["doctors"].find({"$or": [{"id": {"$in": missing_dids}}, {"user_id": {"$in": missing_dids}}]}, name_proj)]
+
+    async def _load_users() -> list[dict[str, Any]]:
+        if not all_missing_ids:
+            return []
+        return [x async for x in db["users"].find({"$or": [{"id": {"$in": all_missing_ids}}, {"user_id": {"$in": all_missing_ids}}]}, name_proj)]
+
+    patient_docs, doctor_docs, user_docs = await asyncio.gather(_load_patients(), _load_doctors(), _load_users())
+    patient_map: dict[str, dict[str, Any]] = {}
+    for p in patient_docs:
+        for k in (p.get("id"), p.get("user_id")):
+            if k:
+                patient_map[str(k)] = p
+    doctor_map: dict[str, dict[str, Any]] = {}
+    for d in doctor_docs:
+        for k in (d.get("id"), d.get("user_id")):
+            if k:
+                doctor_map[str(k)] = d
+    user_map: dict[str, dict[str, Any]] = {}
+    for u in user_docs:
+        for k in (u.get("id"), u.get("user_id")):
+            if k:
+                user_map[str(k)] = u
+
     for item in items:
         item.setdefault("timezone", clinic_timezone)
         pid = item.get("patient_id")
@@ -2169,13 +2311,42 @@ async def support_appointments(
         pname = item.get("patient_name")
         dname = item.get("doctor_name")
 
-        if not pname or pname.startswith(("0000", "usr-", "pat-")) or len(pname) > 28 or "-" in pname:
-            item["patient_name"] = await resolve_patient_name(db, principal.tenant_id, pid)
+        if _needs_name_resolution(pname):
+            if not pid:
+                item["patient_name"] = "Patient"
+            elif len(str(pid)) < 20 and not str(pid).startswith(("0000", "usr-", "pat-")) and "-" not in str(pid):
+                item["patient_name"] = str(pid)
+            else:
+                pdoc = patient_map.get(str(pid))
+                udoc = user_map.get(str(pid))
+                if pdoc and pdoc.get("full_name"):
+                    item["patient_name"] = pdoc["full_name"]
+                elif udoc and udoc.get("full_name"):
+                    item["patient_name"] = udoc["full_name"]
+                elif udoc and udoc.get("email"):
+                    item["patient_name"] = udoc["email"]
+                else:
+                    item["patient_name"] = f"Patient ({str(pid)[:8]})"
 
-        if not dname or dname.startswith(("0000", "usr-", "doc-")) or len(dname) > 28 or "-" in dname:
-            item["doctor_name"] = await resolve_doctor_name(db, principal.tenant_id, did)
+        if _needs_name_resolution(dname):
+            if not did:
+                item["doctor_name"] = "Doctor"
+            elif len(str(did)) < 20 and not str(did).startswith(("0000", "usr-", "doc-")) and "-" not in str(did):
+                item["doctor_name"] = str(did)
+            else:
+                ddoc = doctor_map.get(str(did))
+                udoc = user_map.get(str(did))
+                if ddoc and ddoc.get("full_name"):
+                    nm = ddoc["full_name"]
+                    item["doctor_name"] = nm if nm.startswith("Dr.") else f"Dr. {nm}"
+                elif udoc and udoc.get("full_name"):
+                    nm = udoc["full_name"]
+                    item["doctor_name"] = nm if nm.startswith("Dr.") else f"Dr. {nm}"
+                elif udoc and udoc.get("email"):
+                    item["doctor_name"] = udoc["email"]
+                else:
+                    item["doctor_name"] = f"Doctor ({str(did)[:8]})"
 
-    total = await db["appointments"].count_documents(query)
     return {"items": items, "total": total, "offset": offset, "limit": limit}
 
 
@@ -2795,10 +2966,14 @@ async def support_team_overview(
 ) -> dict[str, Any]:
     """Team monitoring for supervisors/admins: availability, presence, workload, capacity, activity."""
     db = mongo_database.database()
-    departments = (
-        await rbac.list_departments(db, principal.tenant_id, principal.clinic_id, active_only=True)
-        if rbac.is_staff_admin(principal)
-        else await rbac.active_departments_for_ids(db, principal.tenant_id, principal.department_ids)
+    departments, scope, policy = await asyncio.gather(
+        (
+            rbac.list_departments(db, principal.tenant_id, principal.clinic_id, active_only=True)
+            if rbac.is_staff_admin(principal)
+            else rbac.active_departments_for_ids(db, principal.tenant_id, principal.department_ids)
+        ),
+        rbac.ticket_scope_clause(db, principal),
+        workload.get_workload_policy(db, principal.tenant_id),
     )
     department_ids = [d["id"] for d in departments]
     departments_by_id = {d["id"]: d for d in departments}
@@ -2811,9 +2986,22 @@ async def support_team_overview(
         member_query["clinic_id"] = {"$in": [principal.clinic_id, None]}
     open_statuses = ["open", "new", "in_progress", "waiting_for_user", "waiting_for_internal_team", "escalated", "reopened"]
     open_status_patterns = [{"status": {"$regex": f"^{s}$", "$options": "i"}} for s in open_statuses]
-    scope = await rbac.ticket_scope_clause(db, principal)
-    policy = await workload.get_workload_policy(db, principal.tenant_id)
-    raw_members = [dict(u) async for u in db["users"].find(member_query).sort("full_name", 1)]
+
+    async def _load_members() -> list[dict[str, Any]]:
+        return [dict(u) async for u in db["users"].find(member_query).sort("full_name", 1)]
+
+    async def _count_unassigned(dept_id: str) -> tuple[str, int]:
+        cnt = await db["support_tickets"].count_documents(rbac.merge_scope(
+            {"tenant_id": principal.tenant_id, "department_id": dept_id,
+             "assigned_to": None, "$or": open_status_patterns},
+            scope,
+        ))
+        return dept_id, cnt
+
+    raw_members, *unassigned_pairs = await asyncio.gather(
+        _load_members(),
+        *(_count_unassigned(d["id"]) for d in departments),
+    )
     snapshots = await workload.build_agent_snapshots(
         db,
         principal.tenant_id,
@@ -2837,13 +3025,7 @@ async def support_team_overview(
             "eligible_for_assignment": eligible_now,
         })
 
-    unassigned_by_department = {}
-    for department in departments:
-        unassigned_by_department[department["id"]] = await db["support_tickets"].count_documents(rbac.merge_scope(
-            {"tenant_id": principal.tenant_id, "department_id": department["id"],
-             "assigned_to": None, "$or": open_status_patterns},
-            scope,
-        ))
+    unassigned_by_department = dict(unassigned_pairs)
     return {
         "departments": [
             {
@@ -4193,15 +4375,60 @@ async def support_audit_history(
 
         query: dict[str, Any] = clauses[0] if len(clauses) == 1 else {"$and": clauses}
 
-        audit_raw = [_clean(x) async for x in db["audit_logs"].find(query).sort("created_at", -1).limit(300)]
-
         ticket_events_query: dict[str, Any] = {**tenant_q}
         if ticket_id:
             ticket_events_query["ticket_id"] = ticket_id
         if actor_id:
             ticket_events_query["actor_id"] = {"$regex": actor_id, "$options": "i"}
+        final_events_query = (
+            ticket_events_query
+            if visible_actors is None
+            else {"$and": [ticket_events_query, {"actor_id": {"$in": visible_actors}}]}
+        )
 
-        ticket_events_raw = [_clean(x) async for x in db["support_ticket_events"].find(ticket_events_query if visible_actors is None else {"$and": [ticket_events_query, {"actor_id": {"$in": visible_actors}}]}).sort("created_at", -1).limit(300)]
+        audit_raw, ticket_events_raw = await asyncio.gather(
+            cursor_to_list(
+                find_with_projection(
+                    db["audit_logs"],
+                    query,
+                    projection={
+                        "_id": 0,
+                        "id": 1,
+                        "tenant_id": 1,
+                        "actor_id": 1,
+                        "actor_name": 1,
+                        "action": 1,
+                        "target_id": 1,
+                        "metadata": 1,
+                        "result": 1,
+                        "status": 1,
+                        "created_at": 1,
+                        "occurred_at": 1,
+                    },
+                ).sort("created_at", -1),
+                300,
+            ),
+            cursor_to_list(
+                find_with_projection(
+                    db["support_ticket_events"],
+                    final_events_query,
+                    projection={
+                        "_id": 0,
+                        "id": 1,
+                        "tenant_id": 1,
+                        "actor_id": 1,
+                        "actor_name": 1,
+                        "action": 1,
+                        "ticket_id": 1,
+                        "details": 1,
+                        "created_at": 1,
+                    },
+                ).sort("created_at", -1),
+                300,
+            ),
+        )
+        audit_raw = [_clean(x) for x in audit_raw]
+        ticket_events_raw = [_clean(x) for x in ticket_events_raw]
 
         merged_map: dict[str, dict[str, Any]] = {}
 
@@ -4247,6 +4474,35 @@ async def support_audit_history(
         paginated_events = all_events[offset : offset + limit]
         total = len(all_events)
 
+        actor_ids_to_lookup = sorted({
+            str(log.get("actor_id"))
+            for log in paginated_events
+            if not log.get("actor_name")
+            and log.get("actor_id")
+            and log.get("actor_id") not in {"system", "Unassigned", "—"}
+            and not (len(str(log.get("actor_id"))) < 20 and not str(log.get("actor_id")).startswith("0000") and "-" not in str(log.get("actor_id")))
+        })
+        actor_name_map: dict[str, str] = {}
+        if actor_ids_to_lookup:
+            try:
+                actor_docs = await cursor_to_list(
+                    find_with_projection(
+                        db["users"],
+                        {"$or": [{"id": {"$in": actor_ids_to_lookup}}, {"user_id": {"$in": actor_ids_to_lookup}}]},
+                        projection={"_id": 0, "id": 1, "user_id": 1, "full_name": 1, "name": 1, "email": 1},
+                    ),
+                    len(actor_ids_to_lookup) * 2,
+                )
+                for u_doc in actor_docs:
+                    resolved = u_doc.get("full_name") or u_doc.get("name") or u_doc.get("email")
+                    if resolved:
+                        if u_doc.get("id"):
+                            actor_name_map[str(u_doc["id"])] = resolved
+                        if u_doc.get("user_id"):
+                            actor_name_map[str(u_doc["user_id"])] = resolved
+            except Exception:
+                pass
+
         formatted_items = []
         for log in paginated_events:
             act = log.get("action", "")
@@ -4260,7 +4516,7 @@ async def support_audit_history(
             )
 
             actor_id_val = log.get("actor_id", "system")
-            actor_name = log.get("actor_name") or await resolve_actor_name(db, principal.tenant_id, actor_id_val)
+            actor_name = log.get("actor_name") or actor_name_map.get(str(actor_id_val)) or (actor_id_val or "System")
 
             formatted_items.append({
                 "event_id": log.get("id", str(uuid4())),

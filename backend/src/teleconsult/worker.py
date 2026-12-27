@@ -71,10 +71,37 @@ class ReminderWorker:
         if db is None:
             return {"reminders": 0, "retries": 0, "outbox": 0}
 
+        from teleconsult.workers.leases import acquire_worker_lease
+
         now_utc = now or datetime.now(UTC)
-        reminders_created = await self.process_scheduled_reminders(db, now_utc)
-        retries_processed = await self.process_notification_retries(db, now_utc)
-        outbox_processed = await self.process_outbox_events(db, now_utc)
+        reminders_created = 0
+        retries_processed = 0
+        outbox_processed = 0
+        if await acquire_worker_lease(db, "worker:reminders", max(10.0, self.poll_interval * 1.5)):
+            reminders_created = await self.process_scheduled_reminders(db, now_utc)
+            retries_processed = await self.process_notification_retries(db, now_utc)
+        if await acquire_worker_lease(db, "worker:outbox", max(8.0, self.poll_interval * 1.5)):
+            outbox_processed = await self.process_outbox_events(db, now_utc)
+
+        # Also execute leased operational sweeps when running dedicated worker container
+        try:
+            from teleconsult.services import outage_detector
+            from teleconsult.services.missed_consultation import reconcile_missed_appointments
+            from teleconsult.services.support_events import process_pending_outbox_events
+            from teleconsult.workers.sla_worker import run_sla_evaluation_tick
+
+            if await acquire_worker_lease(db, "worker:sla_sweep", 8.0):
+                await run_sla_evaluation_tick(db)
+            if await acquire_worker_lease(db, "worker:support_outbox", 8.0):
+                await process_pending_outbox_events(db)
+            if await acquire_worker_lease(db, "worker:outage_detector", 15.0):
+                await outage_detector.detect_and_correlate_incidents(
+                    db, str(get_settings().default_tenant_id)
+                )
+            if await acquire_worker_lease(db, "worker:missed_reconciler", 75.0):
+                await reconcile_missed_appointments(db)
+        except Exception as exc:
+            logger.debug("Optional operational sweep skipped in worker tick: %s", exc)
 
         return {
             "reminders": reminders_created,

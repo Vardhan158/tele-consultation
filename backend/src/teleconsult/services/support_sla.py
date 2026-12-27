@@ -16,10 +16,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field
 
+from teleconsult.kernel.timezone import get_safe_timezone
 from teleconsult.services import support_rbac as rbac
 
 DEFAULT_SLA_CONFIG: dict[str, Any] = {
@@ -86,13 +86,8 @@ def _as_utc(value: Any, *, fallback: datetime | None = None) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def _get_tz(tz_name: str | None) -> ZoneInfo:
-    if not tz_name:
-        return ZoneInfo("Asia/Kolkata")
-    try:
-        return ZoneInfo(tz_name.strip())
-    except ZoneInfoNotFoundError:
-        return ZoneInfo("UTC")
+def _get_tz(tz_name: str | None) -> Any:
+    return get_safe_timezone(tz_name)
 
 
 def _parse_time(time_str: str | None, default_val: time) -> time:

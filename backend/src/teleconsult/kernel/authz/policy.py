@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from fastapi import Depends, HTTPException, Request, status
 
 from teleconsult.config.settings import get_settings
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.mongodb.client import find_one_with_projection, mongo_database
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,11 @@ async def get_principal(request: Request) -> Principal:
     and tenant scope. Never falls back to synthetic identities when a session
     cookie or Bearer token is supplied.
     """
+    if request is not None and hasattr(request, "state"):
+        cached = getattr(request.state, "_teleconsult_principal", None)
+        if cached is not None:
+            return cached
+
     raw_token = request.cookies.get("teleconsult_session")
     if not raw_token:
         auth_header = request.headers.get("Authorization")
@@ -80,22 +85,38 @@ async def get_principal(request: Request) -> Principal:
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     now_dt = datetime.now(UTC)
     now_iso = now_dt.isoformat()
-    auth_session = await database["user_sessions"].find_one({
-        "token_hash": token_hash,
-        "revoked_at": {"$exists": False},
-        "$or": [
-            {"expires_at": {"$gt": now_iso}},
-            {"expires_at": {"$gt": now_dt}},
-        ],
-    })
+    auth_session = await find_one_with_projection(
+        database["user_sessions"],
+        {
+            "token_hash": token_hash,
+            "revoked_at": {"$exists": False},
+            "$or": [
+                {"expires_at": {"$gt": now_iso}},
+                {"expires_at": {"$gt": now_dt}},
+            ],
+        },
+        projection={"_id": 0, "user_id": 1, "tenant_id": 1, "mfa_verified": 1},
+    )
     if not auth_session:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid")
 
     session_tenant = auth_session.get("tenant_id") or get_settings().default_tenant_id
-    user = await database["users"].find_one({
-        "tenant_id": session_tenant,
-        "id": auth_session["user_id"],
-    })
+    user = await find_one_with_projection(
+        database["users"],
+        {
+            "tenant_id": session_tenant,
+            "id": auth_session["user_id"],
+        },
+        projection={
+            "_id": 0,
+            "id": 1,
+            "tenant_id": 1,
+            "role": 1,
+            "active": 1,
+            "restricted_until": 1,
+            "must_change_password": 1,
+        },
+    )
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid")
     if user.get("active") is False:
@@ -155,10 +176,13 @@ async def get_principal(request: Request) -> Principal:
             "support:create", "payment:read", "payment:create", "payment:verify", "payment:refund",
             "directory:read", "consultation:join", "insurance:read", "insurance:write",
         }
-    return Principal(
+    principal = Principal(
         user_id=user["id"], tenant_id=user["tenant_id"], roles=frozenset({role}),
         permissions=frozenset(permissions), mfa_verified=bool(auth_session.get("mfa_verified")),
     )
+    if request is not None and hasattr(request, "state"):
+        request.state._teleconsult_principal = principal
+    return principal
 
 
 def require(

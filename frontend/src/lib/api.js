@@ -23,27 +23,138 @@ export function resolveAvatarUrl(rawUrl) {
   return url;
 }
 
-export async function apiRequest(path, options = {}) {
-  const headers =
-    options.body instanceof FormData
-      ? { ...(options.headers || {}) }
-      : { "Content-Type": "application/json", ...(options.headers || {}) };
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const url = `${API_BASE_URL}${normalizedPath}`;
-  const response = await fetch(url, {
-    ...options,
-    credentials: "include",
-    headers,
-  });
+const inFlightGetRequests = new Map();
+const staticApiCache = new Map();
+const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+const TRANSIENT_RETRY_STATUSES = new Set([502, 503, 504]);
 
-  const contentType = (
-    response.headers.get("content-type") || ""
-  ).toLowerCase();
-  if (contentType.includes("text/html")) {
-    throw new Error(
-      `API returned HTML instead of JSON from ${url}. Check VITE_API_BASE_URL (currently "${API_BASE_URL}") and verify that your FastAPI backend service is running and accessible.`,
-    );
+export function clearClientApiCache() {
+  inFlightGetRequests.clear();
+  staticApiCache.clear();
+}
+
+export function invalidateClientCachePrefix(prefix) {
+  for (const key of staticApiCache.keys()) {
+    if (key.startsWith(prefix)) {
+      staticApiCache.delete(key);
+    }
   }
+}
+
+export async function cachedGet(path, ttlMs = 60000, options = {}) {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const cached = staticApiCache.get(normalizedPath);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+  const value = await apiRequest(normalizedPath, options);
+  staticApiCache.set(normalizedPath, {
+    expiresAt: Date.now() + ttlMs,
+    value,
+  });
+  return value;
+}
+
+async function fetchWithTimeout(url, fetchOptions, timeoutMs, externalSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let onExternalAbort = null;
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      onExternalAbort = () => controller.abort(externalSignal.reason);
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...fetchOptions, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      const timeoutErr = new Error("Request timed out. Please try again.");
+      timeoutErr.name = "TimeoutError";
+      timeoutErr.status = 408;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    if (externalSignal && onExternalAbort) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+export async function apiRequest(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const isGet = method === "GET" && !options.body;
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+
+  if (isGet && !options.signal && inFlightGetRequests.has(normalizedPath)) {
+    return inFlightGetRequests.get(normalizedPath);
+  }
+
+  const requestPromise = (async () => {
+    const headers =
+      options.body instanceof FormData
+        ? { ...(options.headers || {}) }
+        : { "Content-Type": "application/json", ...(options.headers || {}) };
+    const url = `${API_BASE_URL}${normalizedPath}`;
+    const timeoutMs = options.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS;
+    const maxAttempts = isGet && !options.noRetry ? 2 : 1;
+
+    let response;
+    let lastError;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        response = await fetchWithTimeout(
+          url,
+          {
+            ...options,
+            credentials: "include",
+            headers,
+          },
+          timeoutMs,
+          options.signal,
+        );
+        if (
+          isGet &&
+          attempt + 1 < maxAttempts &&
+          TRANSIENT_RETRY_STATUSES.has(response.status)
+        ) {
+          await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
+          continue;
+        }
+        break;
+      } catch (err) {
+        lastError = err;
+        const isCallerAbort = Boolean(options.signal?.aborted);
+        const isRetryableNetwork =
+          isGet &&
+          !isCallerAbort &&
+          attempt + 1 < maxAttempts &&
+          (err?.name === "TypeError" || err?.name === "TimeoutError");
+        if (isRetryableNetwork) {
+          await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!response) throw lastError || new Error("Network request failed");
+
+    const contentType = (
+      response.headers.get("content-type") || ""
+    ).toLowerCase();
+    if (contentType.includes("text/html")) {
+      throw new Error(
+        `API returned HTML instead of JSON from ${url}. Check VITE_API_BASE_URL (currently "${API_BASE_URL}") and verify that your FastAPI backend service is running and accessible.`,
+      );
+    }
 
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
@@ -102,12 +213,22 @@ export async function apiRequest(path, options = {}) {
       `API returned invalid JSON (HTTP ${response.status}) for ${response.url || url}.`,
     );
   }
+  })();
+
+  if (isGet && !options.signal) {
+    inFlightGetRequests.set(normalizedPath, requestPromise);
+    requestPromise.finally(() => {
+      inFlightGetRequests.delete(normalizedPath);
+    });
+  }
+
+  return requestPromise;
 }
 
 export const patientApi = {
-  bookingOptions: () => apiRequest("/api/v1/patient/booking-options"),
-  profile: () => apiRequest("/patient/profile"),
-  getProfile: () => apiRequest("/patient/profile"),
+  bookingOptions: () => cachedGet("/api/v1/patient/booking-options", 120000),
+  profile: () => cachedGet("/patient/profile", 15000),
+  getProfile: () => cachedGet("/patient/profile", 15000),
   downloadPrescription: async (id) => {
     const response = await fetch(
       `${API_BASE_URL}/patient/clinical-outputs/prescriptions/${id}/download`,
@@ -129,24 +250,32 @@ export const patientApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateProfile: (profile) =>
-    apiRequest("/patient/profile", {
+  updateProfile: async (profile) => {
+    const res = await apiRequest("/patient/profile", {
       method: "PATCH",
       body: JSON.stringify(profile),
-    }),
-  uploadPhoto: (file) => {
+    });
+    invalidateClientCachePrefix("/patient/profile");
+    return res;
+  },
+  uploadPhoto: async (file) => {
     const formData = new FormData();
     formData.append("file", file);
-    return apiRequest("/patient/profile/photo", {
+    const res = await apiRequest("/patient/profile/photo", {
       method: "POST",
       body: formData,
     });
+    invalidateClientCachePrefix("/patient/profile");
+    return res;
   },
-  submitIntake: (intake) =>
-    apiRequest("/patient/intake", {
+  submitIntake: async (intake) => {
+    const res = await apiRequest("/patient/intake", {
       method: "POST",
       body: JSON.stringify(intake),
-    }),
+    });
+    invalidateClientCachePrefix("/patient/profile");
+    return res;
+  },
   consents: () => apiRequest("/patient/consents"),
   consentDocuments: () => apiRequest("/patient/consents/documents"),
   consentHistory: () => apiRequest("/patient/consents/history"),
@@ -158,9 +287,12 @@ export const patientApi = {
   withdrawConsent: (id) =>
     apiRequest(`/patient/consents/${id}/withdraw`, { method: "POST" }),
   doctors: (specialty, language) =>
-    apiRequest(
+    cachedGet(
       `/api/v1/patient/doctors?${new URLSearchParams({ ...(specialty ? { specialty } : {}), ...(language ? { language } : {}) })}`,
+      60000,
     ),
+  availabilitySummary: () =>
+    cachedGet("/api/v1/patient/doctors/availability-summary", 30000),
   availability: (doctorId) =>
     apiRequest(`/patient/doctors/${doctorId}/availability`),
   doctorAvailability: (doctorId) =>
@@ -252,7 +384,7 @@ export const doctorApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  medicalCouncils: () => apiRequest("/doctor/medical-councils"),
+  medicalCouncils: () => cachedGet("/doctor/medical-councils", 120000),
   register: (payload) => {
     const hasFile = Object.values(payload || {}).some((v) => v instanceof File);
     if (hasFile) {
@@ -448,7 +580,10 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  logout: () => apiRequest("/auth/logout", { method: "POST" }),
+  logout: async () => {
+    clearClientApiCache();
+    return apiRequest("/auth/logout", { method: "POST" });
+  },
   me: (options) => apiRequest("/auth/me", options),
   requestRecovery: (email) =>
     apiRequest("/auth/recovery", {
@@ -737,9 +872,13 @@ export const portalSupportApi = {
       }
     });
     const qs = urlParams.toString();
-    return apiRequest(`/api/v1/support-access/knowledge-base/articles${qs ? `?${qs}` : ""}`);
+    return cachedGet(
+      `/api/v1/support-access/knowledge-base/articles${qs ? `?${qs}` : ""}`,
+      60000,
+    );
   },
-  getKnowledgeBaseArticle: (id) => apiRequest(`/api/v1/support-access/knowledge-base/articles/${id}`),
+  getKnowledgeBaseArticle: (id) =>
+    cachedGet(`/api/v1/support-access/knowledge-base/articles/${id}`, 60000),
   submitArticleFeedback: (id, payload) =>
     apiRequest(`/api/v1/support-access/knowledge-base/articles/${id}/feedback`, {
       method: "POST",
@@ -756,7 +895,10 @@ export const portalSupportApi = {
       if (v !== undefined && v !== null && v !== "") urlParams.append(k, String(v));
     });
     const qs = urlParams.toString();
-    return apiRequest(`/api/v1/support-access/public-disruptions${qs ? `?${qs}` : ""}`);
+    return cachedGet(
+      `/api/v1/support-access/public-disruptions${qs ? `?${qs}` : ""}`,
+      30000,
+    );
   },
   createTicket: (payload) =>
     apiRequest("/api/v1/support-access/tickets", {
@@ -801,7 +943,7 @@ export const contactApi = {
 };
 
 export const portalConfigApi = {
-  get: () => apiRequest("/config/patient-portal"),
+  get: () => cachedGet("/config/patient-portal", 60000),
 };
 
 export const adminApi = {
@@ -1956,7 +2098,8 @@ export const secopsDashboardApi = {
 };
 
 export const resolutionApi = {
-  getPolicyDisclosure: () => apiRequest("/api/v1/resolution/policy/disclosure"),
+  getPolicyDisclosure: () =>
+    cachedGet("/api/v1/resolution/policy/disclosure", 60000),
   getActivePolicy: () => apiRequest("/api/v1/resolution/policy"),
   listPolicyVersions: () => apiRequest("/api/v1/resolution/policy/versions"),
   publishPolicyVersion: (payload) =>

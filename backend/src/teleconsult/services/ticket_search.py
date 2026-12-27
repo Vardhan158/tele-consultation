@@ -12,6 +12,7 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -20,6 +21,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from teleconsult.kernel.mongodb.client import find_with_projection
 from teleconsult.services import support_rbac as rbac
 from teleconsult.services import support_sla
 
@@ -275,13 +277,37 @@ async def execute_ticket_search(
         sort_spec = [(primary_sort, direction), ("id", direction)]
 
     cursor = db["support_tickets"].find(base_query).sort(sort_spec).skip(skip).limit(valid_page_size)
-    items = [dict(x) async for x in cursor]
-    total_count = await db["support_tickets"].count_documents(base_query)
+    items_task = cursor.to_list(valid_page_size)
+    total_task = db["support_tickets"].count_documents(base_query)
+    sla_task = (
+        asyncio.sleep(0, result=config)
+        if config is not None
+        else support_sla.get_tenant_sla_config(db, tenant_id)
+    )
+    depts_task = rbac.list_departments(db, tenant_id)
 
-    sla_config = config or await support_sla.get_tenant_sla_config(db, tenant_id)
-    departments_by_id = {
-        d["id"]: d for d in await rbac.list_departments(db, tenant_id)
-    }
+    items_raw, total_count, sla_config, depts = await asyncio.gather(
+        items_task, total_task, sla_task, depts_task
+    )
+    items = [dict(x) for x in items_raw]
+    departments_by_id = {d["id"]: d for d in depts}
+
+    ticket_ids = [
+        str(x.get("id") or x.get("ticket_id"))
+        for x in items
+        if (x.get("id") or x.get("ticket_id"))
+    ]
+    escalations_by_ticket: dict[str, dict[str, Any]] = {}
+    if ticket_ids:
+        esc_docs = await find_with_projection(
+            db["support_escalations"],
+            {"tenant_id": tenant_id, "original_ticket_id": {"$in": ticket_ids}},
+            projection={"_id": 0, "id": 1, "original_ticket_id": 1, "status": 1, "destination_team": 1},
+        ).to_list(len(ticket_ids) * 2)
+        for esc in esc_docs:
+            orig_id = str(esc.get("original_ticket_id") or "")
+            if orig_id and orig_id not in escalations_by_ticket:
+                escalations_by_ticket[orig_id] = esc
 
     cleaned_items: list[dict[str, Any]] = []
     for item in items:
@@ -300,7 +326,7 @@ async def execute_ticket_search(
         item["sla"] = sla_info
 
         if item_id:
-            esc = await db["support_escalations"].find_one({"tenant_id": tenant_id, "original_ticket_id": item_id})
+            esc = escalations_by_ticket.get(str(item_id))
             if esc:
                 item["escalation_id"] = esc.get("id")
                 item["escalation_status"] = esc.get("status")

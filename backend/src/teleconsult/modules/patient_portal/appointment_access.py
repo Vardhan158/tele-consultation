@@ -5,6 +5,7 @@ from typing import Any
 from pymongo import ReturnDocument
 
 from teleconsult.kernel.authz.policy import Principal
+from teleconsult.kernel.mongodb.client import find_with_projection
 
 JOINABLE_STATUSES = {"confirmed", "checked_in", "in_progress"}
 SETTLED_STATUSES = {"captured", "success", "not_required", "no_payment_required", "not_needed"}
@@ -37,10 +38,15 @@ async def patient_identity_ids(database: Any, principal: Principal) -> list[str]
     """Resolve only explicit account/profile links within the authenticated tenant."""
     ids = {str(principal.user_id)}
     for collection, fields in (("users", ("id", "user_id")), ("patients", ("id", "user_id", "user_account_id"))):
-        documents = await database[collection].find({
-            "tenant_id": str(principal.tenant_id),
-            "$or": [{field: {"$in": list(ids)}} for field in fields],
-        }).to_list(None)
+        proj = {"_id": 0, **{field: 1 for field in fields}}
+        documents = await find_with_projection(
+            database[collection],
+            {
+                "tenant_id": str(principal.tenant_id),
+                "$or": [{field: {"$in": list(ids)}} for field in fields],
+            },
+            projection=proj,
+        ).to_list(None)
         for document in documents:
             ids.update(str(document[field]) for field in fields if document.get(field))
     return sorted(ids)

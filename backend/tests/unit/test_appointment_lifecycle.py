@@ -99,16 +99,15 @@ async def test_support_reschedule_releases_and_reserves_slots_with_ist_normaliza
     original_start, replacement_start = await _seed_lifecycle(db)
     monkeypatch.setattr(mongo_database, "database", lambda: db)
     app.dependency_overrides[support_dashboard_routes.support_agent] = lambda: PRINCIPAL
-
-    replacement_local = replacement_start.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
-    payload = {
-        "action": "reschedule",
-        "starts_at": replacement_local.isoformat(),
-        "reason": "Patient requested a different time",
-        "ticket_id": TICKET_ID,
-        "idempotency_key": "reschedule-request-1",
-    }
     try:
+        replacement_local = replacement_start.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        payload = {
+            "action": "reschedule",
+            "starts_at": replacement_local.isoformat(),
+            "reason": "Patient requested a different time",
+            "ticket_id": TICKET_ID,
+            "idempotency_key": "reschedule-request-1",
+        }
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
             api_response = await client.post(
                 f"/api/v1/support-dashboard/appointments/{APPOINTMENT_ID}/action",

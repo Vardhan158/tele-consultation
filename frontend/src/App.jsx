@@ -1,45 +1,46 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { authApi, patientApi } from "./lib/api";
+import { useAuth } from "./context/AuthContext";
 import { getWorkspacePathForRole, isAuthorizedRouteForRole } from "./lib/roleRouting";
 import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
 import Layout from "./components/layout/Layout";
 import AuthScreen from "./components/auth/AuthScreen";
 import ForcePasswordChangeScreen from "./components/auth/ForcePasswordChangeScreen";
-import LandingScreen from "./components/public/LandingScreen";
-import AboutUsScreen from "./components/public/AboutUsScreen";
-import FaqsScreen from "./components/public/FaqsScreen";
-import ServicesScreen from "./components/public/ServicesScreen";
-import ContactScreen from "./components/public/ContactScreen";
-import DashboardScreen from "./components/screens/DashboardScreen";
-import FindDoctorsScreen from "./components/screens/FindDoctorsScreen";
-import AppointmentsScreen from "./components/screens/AppointmentsScreen";
-import VideoConsultationScreen from "./components/screens/VideoConsultationScreen";
-import MedicalRecordsScreen from "./components/screens/MedicalRecordsScreen";
-import PrescriptionsScreen from "./components/screens/PrescriptionsScreen";
-import ConsultationSummariesScreen from "./components/screens/ConsultationSummariesScreen";
-import FollowUpCareScreen from "./components/screens/FollowUpCareScreen";
-import PaymentsScreen from "./components/screens/PaymentsScreen";
-import NotificationsScreen from "./components/screens/NotificationsScreen";
-import SettingsScreen from "./components/screens/SettingsScreen";
-import ProfileScreen from "./components/screens/ProfileScreen";
-import ConsentScreen from "./components/screens/ConsentScreen";
-import SupportScreen from "./components/screens/SupportScreen";
-import MyInsuranceScreen from "./components/screens/MyInsuranceScreen";
-import DoctorDashboardScreen from "./components/screens/DoctorDashboardScreen";
-import DoctorRegistrationScreen from "./components/auth/DoctorRegistrationScreen";
-import DoctorVerifyEmailScreen from "./components/auth/DoctorVerifyEmailScreen";
-import DoctorPendingApprovalScreen from "./components/auth/DoctorPendingApprovalScreen";
-import DoctorAppointmentsScreen from "./components/screens/DoctorAppointmentsScreen";
-import DoctorPatientsScreen from "./components/screens/DoctorPatientsScreen";
-import DoctorAvailabilityScreen from "./components/screens/DoctorAvailabilityScreen";
-import DoctorSettingsScreen from "./components/screens/DoctorSettingsScreen";
-import DoctorConsultationScreen from "./components/screens/DoctorConsultationScreen";
-import DoctorNotificationsScreen from "./components/screens/DoctorNotificationsScreen";
-import ClinicAdminDashboard from "./components/admin/ClinicAdminDashboard";
-import SupportDashboardScreen from "./components/support/SupportDashboardScreen";
-import RefundApprovalDashboard from "./components/support/RefundApprovalDashboard";
-import SecOpsDashboardScreen from "./components/secops/SecOpsDashboardScreen";
+
+const LandingScreen = lazy(() => import("./components/public/LandingScreen"));
+const AboutUsScreen = lazy(() => import("./components/public/AboutUsScreen"));
+const FaqsScreen = lazy(() => import("./components/public/FaqsScreen"));
+const ServicesScreen = lazy(() => import("./components/public/ServicesScreen"));
+const ContactScreen = lazy(() => import("./components/public/ContactScreen"));
+const DashboardScreen = lazy(() => import("./components/screens/DashboardScreen"));
+const FindDoctorsScreen = lazy(() => import("./components/screens/FindDoctorsScreen"));
+const AppointmentsScreen = lazy(() => import("./components/screens/AppointmentsScreen"));
+const VideoConsultationScreen = lazy(() => import("./components/screens/VideoConsultationScreen"));
+const MedicalRecordsScreen = lazy(() => import("./components/screens/MedicalRecordsScreen"));
+const PrescriptionsScreen = lazy(() => import("./components/screens/PrescriptionsScreen"));
+const ConsultationSummariesScreen = lazy(() => import("./components/screens/ConsultationSummariesScreen"));
+const FollowUpCareScreen = lazy(() => import("./components/screens/FollowUpCareScreen"));
+const PaymentsScreen = lazy(() => import("./components/screens/PaymentsScreen"));
+const NotificationsScreen = lazy(() => import("./components/screens/NotificationsScreen"));
+const SettingsScreen = lazy(() => import("./components/screens/SettingsScreen"));
+const ProfileScreen = lazy(() => import("./components/screens/ProfileScreen"));
+const ConsentScreen = lazy(() => import("./components/screens/ConsentScreen"));
+const SupportScreen = lazy(() => import("./components/screens/SupportScreen"));
+const MyInsuranceScreen = lazy(() => import("./components/screens/MyInsuranceScreen"));
+const DoctorDashboardScreen = lazy(() => import("./components/screens/DoctorDashboardScreen"));
+const DoctorRegistrationScreen = lazy(() => import("./components/auth/DoctorRegistrationScreen"));
+const DoctorVerifyEmailScreen = lazy(() => import("./components/auth/DoctorVerifyEmailScreen"));
+const DoctorPendingApprovalScreen = lazy(() => import("./components/auth/DoctorPendingApprovalScreen"));
+const DoctorAppointmentsScreen = lazy(() => import("./components/screens/DoctorAppointmentsScreen"));
+const DoctorPatientsScreen = lazy(() => import("./components/screens/DoctorPatientsScreen"));
+const DoctorAvailabilityScreen = lazy(() => import("./components/screens/DoctorAvailabilityScreen"));
+const DoctorSettingsScreen = lazy(() => import("./components/screens/DoctorSettingsScreen"));
+const DoctorConsultationScreen = lazy(() => import("./components/screens/DoctorConsultationScreen"));
+const DoctorNotificationsScreen = lazy(() => import("./components/screens/DoctorNotificationsScreen"));
+const ClinicAdminDashboard = lazy(() => import("./components/admin/ClinicAdminDashboard"));
+const SupportDashboardScreen = lazy(() => import("./components/support/SupportDashboardScreen"));
+const RefundApprovalDashboard = lazy(() => import("./components/support/RefundApprovalDashboard"));
+const SecOpsDashboardScreen = lazy(() => import("./components/secops/SecOpsDashboardScreen"));
 
 const PATH_TO_TAB = {
   "/dashboard": "dashboard",
@@ -119,61 +120,21 @@ export default function App() {
 function AppContent() {
   const navigate = useNavigate();
   const location = useLocation();
+  const {
+    authenticated,
+    checkingAuth,
+    user: patient,
+    refreshUser,
+    updateUser,
+    signOut: authSignOut,
+  } = useAuth();
   const [activeTab, setActiveTab] = useState(() => tabFromLocation());
   const [navParams, setNavParams] = useState(null);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true);
   const [entryMode, setEntryMode] = useState(() => entryModeFromLocation());
-  const [patient, setPatient] = useState(null);
   const [registeredDoctorEmail, setRegisteredDoctorEmail] = useState("");
 
   const authCheckInFlightRef = useRef(false);
   const lastForbiddenRefreshRef = useRef(0);
-
-  const refreshUser = useCallback(async () => {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
-      const result = await authApi
-        .me({ signal: controller.signal })
-        .finally(() => clearTimeout(timeoutId));
-      if (result?.authenticated) {
-        setAuthenticated(true);
-        let userState = { ...result };
-        if (result.role === "patient") {
-          try {
-            const profile = await patientApi.getProfile();
-            if (profile) {
-              userState = {
-                ...userState,
-                ...profile,
-                avatar_url: profile.avatar_url || result.avatar_url,
-                full_name: profile.full_name || result.full_name,
-              };
-            }
-          } catch {
-            // fallback to authApi.me result
-          }
-        }
-        setPatient(userState);
-        return userState;
-      } else {
-        setAuthenticated(false);
-        setPatient(null);
-        return null;
-      }
-    } catch {
-      setAuthenticated(false);
-      setPatient(null);
-      return null;
-    } finally {
-      setCheckingAuth(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshUser();
-  }, [refreshUser]);
 
   useEffect(() => {
     if (!authenticated || !patient?.role) return undefined;
@@ -320,8 +281,6 @@ function AppContent() {
         onAuthenticated={() => {
           refreshUser().then((res) => {
             if (!res?.authenticated) {
-              setAuthenticated(false);
-              setPatient(null);
               navigate("/login", { replace: true });
             } else {
               const target = getWorkspacePathForRole(res.role);
@@ -337,9 +296,7 @@ function AppContent() {
   }
 
   const signOut = async () => {
-    await authApi.logout().catch(() => {});
-    setAuthenticated(false);
-    setPatient(null);
+    await authSignOut();
     navigate("/", { replace: true });
   };
 
@@ -480,9 +437,7 @@ function AppContent() {
         return (
           <ProfileScreen
             onNavigate={handleNavigate}
-            onUserUpdate={(updates) =>
-              setPatient((prev) => (prev ? { ...prev, ...updates } : prev))
-            }
+            onUserUpdate={(updates) => updateUser(updates)}
           />
         );
       case "consent":

@@ -82,10 +82,17 @@ export default function ClinicOverviewTab({ onSelectTab }) {
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center text-[#577877]">
-        <span className="material-symbols-outlined animate-spin text-3xl">
-          sync
-        </span>
+      <div className="space-y-6 font-sans animate-pulse">
+        <div className="rounded-2xl bg-[#1F6E5E]/25 h-36 sm:h-40 w-full" />
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
+          {Array.from({ length: 7 }).map((_, i) => (
+            <div key={i} className="care-card p-4 h-24 flex flex-col justify-center gap-2">
+              <div className="h-6 w-12 mx-auto rounded bg-[#577877]/15" />
+              <div className="h-3 w-16 mx-auto rounded bg-[#577877]/10" />
+            </div>
+          ))}
+        </div>
+        <div className="care-card p-6 h-56 w-full" />
       </div>
     );
   }

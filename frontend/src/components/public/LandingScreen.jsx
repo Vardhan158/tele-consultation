@@ -93,7 +93,7 @@ export default function LandingScreen({
   onRegister,
   onFindDoctor,
 }) {
-  const [heroMounted, setHeroMounted] = useState(false);
+  const [heroMounted, setHeroMounted] = useState(true);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [newsletterEmail, setNewsletterEmail] = useState("");
@@ -383,6 +383,7 @@ export default function LandingScreen({
               alt="Physician at Kaizen Care"
               className="w-auto h-auto max-h-[min(36svh,340px)] lg:max-h-[clamp(460px,68svh,610px)] object-contain object-bottom pointer-events-none select-none drop-shadow-sm"
               loading="eager"
+              fetchPriority="high"
             />
           </div>
         </div>

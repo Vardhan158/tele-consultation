@@ -22,12 +22,21 @@ async def list_doctor_notifications(
     ).sort("created_at", -1).limit(100)
     results = []
     async for document in cursor:
-        if document.get("notification_type") == "APPOINTMENT_CONFIRMED" and document.get("appointment_starts_at"):
-            document = dict(document)
-            document["body"] = format_appointment_message(
-                document.get("body", ""), document.get("patient_display_name") or "Patient", document["appointment_starts_at"]
+        doc = dict(document)
+        doc.pop("_id", None)
+        doc["id"] = str(doc.get("id") or document.get("_id") or "")
+        doc["event_type"] = str(doc.get("event_type") or doc.get("type") or "general")
+        doc["channel"] = str(doc.get("channel") or "in_app")
+        doc["subject"] = str(doc.get("subject") or doc.get("title") or "Notification")
+        doc["body"] = str(doc.get("body") or doc.get("message") or "")
+        doc["status"] = str(doc.get("status") or "delivered")
+        if doc.get("created_at") is None:
+            doc["created_at"] = datetime.now(UTC)
+        if doc.get("notification_type") == "APPOINTMENT_CONFIRMED" and doc.get("appointment_starts_at"):
+            doc["body"] = format_appointment_message(
+                doc.get("body", ""), doc.get("patient_display_name") or "Patient", doc["appointment_starts_at"]
             )
-        results.append(NotificationResponse.model_validate(document))
+        results.append(NotificationResponse.model_validate(doc))
     return results
 
 

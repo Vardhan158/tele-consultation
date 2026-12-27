@@ -22,12 +22,26 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
   const [resolutions, setResolutions] = useState([]);
   const [recNotes, setRecNotes] = useState({});
 
+  const userRole = String(user?.role || "").toLowerCase();
+
   const loadRefunds = useCallback(async ({ clearMessage = true } = {}) => {
     setLoading(true);
     try {
+      const canReadResolutions = [
+        "support",
+        "support_supervisor",
+        "clinic_admin",
+        "platform_admin",
+        "admin",
+        "finance",
+        "refund_supervisor",
+        "supervisor",
+      ].includes(userRole);
       const [response, resCases] = await Promise.all([
         adminApi.refundRequests(),
-        resolutionApi.supportListResolutions().catch(() => []),
+        canReadResolutions
+          ? resolutionApi.supportListResolutions().catch(() => [])
+          : Promise.resolve([]),
       ]);
       setRefunds(Array.isArray(response?.items) ? response.items : []);
       setResolutions(Array.isArray(resCases) ? resCases : []);
@@ -37,7 +51,7 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userRole]);
 
   useEffect(() => {
     loadRefunds();

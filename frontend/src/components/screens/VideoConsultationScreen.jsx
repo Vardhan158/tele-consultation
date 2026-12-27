@@ -4,14 +4,18 @@ import {
   patientApi,
   clinicalApi,
 } from "../../lib/api";
+import { useAuth } from "../../context/AuthContext";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 
 export default function VideoConsultationScreen({ onNavigate }) {
+  const { user: patientProfile } = useAuth();
   const [appointmentId, setAppointmentId] = useState(
-    () => localStorage.getItem("teleconsult_appointment_id") || "",
+    () =>
+      new URLSearchParams(window.location.search).get("appointmentId") ||
+      localStorage.getItem("teleconsult_appointment_id") ||
+      "",
   );
   const [appointment, setAppointment] = useState(null);
-  const [patientProfile, setPatientProfile] = useState(null);
   const [prescriptions, setPrescriptions] = useState([]);
   const [roomAuth, setRoomAuth] = useState(null);
   const [roomState, setRoomState] = useState(() => {
@@ -79,43 +83,42 @@ export default function VideoConsultationScreen({ onNavigate }) {
   }, [appointment, appointmentId, roomState, roomAuth]);
 
   useEffect(() => {
-    patientApi
-      .profile()
-      .then((p) => {
-        if (p) setPatientProfile(p);
-      })
-      .catch(() => {});
-
+    let cancelled = false;
     patientApi
       .appointments()
       .then((items) => {
-        if (Array.isArray(items) && items.length > 0) {
-          const found = appointmentId
-            ? items.find((item) => item.id === appointmentId)
-            : items.find((item) =>
-                ["confirmed", "checked_in"].includes(item.status),
-              ) || items[0];
+        if (cancelled || !Array.isArray(items) || items.length === 0) return;
+        const found = appointmentId
+          ? items.find((item) => item.id === appointmentId)
+          : items.find((item) =>
+              ["confirmed", "checked_in"].includes(item.status),
+            ) || items[0];
 
-          if (found) {
-            setAppointment(found);
-            if (!appointmentId) {
-              setAppointmentId(found.id);
-            }
+        if (found) {
+          setAppointment(found);
+          if (!appointmentId) {
+            setAppointmentId(found.id);
           }
         }
       })
       .catch(() => {});
-  }, [appointmentId]);
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount; URL appointmentId is read in initial state so setting found.id does not double-fetch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Real-time polling effect (every 3 seconds) for newly published e-prescriptions matching active appointment ID
+  // Fetch prescriptions on appointment change / call transition; push updates arrive via Socket.IO
   useEffect(() => {
     const targetAptId = appointment?.id || appointmentId;
-    if (!targetAptId) return;
+    if (!targetAptId) return undefined;
 
+    let cancelled = false;
     const fetchPrescriptions = async () => {
       try {
         const items = await clinicalApi.prescriptions();
-        if (Array.isArray(items)) {
+        if (!cancelled && Array.isArray(items)) {
           const matching = items.filter(
             (rx) =>
               String(
@@ -125,15 +128,19 @@ export default function VideoConsultationScreen({ onNavigate }) {
           const relevantRx = matching.length > 0 ? matching : items;
           setPrescriptions(relevantRx);
         }
-      } catch (err) {
-        console.error("Failed to poll prescriptions:", err);
+      } catch {
+        // ignore transient prescription refresh error
       }
     };
 
     fetchPrescriptions();
-    const interval = setInterval(fetchPrescriptions, 3000);
-    return () => clearInterval(interval);
-  }, [appointment?.id, appointmentId]);
+    if (roomState !== "IN_CALL") return () => { cancelled = true; };
+    const interval = setInterval(fetchPrescriptions, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [appointment?.id, appointmentId, roomState]);
 
   // Duration timer when IN_CALL
   useEffect(() => {

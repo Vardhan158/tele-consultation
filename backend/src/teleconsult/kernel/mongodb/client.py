@@ -63,8 +63,13 @@ class MongoDatabase:
             settings.mongodb_uri,
             serverSelectionTimeoutMS=settings.mongodb_server_selection_timeout_ms,
             connectTimeoutMS=settings.mongodb_connect_timeout_ms,
+            socketTimeoutMS=45000,
             maxPoolSize=settings.mongodb_max_pool_size,
             minPoolSize=settings.mongodb_min_pool_size,
+            maxIdleTimeMS=45000,
+            heartbeatFrequencyMS=10000,
+            retryReads=True,
+            retryWrites=True,
             appname="kaizentrix-care",
         )
         self._loop = current_loop
@@ -151,3 +156,48 @@ async def mongo_lifespan() -> AsyncIterator[None]:
         yield
     finally:
         await mongo_database.close()
+
+
+def find_with_projection(
+    collection: Any,
+    query: dict[str, Any],
+    projection: dict[str, int] | None = None,
+) -> Any:
+    """Execute collection.find with projection, falling back gracefully for lightweight test mocks."""
+    if not projection:
+        return collection.find(query)
+    try:
+        return collection.find(query, projection=projection)
+    except TypeError:
+        return collection.find(query)
+
+
+async def find_one_with_projection(
+    collection: Any,
+    query: dict[str, Any],
+    projection: dict[str, int] | None = None,
+    *,
+    sort: list[tuple[str, int]] | None = None,
+) -> Any:
+    """Execute collection.find_one with projection, falling back gracefully for lightweight test mocks."""
+    kwargs: dict[str, Any] = {}
+    if sort is not None:
+        kwargs["sort"] = sort
+    if projection:
+        try:
+            return await collection.find_one(query, projection=projection, **kwargs)
+        except TypeError:
+            pass
+    return await collection.find_one(query, **kwargs)
+
+
+async def cursor_to_list(cursor: Any, length: int | None = None) -> list[dict[str, Any]]:
+    """Collect a PyMongo cursor or lightweight async-iterable test MockCursor."""
+    if hasattr(cursor, "to_list"):
+        return await cursor.to_list(length)
+    items: list[dict[str, Any]] = []
+    async for doc in cursor:
+        items.append(doc)
+        if length is not None and len(items) >= length:
+            break
+    return items

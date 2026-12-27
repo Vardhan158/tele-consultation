@@ -16,6 +16,7 @@ members may use.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -110,8 +111,18 @@ def _department_visibility(tenant_id: str, clinic_id: str | None) -> dict[str, A
 
 async def ensure_default_departments(db: Any, tenant_id: str, actor_id: str | None = None) -> None:
     """Idempotently seed the default departments for a tenant (never overwrites edits)."""
+    default_keys = [template["key"] for template in DEFAULT_DEPARTMENTS]
+    try:
+        existing_count = await db["support_departments"].count_documents(
+            {"tenant_id": tenant_id, "key": {"$in": default_keys}},
+        )
+        if existing_count >= len(DEFAULT_DEPARTMENTS):
+            return
+    except Exception:
+        pass
     now = datetime.now(UTC)
-    for template in DEFAULT_DEPARTMENTS:
+
+    async def _upsert_default(template: dict[str, Any]) -> None:
         await db["support_departments"].update_one(
             {"tenant_id": tenant_id, "key": template["key"]},
             {"$setOnInsert": {
@@ -130,6 +141,8 @@ async def ensure_default_departments(db: Any, tenant_id: str, actor_id: str | No
             }},
             upsert=True,
         )
+
+    await asyncio.gather(*(_upsert_default(template) for template in DEFAULT_DEPARTMENTS))
 
 
 async def list_departments(

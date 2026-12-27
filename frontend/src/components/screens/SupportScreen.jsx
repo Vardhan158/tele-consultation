@@ -682,8 +682,10 @@ export default function SupportScreen({
 
             {/* Ticket List */}
             {loadingTickets ? (
-              <div className="py-10 text-center text-xs text-[#577877]">
-                Loading your support tickets…
+              <div className="space-y-2.5 min-h-[360px] animate-pulse" aria-hidden="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="h-20 rounded-xl bg-[#F0F5F7]/80 border border-[#577877]/10" />
+                ))}
               </div>
             ) : tickets.length === 0 ? (
               <div className="py-10 px-4 text-center rounded-xl bg-[#F0F5F7]/70 border border-dashed border-[#577877]/25 space-y-2.5">
@@ -768,8 +770,15 @@ export default function SupportScreen({
           </div>
 
           {/* Right Column (7 cols): Ticket Details, Status & Priority, Conversation & Replies, Resolution History */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#577877]/15 p-5 sm:p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-5">
-            {!selectedTicket ? (
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#577877]/15 p-5 sm:p-6 shadow-[0_4px_20px_-2px_rgba(22,38,35,0.05)] space-y-5 min-h-[360px]">
+            {loadingTickets && !selectedTicket ? (
+              <div className="space-y-4 animate-pulse py-4" aria-hidden="true">
+                <div className="h-6 w-48 rounded bg-[#F0F5F7]" />
+                <div className="h-8 w-3/4 rounded bg-[#F0F5F7]" />
+                <div className="h-32 w-full rounded-xl bg-[#F0F5F7]/80" />
+                <div className="h-28 w-full rounded-xl bg-[#F0F5F7]/60" />
+              </div>
+            ) : !selectedTicket ? (
               <div className="py-16 text-center space-y-3 text-[#577877]">
                 <span className="material-symbols-outlined text-4xl text-[#25836F]/70">
                   headset_mic

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -18,7 +19,7 @@ from teleconsult.adapters.email.templates import (
     render_verification_email_html,
 )
 from teleconsult.config.settings import get_settings
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.mongodb.client import find_one_with_projection, mongo_database
 from teleconsult.modules.identity.schemas import (
     ChangePasswordRequest,
     LoginRequest,
@@ -248,7 +249,7 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
         "full_name": payload.full_name.strip(),
         "email": email,
         "mobile_number": payload.mobile_number,
-        "password_hash": password_hash(payload.password),
+        "password_hash": await asyncio.to_thread(password_hash, payload.password),
         "terms_version": payload.terms_version,
         "terms_accepted_at": now,
         "verified_at": None,
@@ -308,7 +309,7 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
         "tenant_id": settings.default_tenant_id,
         "email": payload.email.strip().lower(),
     })
-    if user is None or not password_matches(payload.password, user.get("password_hash", "")):
+    if user is None or not await asyncio.to_thread(password_matches, payload.password, user.get("password_hash", "")):
         await database["audit_logs"].insert_one({
             "id": str(uuid4()),
             "tenant_id": settings.default_tenant_id,
@@ -520,6 +521,53 @@ def _is_restricted(user: dict[str, Any], now_dt: datetime) -> bool:
     return restricted_until > now_dt
 
 
+def _dt_age_seconds(value: Any, now_dt: datetime) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return (now_dt - value).total_seconds()
+
+
+async def _touch_session_activity(
+    database: Any,
+    *,
+    sess_token_hash: str,
+    tenant_id: str,
+    user_id: str,
+    now_dt: datetime,
+    update_session: bool,
+    update_user: bool,
+) -> None:
+    try:
+        tasks = []
+        if update_session:
+            tasks.append(
+                database["user_sessions"].update_one(
+                    {"token_hash": sess_token_hash, "revoked_at": {"$exists": False}},
+                    {"$set": {"last_seen_at": now_dt}, "$unset": {"disconnected_at": ""}},
+                )
+            )
+        if update_user:
+            tasks.append(
+                database["users"].update_one(
+                    {"tenant_id": tenant_id, "id": user_id},
+                    {"$set": {"last_activity_at": now_dt}},
+                )
+            )
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+    except Exception:
+        pass
+
+
 @router.get("/me")
 async def get_me(request: Request) -> dict[str, object]:
     settings = get_settings()
@@ -531,53 +579,103 @@ async def get_me(request: Request) -> dict[str, object]:
 
     database = mongo_database.database()
     now_dt = datetime.now(UTC)
-    session = await database["user_sessions"].find_one(_active_session_query(raw_token))
+    sess_hash = token_hash(raw_token)
+    session = await find_one_with_projection(
+        database["user_sessions"],
+        _active_session_query(raw_token),
+        projection={
+            "_id": 0,
+            "tenant_id": 1,
+            "user_id": 1,
+            "last_seen_at": 1,
+            "disconnected_at": 1,
+        },
+    )
     if not session:
         raise HTTPException(status_code=401, detail="Session expired or invalid")
 
-    user = await database["users"].find_one({
-        "tenant_id": session.get("tenant_id", settings.default_tenant_id),
-        "id": session["user_id"],
-    })
+    user_tenant_id = session.get("tenant_id", settings.default_tenant_id)
+    user = await find_one_with_projection(
+        database["users"],
+        {"tenant_id": user_tenant_id, "id": session["user_id"]},
+        projection={
+            "_id": 1,
+            "id": 1,
+            "tenant_id": 1,
+            "full_name": 1,
+            "email": 1,
+            "mobile_number": 1,
+            "date_of_birth": 1,
+            "gender": 1,
+            "role": 1,
+            "active": 1,
+            "restricted_until": 1,
+            "verified_at": 1,
+            "must_change_password": 1,
+            "avatar_url": 1,
+            "last_activity_at": 1,
+        },
+    )
     if not user or user.get("active") is False or _is_restricted(user, now_dt):
         raise HTTPException(status_code=401, detail="Session expired or invalid")
 
-    try:
-        await database["user_sessions"].update_one(
-            {"token_hash": token_hash(raw_token), "revoked_at": {"$exists": False}},
-            {"$set": {"last_seen_at": now_dt}, "$unset": {"disconnected_at": ""}},
+    sess_age = _dt_age_seconds(session.get("last_seen_at"), now_dt)
+    user_age = _dt_age_seconds(user.get("last_activity_at"), now_dt)
+    need_sess_touch = bool(session.get("disconnected_at") is not None or sess_age is None or sess_age >= 60.0)
+    need_user_touch = bool(user_age is None or user_age >= 60.0)
+    if need_sess_touch or need_user_touch:
+        asyncio.create_task(
+            _touch_session_activity(
+                database,
+                sess_token_hash=sess_hash,
+                tenant_id=user.get("tenant_id", settings.default_tenant_id),
+                user_id=user["id"],
+                now_dt=now_dt,
+                update_session=need_sess_touch,
+                update_user=need_user_touch,
+            )
         )
-        await database["users"].update_one(
-            {"tenant_id": user.get("tenant_id", settings.default_tenant_id), "id": user["id"]},
-            {"$set": {"last_activity_at": now_dt}},
-        )
-    except Exception:
-        pass
 
     user_tenant_id = user.get("tenant_id", settings.default_tenant_id)
+    role = user.get("role", "patient")
     approval_status = "approved"
     rejection_reason = None
     doc = None
-    if user.get("role") == "doctor":
-        doc = await database["doctors"].find_one({
-            "tenant_id": user_tenant_id,
-            "$or": [{"id": user["id"]}, {"user_id": user["id"]}, {"user_account_id": user["id"]}]
-        })
+    patient_doc = None
+    if role == "doctor":
+        doc = await find_one_with_projection(
+            database["doctors"],
+            {
+                "tenant_id": user_tenant_id,
+                "$or": [{"id": user["id"]}, {"user_id": user["id"]}, {"user_account_id": user["id"]}],
+            },
+            projection={
+                "_id": 0,
+                "approval_status": 1,
+                "rejection_reason": 1,
+                "avatar_url": 1,
+                "date_of_birth": 1,
+                "gender": 1,
+            },
+        )
         approval_status = doc.get("approval_status", "pending") if doc else "pending"
         rejection_reason = doc.get("rejection_reason") if doc else None
+    else:
+        patient_doc = await find_one_with_projection(
+            database["patients"],
+            {
+                "tenant_id": user_tenant_id,
+                "$or": [{"user_id": user["id"]}, {"id": user["id"]}],
+            },
+            projection={"_id": 0, "full_name": 1, "avatar_url": 1},
+        )
 
     avatar_url = None
-    patient_doc = None
-    if user.get("role") == "doctor":
+    if role == "doctor":
         if doc and doc.get("avatar_url"):
             avatar_url = sanitize_avatar_url(doc.get("avatar_url"))
-    else:
-        patient_doc = await database["patients"].find_one({
-            "tenant_id": user_tenant_id,
-            "$or": [{"user_id": user["id"]}, {"id": user["id"]}],
-        })
-        if patient_doc and patient_doc.get("avatar_url"):
-            avatar_url = sanitize_avatar_url(patient_doc.get("avatar_url"))
+    elif patient_doc and patient_doc.get("avatar_url"):
+        avatar_url = sanitize_avatar_url(patient_doc.get("avatar_url"))
 
     if not avatar_url:
         avatar_url = sanitize_avatar_url(user.get("avatar_url"))
@@ -585,7 +683,7 @@ async def get_me(request: Request) -> dict[str, object]:
         try:
             await database["users"].update_one(
                 {"_id": user["_id"]},
-                {"$set": {"avatar_url": avatar_url}}
+                {"$set": {"avatar_url": avatar_url}},
             )
         except Exception:
             pass
@@ -596,9 +694,9 @@ async def get_me(request: Request) -> dict[str, object]:
         "authenticated": True, "user_id": user["id"],
         "tenant_id": user_tenant_id, "full_name": full_name,
         "email": user.get("email"), "phone": user.get("mobile_number"),
-        "date_of_birth": user.get("date_of_birth") or (doc.get("date_of_birth") if user.get("role") == "doctor" and doc else None),
-        "gender": user.get("gender") or (doc.get("gender") if user.get("role") == "doctor" and doc else None),
-        "role": user.get("role", "patient"),
+        "date_of_birth": user.get("date_of_birth") or (doc.get("date_of_birth") if role == "doctor" and doc else None),
+        "gender": user.get("gender") or (doc.get("gender") if role == "doctor" and doc else None),
+        "role": role,
         "approval_status": approval_status,
         "rejection_reason": rejection_reason,
         "email_verified": bool(user.get("verified_at")),
@@ -631,9 +729,9 @@ async def change_password_authenticated(
         raise HTTPException(status_code=401, detail="User account not found")
     if user.get("active") is False or _is_restricted(user, now):
         raise HTTPException(status_code=403, detail="Account is deactivated")
-    if not password_matches(payload.current_password, user.get("password_hash", "")):
+    if not await asyncio.to_thread(password_matches, payload.current_password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Current password is incorrect")
-    if password_matches(payload.new_password, user.get("password_hash", "")):
+    if await asyncio.to_thread(password_matches, payload.new_password, user.get("password_hash", "")):
         raise HTTPException(status_code=422, detail="New password must be different from your current password")
     strength_error = validate_password_strength(
         payload.new_password,
@@ -647,7 +745,7 @@ async def change_password_authenticated(
         {"tenant_id": user["tenant_id"], "id": user["id"]},
         {
             "$set": {
-                "password_hash": password_hash(payload.new_password),
+                "password_hash": await asyncio.to_thread(password_hash, payload.new_password),
                 "must_change_password": False,
                 "password_changed_at": now,
                 "updated_at": now,
@@ -742,7 +840,7 @@ async def reset_password(payload: ResetPasswordRequest) -> dict[str, str]:
     if not user:
         raise HTTPException(status_code=400, detail="Recovery token is invalid or expired")
     now = datetime.now(UTC)
-    await db["users"].update_one({"_id": user["_id"]}, {"$set": {"password_hash": password_hash(payload.password), "must_change_password": False, "password_changed_at": now, "updated_at": now}})
+    await db["users"].update_one({"_id": user["_id"]}, {"$set": {"password_hash": await asyncio.to_thread(password_hash, payload.password), "must_change_password": False, "password_changed_at": now, "updated_at": now}})
     await db["recovery_tokens"].update_one({"_id": token_doc["_id"]}, {"$set": {"used_at": now}})
     await db["user_sessions"].update_many(
         {"tenant_id": user["tenant_id"], "user_id": user["id"], "revoked_at": {"$exists": False}},

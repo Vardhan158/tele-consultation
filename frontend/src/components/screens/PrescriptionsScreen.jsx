@@ -40,8 +40,14 @@ export default function PrescriptionsScreen({
 
   const fetchData = async () => {
     try {
-      // 1. Load patient profile
-      const profile = await patientApi.profile().catch(() => null);
+      const [profile, rxItems, tickets, summaries, pOrders] = await Promise.all([
+        patientApi.profile().catch(() => null),
+        clinicalApi.prescriptions().catch(() => []),
+        supportApi.tickets().catch(() => []),
+        clinicalApi.summaries().catch(() => []),
+        clinicalApi.pharmacyOrders().catch(() => []),
+      ]);
+
       if (profile) {
         setPatientProfile(profile);
         if (profile.preferred_pharmacy) {
@@ -53,8 +59,6 @@ export default function PrescriptionsScreen({
         }
       }
 
-      // 2. Load prescriptions
-      const rxItems = await clinicalApi.prescriptions().catch(() => []);
       if (Array.isArray(rxItems)) {
         setDbPrescriptions(
           rxItems.map((rx) => {
@@ -125,22 +129,16 @@ export default function PrescriptionsScreen({
         );
       }
 
-      // 3. Load refill requests / support tickets
-      const tickets = await supportApi.tickets().catch(() => []);
       if (Array.isArray(tickets)) {
         setRefillTickets(
           tickets.filter((t) => t.category === "refill_request"),
         );
       }
 
-      // 4. Load consultation summaries
-      const summaries = await clinicalApi.summaries().catch(() => []);
       if (Array.isArray(summaries)) {
         setSummariesList(summaries);
       }
 
-      // 5. Load pharmacy orders
-      const pOrders = await clinicalApi.pharmacyOrders().catch(() => []);
       if (Array.isArray(pOrders)) {
         setPharmacyOrdersList(pOrders);
       }

@@ -75,8 +75,9 @@ class Settings(BaseSettings):
     mongodb_server_selection_timeout_ms: int = Field(default=15000, validation_alias="MONGODB_SERVER_SELECTION_TIMEOUT_MS")
     mongodb_connect_timeout_ms: int = Field(default=15000, validation_alias="MONGODB_CONNECT_TIMEOUT_MS")
     mongodb_max_pool_size: int = Field(default=50, validation_alias="MONGODB_MAX_POOL_SIZE")
-    mongodb_min_pool_size: int = Field(default=0, validation_alias="MONGODB_MIN_POOL_SIZE")
+    mongodb_min_pool_size: int = Field(default=5, validation_alias="MONGODB_MIN_POOL_SIZE")
     mongodb_repositories_enabled: bool = Field(default=True, validation_alias="MONGODB_REPOSITORIES_ENABLED")
+    enable_embedded_workers: bool = Field(default=True, validation_alias="ENABLE_EMBEDDED_WORKERS")
 
     # API Security & Rate Limiting (BE-07, SEC-04, GAP-04)
     rate_limiting_enabled: bool = Field(default=True, validation_alias="RATE_LIMITING_ENABLED")

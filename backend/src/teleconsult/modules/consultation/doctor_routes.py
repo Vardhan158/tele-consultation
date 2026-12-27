@@ -18,12 +18,15 @@ from pymongo.errors import DuplicateKeyError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.mongodb.client import (
+    find_one_with_projection,
+    find_with_projection,
+    mongo_database,
+)
 from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.modules.patient_portal.appointment_access import (
     appointment_times,
     expire_pending_payment,
-    latest_payment,
 )
 from teleconsult.services.encryption import decrypt_clinical_text, encrypt_clinical_text
 
@@ -384,7 +387,16 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
         if get_settings().mongodb_enabled:
             db = mongo_database.database()
             doctor = await _require_approved_doctor(db, principal)
-            clinic_settings = await db["clinic_settings"].find_one({"tenant_id": principal.tenant_id})
+            clinic_settings, result = await asyncio.gather(
+                find_one_with_projection(
+                    db["clinic_settings"],
+                    {"tenant_id": principal.tenant_id},
+                    projection={"_id": 0, "timezone": 1},
+                ),
+                db["appointments"].find({
+                    "tenant_id": principal.tenant_id, "doctor_id": doctor.get("id"),
+                }).sort("starts_at", -1).to_list(200),
+            )
             tz_name = (
                 doctor.get("timezone")
                 or (clinic_settings or {}).get("timezone")
@@ -392,28 +404,55 @@ async def doctor_appointments(session: Any | None = None, principal: Principal =
             )
             now_utc = datetime.now(UTC)
 
-            result = await db["appointments"].find({
-                "tenant_id": principal.tenant_id, "doctor_id": doctor.get("id"),
-            }).sort("starts_at", -1).to_list(200)
+            pat_ids = list({str(item["patient_id"]) for item in result if item.get("patient_id")})
+            apt_ids = list({str(item.get("id") or item.get("_id")) for item in result if (item.get("id") or item.get("_id"))})
+
+            patients_task = (
+                find_with_projection(
+                    db["patients"],
+                    {
+                        "tenant_id": principal.tenant_id,
+                        "$or": [{"id": {"$in": pat_ids}}, {"user_id": {"$in": pat_ids}}],
+                    },
+                    projection={"_id": 0, "id": 1, "user_id": 1, "full_name": 1},
+                ).to_list(len(pat_ids) * 2)
+                if pat_ids
+                else asyncio.sleep(0, result=[])
+            )
+            payments_task = (
+                find_with_projection(
+                    db["payments"],
+                    {"tenant_id": principal.tenant_id, "appointment_id": {"$in": apt_ids}},
+                    projection={"_id": 0, "appointment_id": 1, "status": 1, "created_at": 1},
+                ).sort("created_at", -1).to_list(len(apt_ids) * 3)
+                if apt_ids
+                else asyncio.sleep(0, result=[])
+            )
+            patient_docs, payment_docs = await asyncio.gather(patients_task, payments_task)
+
+            patients_by_id: dict[str, str] = {}
+            for p_doc in patient_docs:
+                name = p_doc.get("full_name")
+                if name:
+                    if p_doc.get("id"):
+                        patients_by_id[str(p_doc["id"])] = name
+                    if p_doc.get("user_id"):
+                        patients_by_id[str(p_doc["user_id"])] = name
+
+            latest_payments_by_apt: dict[str, dict[str, Any]] = {}
+            for p_doc in payment_docs:
+                a_id = str(p_doc.get("appointment_id") or "")
+                if a_id and a_id not in latest_payments_by_apt:
+                    latest_payments_by_apt[a_id] = p_doc
 
             output = []
             for item in result:
                 try:
                     pat_id = item.get("patient_id")
-                    patient_doc = None
-                    if pat_id:
-                        try:
-                            patient_doc = await db["patients"].find_one({"tenant_id": principal.tenant_id, "$or": [{"id": str(pat_id)}, {"user_id": str(pat_id)}]})
-                        except Exception:
-                            patient_doc = None
-                    patient_name = (patient_doc.get("full_name") if patient_doc else None) or item.get("patient_name") or "Patient"
+                    patient_name = (patients_by_id.get(str(pat_id)) if pat_id else None) or item.get("patient_name") or "Patient"
 
-                    payment = None
-                    try:
-                        payment = await latest_payment(db, principal.tenant_id, item.get("id") or str(item.get("_id")))
-                    except Exception:
-                        payment = None
-
+                    apt_key = str(item.get("id") or item.get("_id") or "")
+                    payment = latest_payments_by_apt.get(apt_key)
                     raw_pay = str((payment or {}).get("status") or item.get("payment_status") or "pending").lower()
 
                     is_session_ended = False
@@ -2074,18 +2113,34 @@ async def get_doctor_performance_tier(
     tenant_id = str(principal.tenant_id)
 
     from teleconsult.modules.admin.routes import _collect_real_ratings, _cursor_to_list
-
-    # 1. Fetch completed consultation metrics
-    completed_apts = await _cursor_to_list(db["appointments"].find({
-        "tenant_id": tenant_id,
-        "doctor_id": doc_id,
-        "status": "completed",
-    }), 1000)
-    completed_count = len(completed_apts)
-
-    # 2. Fetch verified payout ledger totals (completed & verified payments only)
     from teleconsult.services.payout_ledger import compute_verified_payout_ledger
-    doc_ledger = await compute_verified_payout_ledger(db, tenant_id, doctor_id=doc_id)
+
+    completed_apts, doc_ledger = await asyncio.gather(
+        _cursor_to_list(
+            find_with_projection(
+                db["appointments"],
+                {
+                    "tenant_id": tenant_id,
+                    "doctor_id": doc_id,
+                    "status": "completed",
+                },
+                projection={
+                    "_id": 0,
+                    "id": 1,
+                    "doctor_id": 1,
+                    "starts_at": 1,
+                    "created_at": 1,
+                    "patient_rating": 1,
+                    "rating": 1,
+                    "satisfaction_rating": 1,
+                    "feedback_rating": 1,
+                },
+            ),
+            1000,
+        ),
+        compute_verified_payout_ledger(db, tenant_id, doctor_id=doc_id),
+    )
+    completed_count = len(completed_apts)
     base_net_inr = float(doc_ledger.get("total_net_payable_inr") or 0.0)
 
     # 3. Dynamic KPI evaluations from real records (no hardcoded fallback ratings)

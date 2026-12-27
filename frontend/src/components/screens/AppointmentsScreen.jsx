@@ -1130,7 +1130,7 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
     };
 
     fetchPrescriptions();
-    const interval = setInterval(fetchPrescriptions, 3000);
+    const interval = setInterval(fetchPrescriptions, 30000);
     return () => clearInterval(interval);
   }, [view, activeApt?.id]);
 

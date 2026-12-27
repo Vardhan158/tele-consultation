@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  authApi,
   notificationApi,
   adminNotificationApi,
-  patientApi,
   resolveAvatarUrl,
 } from "../../lib/api";
+import { useAuth } from "../../context/AuthContext";
 import EmergencyModal from "../common/EmergencyModal";
 import { useTranslation } from "../../i18n/I18nContext";
 import { formatDoctorName, getPersonInitials } from "../../lib/formatters";
@@ -17,7 +16,7 @@ export default function Header({
   activeTab = "dashboard",
   patient,
 }) {
-  const [currentUser, setCurrentUser] = useState(patient || null);
+  const { user: authUser } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -31,49 +30,13 @@ export default function Header({
   const currentLangObj =
     languages.find((l) => l.code === language) || languages[0];
 
-  useEffect(() => {
-    if (patient) {
-      pollDisabledRef.current = false;
-      setCurrentUser(patient);
-      const patientRole = String(patient.role || "").toLowerCase();
-      if (!patient.avatar_url && patientRole === "patient") {
-        patientApi
-          ?.getProfile?.()
-          ?.then((p) => {
-            if (p?.avatar_url) {
-              setCurrentUser((prev) => ({ ...prev, avatar_url: p.avatar_url }));
-            }
-          })
-          ?.catch(() => {});
-      }
-    } else {
-      authApi
-        .me()
-        .then((u) => {
-          if (u?.authenticated) {
-            pollDisabledRef.current = false;
-            setCurrentUser(u);
-            const meRole = String(u.role || "").toLowerCase();
-            if (!u.avatar_url && meRole === "patient") {
-              patientApi
-                ?.getProfile?.()
-                ?.then((p) => {
-                  if (p?.avatar_url) {
-                    setCurrentUser((prev) => ({
-                      ...prev,
-                      avatar_url: p.avatar_url,
-                    }));
-                  }
-                })
-                ?.catch(() => {});
-            }
-          }
-        })
-        .catch(() => {});
-    }
-  }, [patient]);
+  const activeUser = patient || authUser;
+  const userId = activeUser?.user_id || activeUser?.id || "";
 
-  const activeUser = currentUser || patient;
+  useEffect(() => {
+    pollDisabledRef.current = false;
+  }, [userId]);
+
   const avatarUrl = resolveAvatarUrl(activeUser?.avatar_url);
 
   useEffect(() => {
@@ -82,6 +45,7 @@ export default function Header({
   const role = String(activeUser?.role || "").toLowerCase();
   const isPlatformAdmin = role === "platform_admin";
   const isAdmin = role === "clinic_admin" || role === "platform_admin" || role === "admin";
+  const canReadAdminNotifs = role === "clinic_admin" || role === "admin";
   const isDoctor = role === "doctor";
   const isPatient = role === "patient";
   const rawName =
@@ -103,18 +67,19 @@ export default function Header({
     fallback: isDoctor ? "D" : "A",
   });
 
+  const hasUser = Boolean(activeUser);
+
   const fetchUnreadCount = useCallback(async () => {
-    if (!activeUser || pollDisabledRef.current) return;
-    if (!isAdmin && !isPatient) return;
+    if (!hasUser || pollDisabledRef.current) return;
+    if (!canReadAdminNotifs && !isPatient) return;
     try {
-      if (isAdmin) {
+      if (canReadAdminNotifs) {
         const res = await adminNotificationApi.unreadCount();
         setUnreadCount(res?.unread_count || 0);
       } else if (isPatient) {
-        const items = await notificationApi.list();
-        if (Array.isArray(items)) {
-          const unread = items.filter((n) => !n.read_at && n.status !== "read" && !n.read);
-          setUnreadCount(unread.length);
+        const res = await notificationApi.unreadCount();
+        if (typeof res?.unread_count === "number") {
+          setUnreadCount(res.unread_count);
         }
       }
     } catch (err) {
@@ -122,10 +87,10 @@ export default function Header({
         pollDisabledRef.current = true;
       }
     }
-  }, [activeUser, isAdmin, isPatient]);
+  }, [hasUser, canReadAdminNotifs, isPatient]);
 
   useEffect(() => {
-    if (!activeUser || (!isAdmin && !isPatient) || pollDisabledRef.current) {
+    if (!hasUser || (!canReadAdminNotifs && !isPatient) || pollDisabledRef.current) {
       return undefined;
     }
     fetchUnreadCount();
@@ -135,9 +100,9 @@ export default function Header({
         return;
       }
       fetchUnreadCount();
-    }, 20000); // 20s polling fallback
+    }, 30000);
     return () => clearInterval(interval);
-  }, [activeTab, activeUser, isAdmin, isPatient, fetchUnreadCount]);
+  }, [hasUser, userId, canReadAdminNotifs, isPatient, fetchUnreadCount]);
 
   // Close dropdown on outside click or escape
   useEffect(() => {
@@ -355,11 +320,11 @@ export default function Header({
         </div>
 
         {/* Notifications (Patient & Clinic Admin) */}
-        {(isPatient || isAdmin) && (
+        {(isPatient || canReadAdminNotifs) && (
           <button
             type="button"
             onClick={() =>
-              onSelectTab(isAdmin ? "clinic-notifications" : "notifications")
+              onSelectTab(canReadAdminNotifs ? "clinic-notifications" : "notifications")
             }
             className="flex items-center gap-1.5 p-1.5 rounded-xl hover:bg-white transition cursor-pointer"
             title="Notifications"

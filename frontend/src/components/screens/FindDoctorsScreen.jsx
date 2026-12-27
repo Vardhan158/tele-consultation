@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { patientApi } from "../../lib/api";
+import { loadRazorpayScript, patientApi } from "../../lib/api";
+import { useAuth } from "../../context/AuthContext";
 import {
   formatDoctorName,
   formatLanguageList,
@@ -76,25 +77,12 @@ function isWeekendSlotInZone(value, timeZone) {
   return weekday === "Sat" || weekday === "Sun";
 }
 
-const loadRazorpayScript = () => {
-  return new Promise((resolve) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-};
-
 export default function FindDoctorsScreen({
   onNavigate,
   authenticated = true,
   onRequireAuth,
 }) {
+  const { user: authUser } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedSpecialty = searchParams.get("specialty") || "all";
   const [doctors, setDoctors] = useState([]);
@@ -102,111 +90,177 @@ export default function FindDoctorsScreen({
   const [loadError, setLoadError] = useState("");
   const [selectedProfileDoctor, setSelectedProfileDoctor] = useState(null);
 
+  const openProfileModal = (doc) => {
+    setSelectedProfileDoctor(doc);
+    if (!Array.isArray(doc?.availability)) {
+      patientApi
+        .availability(doc.id)
+        .then((slots) => {
+          const futureSlots = Array.isArray(slots)
+            ? slots.filter((s) => s?.starts_at && new Date(s.starts_at) > new Date())
+            : [];
+          futureSlots.sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+          setSelectedProfileDoctor((prev) =>
+            prev && prev.id === doc.id ? { ...prev, availability: futureSlots } : prev,
+          );
+        })
+        .catch(() => {
+          setSelectedProfileDoctor((prev) =>
+            prev && prev.id === doc.id ? { ...prev, availability: [] } : prev,
+          );
+        });
+    }
+  };
+
   const loadDoctors = () => {
     setLoading(true);
     setLoadError("");
-    patientApi
-      .doctors()
-      .then(async (items) => {
+    Promise.all([
+      patientApi.doctors(),
+      patientApi.availabilitySummary().catch(() => null),
+    ])
+      .then(async ([items, summaryMap]) => {
         if (!Array.isArray(items)) return;
+        const looksLikePaginatedWrapper = Boolean(
+          summaryMap &&
+          typeof summaryMap === "object" &&
+          !Array.isArray(summaryMap) &&
+          "items" in summaryMap &&
+          Array.isArray(summaryMap.items),
+        );
+        const hasValidSummary = Boolean(
+          summaryMap &&
+          typeof summaryMap === "object" &&
+          !Array.isArray(summaryMap) &&
+          !looksLikePaginatedWrapper &&
+          (Object.keys(summaryMap).length > 0 ||
+            !items.some((d) => Number(d?.available_slots || 0) > 0)),
+        );
+        const safeSummary = hasValidSummary ? summaryMap : {};
         const now = new Date();
-        const mapped = await Promise.all(
-          items.map(async (doctor) => {
-            const rawSlots = await patientApi
-              .availability(doctor.id)
-              .catch(() => []);
+        const weekEndMs = now.getTime() + 7 * 24 * 60 * 60 * 1000;
 
-            // Filter to ONLY future bookable slots (starts_at > now)
+        let fallbackSlotsByDoctor = null;
+        if (!hasValidSummary && items.length > 0) {
+          const perDoctorSlots = await Promise.all(
+            items.map((d) => patientApi.availability(d.id).catch(() => [])),
+          );
+          fallbackSlotsByDoctor = Object.fromEntries(
+            items.map((d, idx) => [d.id, perDoctorSlots[idx]]),
+          );
+        }
+
+        const mapped = items.map((doctor) => {
+          const docTimezone = doctor.timezone || "Asia/Kolkata";
+          let availability = null;
+          let slotCount;
+          let nextSlot;
+          let availableToday;
+          let availableThisWeek;
+          let availableWeekend;
+
+          if (hasValidSummary) {
+            const slotSummary = safeSummary[doctor.id] || null;
+            const nextSlotIso = slotSummary?.next_available || null;
+            nextSlot = nextSlotIso ? { starts_at: nextSlotIso } : null;
+            slotCount = Number(slotSummary?.total_available || 0);
+            availableToday = Boolean(slotSummary?.available_today);
+            availableThisWeek = Boolean(slotSummary?.available_this_week);
+            availableWeekend = Boolean(slotSummary?.available_weekend);
+          } else {
+            const rawSlots = fallbackSlotsByDoctor?.[doctor.id] || [];
             const futureSlots = Array.isArray(rawSlots)
               ? rawSlots.filter(
                   (slot) =>
                     slot && slot.starts_at && new Date(slot.starts_at) > now,
                 )
               : [];
-
             futureSlots.sort(
               (a, b) => new Date(a.starts_at) - new Date(b.starts_at),
             );
-
-            const nextSlot = futureSlots.length ? futureSlots[0] : null;
-
-            const qualList = Array.isArray(doctor.qualifications)
-              ? doctor.qualifications.filter(Boolean).join(", ")
-              : typeof doctor.qualifications === "string"
-                ? doctor.qualifications.trim()
-                : "";
-
-            const isVerified = Boolean(
-              doctor.approved_for_consultation ||
-              doctor.approval_status === "approved",
+            availability = futureSlots;
+            slotCount = futureSlots.length;
+            nextSlot = futureSlots.length ? futureSlots[0] : null;
+            availableToday = futureSlots.some(
+              (slot) =>
+                slotDateKeyInZone(slot.starts_at, docTimezone) ===
+                slotDateKeyInZone(now, docTimezone),
             );
-
-            const formattedName = formatDoctorName(doctor.full_name);
-            const normalizedLanguages = formatLanguageList(
-              doctor.supported_languages || doctor.languages,
+            availableThisWeek = futureSlots.some((slot) => {
+              const ts = new Date(slot.starts_at).getTime();
+              return ts > now.getTime() && ts <= weekEndMs;
+            });
+            availableWeekend = futureSlots.some((slot) =>
+              isWeekendSlotInZone(slot.starts_at, docTimezone),
             );
-            const docTimezone = doctor.timezone || "Asia/Kolkata";
-            const weekEndMs = now.getTime() + 7 * 24 * 60 * 60 * 1000;
-            const experienceYears =
-              doctor.experience_years != null &&
-              Number.isFinite(Number(doctor.experience_years))
-                ? Number(doctor.experience_years)
-                : null;
+          }
 
-            return {
-              ...doctor,
-              name: formattedName,
-              fullName: formattedName,
-              clinic: doctor.clinic_name,
-              isVerified,
-              qualificationsDisplay: qualList,
-              experienceYears,
-              registrationNumber:
-                doctor.registration_number ||
-                doctor.registrationNo ||
-                "Registration on File",
-              bio: String(doctor.bio || doctor.about || "").trim(),
-              languages: normalizedLanguages,
-              fee:
-                (doctor.total_payable_paise ?? doctor.fee_paise) == null
-                  ? null
-                  : (doctor.total_payable_paise ?? doctor.fee_paise) / 100,
-              feeDisplay:
-                (doctor.total_payable_paise ?? doctor.fee_paise) == null
-                  ? "Fee calculated at booking"
-                  : `${doctor.currency === "USD" ? "$" : doctor.currency === "INR" ? "₹" : (doctor.currency || "INR") + " "} ${((doctor.total_payable_paise ?? doctor.fee_paise) / 100).toFixed(2)}`,
-              feeVideoVisit:
-                (doctor.total_payable_paise ?? doctor.fee_paise) == null
-                  ? "Fee calculated at booking"
-                  : `${doctor.currency === "USD" ? "$" : doctor.currency === "INR" ? "₹" : (doctor.currency || "INR") + " "} ${((doctor.total_payable_paise ?? doctor.fee_paise) / 100).toFixed(2)} per video visit`,
-              availability: futureSlots,
-              timezone: docTimezone,
-              availableToday: futureSlots.some(
-                (slot) =>
-                  slotDateKeyInZone(slot.starts_at, docTimezone) ===
-                  slotDateKeyInZone(now, docTimezone),
-              ),
-              availableThisWeek: futureSlots.some((slot) => {
-                const ts = new Date(slot.starts_at).getTime();
-                return ts > now.getTime() && ts <= weekEndMs;
-              }),
-              availableWeekend: futureSlots.some((slot) =>
-                isWeekendSlotInZone(slot.starts_at, docTimezone),
-              ),
-              nextSlot,
-              nextSlotLabel: nextSlot
-                ? new Date(nextSlot.starts_at).toLocaleString([], {
-                    timeZone: docTimezone,
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })
-                : "No upcoming slots available",
-            };
-          }),
-        );
+          const qualList = Array.isArray(doctor.qualifications)
+            ? doctor.qualifications.filter(Boolean).join(", ")
+            : typeof doctor.qualifications === "string"
+              ? doctor.qualifications.trim()
+              : "";
+
+          const isVerified = Boolean(
+            doctor.approved_for_consultation ||
+            doctor.approval_status === "approved",
+          );
+
+          const formattedName = formatDoctorName(doctor.full_name);
+          const normalizedLanguages = formatLanguageList(
+            doctor.supported_languages || doctor.languages,
+          );
+          const experienceYears =
+            doctor.experience_years != null &&
+            Number.isFinite(Number(doctor.experience_years))
+              ? Number(doctor.experience_years)
+              : null;
+
+          return {
+            ...doctor,
+            name: formattedName,
+            fullName: formattedName,
+            clinic: doctor.clinic_name,
+            isVerified,
+            qualificationsDisplay: qualList,
+            experienceYears,
+            registrationNumber:
+              doctor.registration_number ||
+              doctor.registrationNo ||
+              "Registration on File",
+            bio: String(doctor.bio || doctor.about || "").trim(),
+            languages: normalizedLanguages,
+            fee:
+              (doctor.total_payable_paise ?? doctor.fee_paise) == null
+                ? null
+                : (doctor.total_payable_paise ?? doctor.fee_paise) / 100,
+            feeDisplay:
+              (doctor.total_payable_paise ?? doctor.fee_paise) == null
+                ? "Fee calculated at booking"
+                : `${doctor.currency === "USD" ? "$" : doctor.currency === "INR" ? "₹" : (doctor.currency || "INR") + " "} ${((doctor.total_payable_paise ?? doctor.fee_paise) / 100).toFixed(2)}`,
+            feeVideoVisit:
+              (doctor.total_payable_paise ?? doctor.fee_paise) == null
+                ? "Fee calculated at booking"
+                : `${doctor.currency === "USD" ? "$" : doctor.currency === "INR" ? "₹" : (doctor.currency || "INR") + " "} ${((doctor.total_payable_paise ?? doctor.fee_paise) / 100).toFixed(2)} per video visit`,
+            availability,
+            slotCount,
+            timezone: docTimezone,
+            availableToday,
+            availableThisWeek,
+            availableWeekend,
+            nextSlot,
+            nextSlotLabel: nextSlot
+              ? new Date(nextSlot.starts_at).toLocaleString([], {
+                  timeZone: docTimezone,
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                  hour: "numeric",
+                  minute: "2-digit",
+                })
+              : "No upcoming slots available",
+          };
+        });
         setDoctors(mapped);
       })
       .catch((err) => {
@@ -238,14 +292,7 @@ export default function FindDoctorsScreen({
       .catch(() => {});
   }, []);
 
-  const [patientProfile, setPatientProfile] = useState(null);
-  useEffect(() => {
-    if (!authenticated) return;
-    patientApi
-      .profile()
-      .then((data) => setPatientProfile(data))
-      .catch(() => {});
-  }, [authenticated]);
+  const patientProfile = authenticated ? authUser : null;
 
   // Filters State
   // We keep draft filters and applied filters so "Apply Filters" operates cleanly
@@ -1008,9 +1055,10 @@ export default function FindDoctorsScreen({
               {/* Redesigned Doctor Cards: Square / Grid layout with 3D Tilt */}
               <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-5">
                 {paginatedDoctors.map((doc) => {
-                  const hasSlots =
-                    Array.isArray(doc.availability) &&
-                    doc.availability.length > 0;
+                  const openSlotsCount = Array.isArray(doc.availability)
+                    ? doc.availability.length
+                    : Number(doc.slotCount || 0);
+                  const hasSlots = openSlotsCount > 0;
                   const initials = ((doc.fullName || "")
                     .replace(/^Dr\.\s*/i, "")
                     .trim() || "MD")
@@ -1037,7 +1085,7 @@ export default function FindDoctorsScreen({
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedProfileDoctor(doc)}
+                                  onClick={() => openProfileModal(doc)}
                                   className="text-base font-bold text-zinc-800 group-hover:text-[#1A7D67] transition-colors truncate text-left cursor-pointer min-w-0"
                                 >
                                   {doc.fullName}
@@ -1082,7 +1130,7 @@ export default function FindDoctorsScreen({
                           {hasSlots ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[#EEF6F3] text-[#25836F]">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#25836F]" />
-                              {doc.availability.length} open
+                              {openSlotsCount} open
                             </span>
                           ) : (
                             <span className="inline-block px-2 py-0.5 rounded-md font-medium bg-zinc-100 text-zinc-500">
@@ -1135,7 +1183,7 @@ export default function FindDoctorsScreen({
                       <div className="pt-4 mt-3 border-t border-zinc-100 flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setSelectedProfileDoctor(doc)}
+                          onClick={() => openProfileModal(doc)}
                           className="flex-1 py-2 px-3 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1"
                         >
                           <span className="material-symbols-outlined text-sm text-[#1A7D67]">
@@ -1348,10 +1396,15 @@ export default function FindDoctorsScreen({
                   calendar_month
                 </span>
                 Available Consultation Schedule (
-                {selectedProfileDoctor.availability?.length || 0} Slots)
+                {Array.isArray(selectedProfileDoctor.availability)
+                  ? selectedProfileDoctor.availability.length
+                  : selectedProfileDoctor.slotCount || 0} Slots)
               </h3>
-              {Array.isArray(selectedProfileDoctor.availability) &&
-              selectedProfileDoctor.availability.length > 0 ? (
+              {!Array.isArray(selectedProfileDoctor.availability) ? (
+                <div className="text-xs text-[#577877] bg-[#F0F5F7] p-3 rounded-xl">
+                  Loading available consultation slots...
+                </div>
+              ) : selectedProfileDoctor.availability.length > 0 ? (
                 <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
                   {selectedProfileDoctor.availability.map((slot, idx) => (
                     <div
@@ -1391,8 +1444,8 @@ export default function FindDoctorsScreen({
               >
                 Close Profile
               </button>
-              {Array.isArray(selectedProfileDoctor.availability) &&
-                selectedProfileDoctor.availability.length > 0 && (
+              {(selectedProfileDoctor.availability?.length > 0 ||
+                selectedProfileDoctor.slotCount > 0) && (
                   <button
                     type="button"
                     onClick={() => {

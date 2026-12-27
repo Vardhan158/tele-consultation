@@ -1,6 +1,7 @@
 """Portal-scoped Help & Support routes for Patient, Doctor, and Clinic Admin portals."""
 from __future__ import annotations
 
+import asyncio
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -205,28 +206,44 @@ def _ownership_query(principal: Principal, portal_role: str, profile: dict[str, 
     }
 
 
-async def _serialize_portal_ticket(db: Any, tenant_id: str, doc: dict[str, Any]) -> dict[str, Any]:
+async def _serialize_portal_ticket(
+    db: Any,
+    tenant_id: str,
+    doc: dict[str, Any],
+    *,
+    escalations_by_ticket: dict[str, dict[str, Any]] | None = None,
+    users_by_id: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     ticket_id = str(doc.get("id") or doc.get("ticket_id") or doc.get("_id"))
-    esc = await db["support_escalations"].find_one({
-        "tenant_id": tenant_id,
-        "original_ticket_id": ticket_id,
-    })
+    if escalations_by_ticket is not None:
+        esc = escalations_by_ticket.get(ticket_id)
+    else:
+        esc = await db["support_escalations"].find_one({
+            "tenant_id": tenant_id,
+            "original_ticket_id": ticket_id,
+        })
 
     assigned_to_name = doc.get("assigned_to_name")
     if doc.get("assigned_to") and not assigned_to_name:
-        agent = await db["users"].find_one({
-            "tenant_id": tenant_id,
-            "$or": [{"id": doc["assigned_to"]}, {"user_id": doc["assigned_to"]}],
-        })
+        if users_by_id is not None:
+            agent = users_by_id.get(str(doc["assigned_to"]))
+        else:
+            agent = await db["users"].find_one({
+                "tenant_id": tenant_id,
+                "$or": [{"id": doc["assigned_to"]}, {"user_id": doc["assigned_to"]}],
+            })
         if agent:
             assigned_to_name = agent.get("full_name") or agent.get("email")
 
     resolved_by_name = doc.get("resolved_by_name")
     if doc.get("resolved_by") and not resolved_by_name:
-        resolver = await db["users"].find_one({
-            "tenant_id": tenant_id,
-            "$or": [{"id": doc["resolved_by"]}, {"user_id": doc["resolved_by"]}],
-        })
+        if users_by_id is not None:
+            resolver = users_by_id.get(str(doc["resolved_by"]))
+        else:
+            resolver = await db["users"].find_one({
+                "tenant_id": tenant_id,
+                "$or": [{"id": doc["resolved_by"]}, {"user_id": doc["resolved_by"]}],
+            })
         if resolver:
             resolved_by_name = resolver.get("full_name") or resolver.get("email")
 
@@ -355,13 +372,55 @@ async def list_my_support_tickets(
     query = _ownership_query(principal, portal_role, profile)
 
     docs = await db["support_tickets"].find(query).sort("created_at", -1).to_list(200)
+    tenant_id = str(principal.tenant_id)
+    ticket_ids = [str(d.get("id") or d.get("ticket_id") or d.get("_id")) for d in docs]
+    user_ids = sorted({
+        str(uid)
+        for d in docs
+        for uid in (d.get("assigned_to"), d.get("resolved_by"))
+        if uid
+    })
+
+    async def _load_escalations() -> list[dict[str, Any]]:
+        if not ticket_ids:
+            return []
+        return await db["support_escalations"].find(
+            {"tenant_id": tenant_id, "original_ticket_id": {"$in": ticket_ids}},
+            {"_id": 0, "id": 1, "original_ticket_id": 1, "status": 1, "destination_team": 1, "resolution_summary": 1},
+        ).to_list(max(len(ticket_ids), 1))
+
+    async def _load_users() -> list[dict[str, Any]]:
+        if not user_ids:
+            return []
+        return await db["users"].find(
+            {"tenant_id": tenant_id, "$or": [{"id": {"$in": user_ids}}, {"user_id": {"$in": user_ids}}]},
+            {"_id": 0, "id": 1, "user_id": 1, "full_name": 1, "email": 1},
+        ).to_list(max(len(user_ids) * 2, 1))
+
+    esc_docs, user_docs = await asyncio.gather(_load_escalations(), _load_users())
+    escalations_by_ticket = {
+        str(e["original_ticket_id"]): e for e in esc_docs if e.get("original_ticket_id")
+    }
+    users_by_id: dict[str, dict[str, Any]] = {}
+    for u in user_docs:
+        if u.get("id"):
+            users_by_id[str(u["id"])] = u
+        if u.get("user_id"):
+            users_by_id[str(u["user_id"])] = u
+
     results = []
     status_norm = status_filter.strip().lower()
     prio_norm = priority.strip().lower()
     search_norm = q.strip().lower()
 
     for doc in docs:
-        serialized = await _serialize_portal_ticket(db, str(principal.tenant_id), doc)
+        serialized = await _serialize_portal_ticket(
+            db,
+            tenant_id,
+            doc,
+            escalations_by_ticket=escalations_by_ticket,
+            users_by_id=users_by_id,
+        )
         if status_norm and serialized["status"] != status_norm:
             continue
         if prio_norm and serialized["priority"] != prio_norm:

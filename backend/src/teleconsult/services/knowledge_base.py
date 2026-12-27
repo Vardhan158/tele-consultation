@@ -11,6 +11,7 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 from datetime import UTC, datetime
@@ -21,6 +22,8 @@ from fastapi import HTTPException
 from pymongo import DESCENDING
 
 from teleconsult.services import support_rbac as rbac
+
+_SEEDED_KB_CACHE: set[tuple[int, str]] = set()
 
 SUPPORTED_LANGUAGES = frozenset({"en", "hi", "kn"})
 ARTICLE_STATUSES = frozenset({"draft", "under_review", "published", "archived", "rejected"})
@@ -109,6 +112,17 @@ DEFAULT_STATIC_FAQS = [
 
 async def seed_default_knowledge_base_articles(db: Any, tenant_id: str) -> None:
     """Idempotently seed standard FAQs into MongoDB knowledge_base_articles collection."""
+    cache_key = (id(db), str(tenant_id))
+    if cache_key in _SEEDED_KB_CACHE:
+        return
+    default_ids = [f"art-{t['translation_group_id']}-{t['language']}" for t in DEFAULT_STATIC_FAQS]
+    existing_count = await db["knowledge_base_articles"].count_documents(
+        {"tenant_id": tenant_id, "id": {"$in": default_ids}}
+    )
+    if existing_count >= len(default_ids):
+        _SEEDED_KB_CACHE.add(cache_key)
+        return
+
     now = datetime.now(UTC)
     for template in DEFAULT_STATIC_FAQS:
         art_id = f"art-{template['translation_group_id']}-{template['language']}"
@@ -144,6 +158,7 @@ async def seed_default_knowledge_base_articles(db: Any, tenant_id: str) -> None:
             }},
             upsert=True,
         )
+    _SEEDED_KB_CACHE.add(cache_key)
 
 
 def _escape_regex(term: str) -> str:
@@ -210,18 +225,20 @@ async def search_knowledge_base_articles(
 
     # Fetch matching items in requested language
     lang_query = {**full_query, "language": language}
-    cursor = db["knowledge_base_articles"].find(lang_query).sort("views_count", DESCENDING).skip(skip).limit(valid_size)
-    items = [dict(x) async for x in cursor]
-    total = await db["knowledge_base_articles"].count_documents(lang_query)
+    items, total = await asyncio.gather(
+        db["knowledge_base_articles"].find(lang_query).sort("views_count", DESCENDING).skip(skip).limit(valid_size).to_list(valid_size),
+        db["knowledge_base_articles"].count_documents(lang_query),
+    )
 
     # Dynamic Language Fallback to English if requested language returns no results
     fallback_used = False
     fallback_notice = None
     if total == 0 and language != "en":
         en_query = {**full_query, "language": "en"}
-        cursor_en = db["knowledge_base_articles"].find(en_query).sort("views_count", DESCENDING).skip(skip).limit(valid_size)
-        items = [dict(x) async for x in cursor_en]
-        total = await db["knowledge_base_articles"].count_documents(en_query)
+        items, total = await asyncio.gather(
+            db["knowledge_base_articles"].find(en_query).sort("views_count", DESCENDING).skip(skip).limit(valid_size).to_list(valid_size),
+            db["knowledge_base_articles"].count_documents(en_query),
+        )
         if total > 0:
             fallback_used = True
             fallback_notice = f"Articles are currently unavailable in '{language}'. Displaying primary English version."

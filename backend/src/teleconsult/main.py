@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from teleconsult.config.routes import router as config_router
@@ -88,45 +89,49 @@ def create_app() -> FastAPI:
         sla_worker_task = None
         outbox_worker_task = None
         outage_worker_task = None
+        missed_worker_task = None
         if mongo_database.enabled:
             await ensure_schema()
             import logging
             logging.getLogger("uvicorn").info("MongoDB Atlas schema & clinic credentials seeded successfully on server startup.")
-            from teleconsult.services.support_events import process_pending_outbox_events
-            from teleconsult.workers.outage_detector_worker import start_outage_detector_worker
-            from teleconsult.workers.sla_worker import start_sla_background_worker
+            if get_settings().enable_embedded_workers:
+                from teleconsult.services.missed_consultation import reconcile_missed_appointments
+                from teleconsult.services.support_events import process_pending_outbox_events
+                from teleconsult.workers.leases import acquire_worker_lease
+                from teleconsult.workers.outage_detector_worker import start_outage_detector_worker
+                from teleconsult.workers.sla_worker import start_sla_background_worker
 
-            async def _background_outbox_loop():
-                while True:
-                    try:
-                        await asyncio.sleep(5.0)
-                        if mongo_database.enabled:
-                            await process_pending_outbox_events(mongo_database.database())
-                    except asyncio.CancelledError:
-                        break
-                    except Exception:
-                        pass
+                async def _background_outbox_loop():
+                    while True:
+                        try:
+                            await asyncio.sleep(5.0)
+                            if mongo_database.enabled:
+                                db = mongo_database.database()
+                                if await acquire_worker_lease(db, "worker:outbox", 8.0):
+                                    await process_pending_outbox_events(db)
+                        except asyncio.CancelledError:
+                            break
+                        except Exception:
+                            pass
 
-            sla_worker_task = asyncio.create_task(start_sla_background_worker(poll_interval_seconds=5.0))
-            outbox_worker_task = asyncio.create_task(_background_outbox_loop())
-            outage_worker_task = asyncio.create_task(start_outage_detector_worker(poll_interval_seconds=10.0))
+                sla_worker_task = asyncio.create_task(start_sla_background_worker(poll_interval_seconds=5.0))
+                outbox_worker_task = asyncio.create_task(_background_outbox_loop())
+                outage_worker_task = asyncio.create_task(start_outage_detector_worker(poll_interval_seconds=10.0))
 
-            from teleconsult.services.missed_consultation import reconcile_missed_appointments
+                async def _background_missed_reconciler():
+                    while True:
+                        try:
+                            await asyncio.sleep(60.0)
+                            if mongo_database.enabled:
+                                db = mongo_database.database()
+                                if await acquire_worker_lease(db, "worker:missed_reconciler", 75.0):
+                                    await reconcile_missed_appointments(db)
+                        except asyncio.CancelledError:
+                            break
+                        except Exception:
+                            pass
 
-            async def _background_missed_reconciler():
-                while True:
-                    try:
-                        await asyncio.sleep(60.0)
-                        if mongo_database.enabled:
-                            await reconcile_missed_appointments(mongo_database.database())
-                    except asyncio.CancelledError:
-                        break
-                    except Exception:
-                        pass
-
-            missed_worker_task = asyncio.create_task(_background_missed_reconciler())
-        else:
-            missed_worker_task = None
+                missed_worker_task = asyncio.create_task(_background_missed_reconciler())
         try:
             yield
         finally:
@@ -188,6 +193,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(RateLimiterMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -15,7 +16,11 @@ from pydantic import BaseModel, Field
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, get_principal, require
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.mongodb.client import (
+    find_one_with_projection,
+    find_with_projection,
+    mongo_database,
+)
 from teleconsult.kernel.timezone import DEFAULT_CLINIC_TIMEZONE, get_safe_timezone, to_utc_datetime
 from teleconsult.modules.notifications.service import (
     ensure_doctor_appointment_notification,
@@ -91,27 +96,31 @@ def _to_uuid(val: Any) -> UUID:
 
 async def _resolve_patient_ids(db: Any, tenant_id: str, user_id: str) -> list[str]:
     patient_ids = [str(user_id)]
-    patient_doc = await db["patients"].find_one({
-        "tenant_id": str(tenant_id),
-        "$or": [
-            {"id": str(user_id)},
-            {"user_id": str(user_id)},
-            {"user_account_id": str(user_id)},
-        ],
-    })
+    t_id = str(tenant_id)
+    uid = str(user_id)
+    patient_doc, user_doc = await asyncio.gather(
+        find_one_with_projection(
+            db["patients"],
+            {
+                "tenant_id": t_id,
+                "$or": [{"id": uid}, {"user_id": uid}, {"user_account_id": uid}],
+            },
+            projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1},
+        ),
+        find_one_with_projection(
+            db["users"],
+            {
+                "tenant_id": t_id,
+                "$or": [{"id": uid}, {"user_id": uid}],
+            },
+            projection={"_id": 0, "id": 1, "user_id": 1},
+        ),
+    )
     if patient_doc:
         for k in ("id", "user_id", "user_account_id"):
             val = patient_doc.get(k)
             if val and str(val) not in patient_ids:
                 patient_ids.append(str(val))
-
-    user_doc = await db["users"].find_one({
-        "tenant_id": str(tenant_id),
-        "$or": [
-            {"id": str(user_id)},
-            {"user_id": str(user_id)},
-        ],
-    })
     if user_doc:
         for k in ("id", "user_id"):
             val = user_doc.get(k)
@@ -124,33 +133,15 @@ async def _resolve_patient_ids(db: Any, tenant_id: str, user_id: str) -> list[st
     return list(set(all_ids))
 
 
-async def _build_payment_response(db: Any, tenant_id: str, principal_user_id: str, doc: dict[str, Any]) -> PaymentResponse:
-    apt = None
-    apt_id = doc.get("appointment_id")
-    if apt_id:
-        apt = await db["appointments"].find_one({
-            "tenant_id": str(tenant_id),
-            "id": str(apt_id),
-        })
-
-    doctor_name = "Authorized Clinician"
-    doctor_specialty = "General Teleconsultation"
-    if apt and apt.get("doctor_id"):
-        doc_record = await db["doctors"].find_one({
-            "tenant_id": str(tenant_id),
-            "$or": [{"id": str(apt["doctor_id"])}, {"user_id": str(apt["doctor_id"])}],
-        })
-        if doc_record:
-            doctor_name = doc_record.get("full_name") or doctor_name
-            doctor_specialty = doc_record.get("specialty") or doctor_specialty
-
-    patient_name = "Patient"
-    pat_record = await db["patients"].find_one({
-        "tenant_id": str(tenant_id),
-        "$or": [{"id": str(principal_user_id)}, {"user_id": str(principal_user_id)}],
-    })
-    if pat_record:
-        patient_name = pat_record.get("full_name") or patient_name
+def _format_payment_doc(
+    doc: dict[str, Any],
+    principal_user_id: str,
+    apt: dict[str, Any] | None,
+    doc_record: dict[str, Any] | None,
+    patient_name: str,
+) -> PaymentResponse:
+    doctor_name = (doc_record.get("full_name") if doc_record else None) or "Authorized Clinician"
+    doctor_specialty = (doc_record.get("specialty") if doc_record else None) or "General Teleconsultation"
 
     raw_status = str(doc.get("status", "pending")).lower()
     formatted_status = (
@@ -173,8 +164,6 @@ async def _build_payment_response(db: Any, tenant_id: str, principal_user_id: st
         except ValueError:
             apt_date = str(apt["starts_at"])
 
-    created_at_val = doc.get("created_at")
-
     return PaymentResponse(
         id=_to_uuid(doc.get("id") or doc.get("_id")),
         appointment_id=_to_uuid(doc.get("appointment_id") or principal_user_id),
@@ -185,7 +174,7 @@ async def _build_payment_response(db: Any, tenant_id: str, principal_user_id: st
         provider_transaction_id=doc.get("provider_transaction_id") or doc.get("razorpay_payment_id"),
         order_id=doc.get("provider_order_id") or doc.get("razorpay_order_id"),
         receipt=doc.get("receipt") or f"KC-RC-{str(doc.get('id'))[:4].upper()}",
-        created_at=created_at_val,
+        created_at=doc.get("created_at"),
         doctor_name=doctor_name,
         doctor_specialty=doctor_specialty,
         patient_name=patient_name,
@@ -199,6 +188,38 @@ async def _build_payment_response(db: Any, tenant_id: str, principal_user_id: st
     )
 
 
+async def _build_payment_response(db: Any, tenant_id: str, principal_user_id: str, doc: dict[str, Any]) -> PaymentResponse:
+    apt = None
+    apt_id = doc.get("appointment_id")
+    t_id = str(tenant_id)
+    pat_task = find_one_with_projection(
+        db["patients"],
+        {"tenant_id": t_id, "$or": [{"id": str(principal_user_id)}, {"user_id": str(principal_user_id)}]},
+        projection={"_id": 0, "full_name": 1},
+    )
+    if apt_id:
+        apt, pat_record = await asyncio.gather(
+            find_one_with_projection(
+                db["appointments"],
+                {"tenant_id": t_id, "id": str(apt_id)},
+                projection={"_id": 0, "id": 1, "doctor_id": 1, "starts_at": 1, "type": 1},
+            ),
+            pat_task,
+        )
+    else:
+        pat_record = await pat_task
+
+    doc_record = None
+    if apt and apt.get("doctor_id"):
+        doc_record = await find_one_with_projection(
+            db["doctors"],
+            {"tenant_id": t_id, "$or": [{"id": str(apt["doctor_id"])}, {"user_id": str(apt["doctor_id"])}]},
+            projection={"_id": 0, "full_name": 1, "specialty": 1},
+        )
+    patient_name = (pat_record.get("full_name") if pat_record else None) or "Patient"
+    return _format_payment_doc(doc, principal_user_id, apt, doc_record, patient_name)
+
+
 @router.get("", response_model=list[PaymentResponse])
 async def list_payments(
     session: Any | None = Depends(payment_session),
@@ -206,18 +227,65 @@ async def list_payments(
 ) -> list[PaymentResponse]:
     if get_settings().mongodb_enabled:
         db = mongo_database.database()
-        patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
+        t_id = str(principal.tenant_id)
+        patient_ids = await _resolve_patient_ids(db, t_id, principal.user_id)
 
-        documents = await db["payments"].find({
-            "tenant_id": str(principal.tenant_id),
-            "patient_id": {"$in": patient_ids},
-        }).sort("created_at", -1).to_list(500)
+        documents, pat_record = await asyncio.gather(
+            db["payments"].find({
+                "tenant_id": t_id,
+                "patient_id": {"$in": patient_ids},
+            }).sort("created_at", -1).to_list(500),
+            find_one_with_projection(
+                db["patients"],
+                {"tenant_id": t_id, "$or": [{"id": str(principal.user_id)}, {"user_id": str(principal.user_id)}]},
+                projection={"_id": 0, "full_name": 1},
+            ),
+        )
+        patient_name = (pat_record.get("full_name") if pat_record else None) or "Patient"
+        if not documents:
+            return []
 
-        results = []
-        for doc in documents:
-            resp = await _build_payment_response(db, principal.tenant_id, principal.user_id, doc)
-            results.append(resp)
-        return results
+        apt_ids = list({str(doc["appointment_id"]) for doc in documents if doc.get("appointment_id")})
+        apts_by_id: dict[str, dict[str, Any]] = {}
+        docs_by_id: dict[str, dict[str, Any]] = {}
+        if apt_ids:
+            apts = await find_with_projection(
+                db["appointments"],
+                {"tenant_id": t_id, "id": {"$in": apt_ids}},
+                projection={"_id": 0, "id": 1, "doctor_id": 1, "starts_at": 1, "type": 1},
+            ).to_list(len(apt_ids) + 5)
+            doctor_ids: set[str] = set()
+            for a in apts:
+                if a.get("id"):
+                    apts_by_id[str(a["id"])] = a
+                if a.get("doctor_id"):
+                    doctor_ids.add(str(a["doctor_id"]))
+            if doctor_ids:
+                doc_id_list = list(doctor_ids)
+                doc_records = await find_with_projection(
+                    db["doctors"],
+                    {
+                        "tenant_id": t_id,
+                        "$or": [{"id": {"$in": doc_id_list}}, {"user_id": {"$in": doc_id_list}}],
+                    },
+                    projection={"_id": 0, "id": 1, "user_id": 1, "full_name": 1, "specialty": 1},
+                ).to_list(len(doc_id_list) * 2)
+                for dr in doc_records:
+                    if dr.get("id"):
+                        docs_by_id[str(dr["id"])] = dr
+                    if dr.get("user_id"):
+                        docs_by_id[str(dr["user_id"])] = dr
+
+        return [
+            _format_payment_doc(
+                doc,
+                principal.user_id,
+                apts_by_id.get(str(doc.get("appointment_id") or "")),
+                docs_by_id.get(str((apts_by_id.get(str(doc.get("appointment_id") or "")) or {}).get("doctor_id") or "")),
+                patient_name,
+            )
+            for doc in documents
+        ]
 
     raise HTTPException(status_code=503, detail="No application database is configured")
 

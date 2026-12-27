@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import secrets
@@ -22,7 +23,13 @@ from pydantic import BaseModel, Field
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, require
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.cache import reference_cache
+from teleconsult.kernel.mongodb.client import (
+    cursor_to_list,
+    find_one_with_projection,
+    find_with_projection,
+    mongo_database,
+)
 from teleconsult.kernel.timezone import (
     DEFAULT_CLINIC_TIMEZONE,
     get_safe_timezone,
@@ -92,7 +99,17 @@ async def booking_options() -> dict[str, list[str]]:
     settings = get_settings()
     if not settings.mongodb_enabled:
         raise HTTPException(status_code=503, detail="Booking configuration is unavailable")
-    document = await mongo_database.database()["clinic_settings"].find_one({"tenant_id": str(public_tenant_id())})
+    db = mongo_database.database()
+    tenant_id = str(public_tenant_id())
+    cache_key = f"booking_options:{tenant_id}:{id(db)}"
+    cached = reference_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    document = await find_one_with_projection(
+        db["clinic_settings"],
+        {"tenant_id": tenant_id},
+        projection={"_id": 0, "appointment_types": 1, "visit_formats": 1},
+    )
     if not document or not document.get("appointment_types") or not document.get("visit_formats"):
         raise HTTPException(status_code=503, detail="Booking options are not configured")
     enabled = lambda key: [part.strip(" .,;:") for item in document.get(key, []) if isinstance(item, str) or item.get("enabled", True) for part in (item if isinstance(item, str) else item.get("label", "")).split(",") if part.strip(" .,;:")]
@@ -100,7 +117,77 @@ async def booking_options() -> dict[str, list[str]]:
     visit_formats = [item for item in enabled("visit_formats") if item]
     if not appointment_types or not visit_formats:
         raise HTTPException(status_code=503, detail="Booking options are not configured")
-    return {"appointment_types": appointment_types, "visit_formats": visit_formats}
+    payload = {"appointment_types": appointment_types, "visit_formats": visit_formats}
+    reference_cache.set(cache_key, payload, ttl_seconds=60.0)
+    return payload
+
+
+def _pricing_from_service(service: dict[str, Any]) -> dict[str, Any]:
+    base_fee = int(service.get("base_fee_paise", int(service.get("base_fee", 0)) * 100))
+    platform_fee = int(service.get("platform_fee_paise", int(service.get("platform_fee", 0)) * 100))
+    currency = service.get("currency", "INR")
+    duration = int(service.get("duration_minutes", 30))
+    return {
+        "service_id": str(service.get("id", service.get("_id"))),
+        "base_fee_paise": base_fee,
+        "platform_fee_paise": platform_fee,
+        "total_payable_paise": base_fee + platform_fee,
+        "currency": currency,
+        "duration_minutes": duration,
+    }
+
+
+def _match_doctor_service_pricing(
+    active_services: list[dict[str, Any]],
+    doctor_doc: dict[str, Any] | None,
+    doctor_id: Any,
+    appointment_type: str | None = None,
+) -> dict[str, Any]:
+    doc_id_str = str(doctor_id)
+    apt_clean = (appointment_type or "").strip(" .,;:")
+    escaped_apt = re.escape(apt_clean) if apt_clean else ""
+    apt_re = re.compile(f"^{escaped_apt}[\\s\\.]*$", re.IGNORECASE) if escaped_apt else None
+
+    if apt_re is not None:
+        for s in active_services:
+            assigned = [str(x) for x in (s.get("assigned_doctors") or [])]
+            apt_types = [str(x) for x in (s.get("appointment_types") or [])]
+            if doc_id_str in assigned and any(apt_re.search(t) for t in apt_types):
+                return _pricing_from_service(s)
+        for s in active_services:
+            apt_types = [str(x) for x in (s.get("appointment_types") or [])]
+            if any(apt_re.search(t) for t in apt_types):
+                return _pricing_from_service(s)
+
+    for s in active_services:
+        assigned = [str(x) for x in (s.get("assigned_doctors") or [])]
+        if doc_id_str in assigned:
+            return _pricing_from_service(s)
+
+    if active_services:
+        return _pricing_from_service(active_services[0])
+
+    if doctor_doc and doctor_doc.get("fee_paise") is not None and int(doctor_doc.get("fee_paise", 0)) > 0:
+        base_fee = int(doctor_doc.get("fee_paise"))
+        platform_fee = int(doctor_doc.get("platform_fee_paise", 0))
+        currency = doctor_doc.get("currency", "INR")
+        return {
+            "service_id": f"doctor_fee_{doc_id_str}",
+            "base_fee_paise": base_fee,
+            "platform_fee_paise": platform_fee,
+            "total_payable_paise": base_fee + platform_fee,
+            "currency": currency,
+            "duration_minutes": 30,
+        }
+
+    return {
+        "service_id": f"default_fee_{doc_id_str}",
+        "base_fee_paise": 40000,
+        "platform_fee_paise": 0,
+        "total_payable_paise": 40000,
+        "currency": "INR",
+        "duration_minutes": 30,
+    }
 
 
 async def compute_doctor_pricing(
@@ -224,6 +311,51 @@ def public_tenant_id() -> str:
     return get_settings().default_tenant_id
 
 
+async def _get_cached_clinic_timezone(db: Any, tenant_id: str, default: str = "America/New_York") -> str:
+    if isinstance(db, dict):
+        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
+        return (clinic_settings or {}).get("timezone", default)
+    cache_key = f"clinic_tz:{tenant_id}:{id(db)}"
+    cached = reference_cache.get(cache_key)
+    if cached is not None:
+        return str(cached)
+    clinic_settings = await find_one_with_projection(
+        db["clinic_settings"],
+        {"tenant_id": tenant_id},
+        projection={"_id": 0, "timezone": 1},
+    )
+    tz = (clinic_settings or {}).get("timezone", default)
+    reference_cache.set(cache_key, tz, ttl_seconds=60.0)
+    return tz
+
+
+async def _get_cached_active_services(db: Any, tenant_id: str) -> list[dict[str, Any]]:
+    if isinstance(db, dict):
+        return await db["services"].find({"tenant_id": tenant_id, "active": True}).to_list(200)
+    cache_key = f"active_services:{tenant_id}:{id(db)}"
+    cached = reference_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    services = await find_with_projection(
+        db["services"],
+        {"tenant_id": tenant_id, "active": True},
+        projection={
+            "_id": 1,
+            "id": 1,
+            "base_fee_paise": 1,
+            "base_fee": 1,
+            "platform_fee_paise": 1,
+            "platform_fee": 1,
+            "currency": 1,
+            "duration_minutes": 1,
+            "assigned_doctors": 1,
+            "appointment_types": 1,
+        },
+    ).to_list(200)
+    reference_cache.set(cache_key, services, ttl_seconds=60.0)
+    return services
+
+
 @public_router.get("/doctors", response_model=list[DoctorResponse])
 async def public_list_doctors(
     q: str | None = Query(default=None, max_length=120),
@@ -232,12 +364,11 @@ async def public_list_doctors(
     location: str | None = Query(default=None, max_length=120),
 ) -> list[DoctorResponse]:
     """Expose only approved clinician directory fields for the configured public tenant."""
-    tenant_id = public_tenant_id()
+    tenant_id = str(public_tenant_id())
     if get_settings().mongodb_enabled:
-        clinic_settings = await mongo_database.database()["clinic_settings"].find_one({"tenant_id": str(tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone", "America/New_York")
+        db = mongo_database.database()
         query: dict = {
-            "tenant_id": str(tenant_id),
+            "tenant_id": tenant_id,
             "active": True,
             "approval_status": "approved",
             "approved_for_consultation": True,
@@ -255,11 +386,40 @@ async def public_list_doctors(
             ]
         if language:
             query["supported_languages"] = {"$elemMatch": {"$regex": f"^{language[:32]}$", "$options": "i"}}
-        documents = mongo_database.database()["doctors"].find(query).sort("full_name", 1)
+
+        doctor_projection = {
+            "_id": 0,
+            "id": 1,
+            "user_id": 1,
+            "full_name": 1,
+            "specialty": 1,
+            "clinic_name": 1,
+            "fee_paise": 1,
+            "platform_fee_paise": 1,
+            "currency": 1,
+            "timezone": 1,
+            "supported_languages": 1,
+            "registration_number": 1,
+            "qualifications": 1,
+            "experience_years": 1,
+            "approved_for_consultation": 1,
+            "approval_status": 1,
+            "active": 1,
+            "suspended": 1,
+            "bio": 1,
+            "about": 1,
+        }
+
+        clinic_timezone, active_services, doctor_docs = await asyncio.gather(
+            _get_cached_clinic_timezone(db, tenant_id),
+            _get_cached_active_services(db, tenant_id),
+            find_with_projection(db["doctors"], query, projection=doctor_projection).sort("full_name", 1).to_list(200),
+        )
+
         responses = []
-        async for document in documents:
-            doctor_id = str(document.get("id", document["user_id"]))
-            pricing = await compute_doctor_pricing(mongo_database.database(), tenant_id, doctor_id)
+        for document in doctor_docs:
+            doctor_id = str(document.get("id", document.get("user_id", "")))
+            pricing = _match_doctor_service_pricing(active_services, document, doctor_id)
             base_fee_paise = pricing["base_fee_paise"]
             platform_fee_paise = pricing["platform_fee_paise"]
             total_payable_paise = pricing["total_payable_paise"]
@@ -267,9 +427,9 @@ async def public_list_doctors(
 
             raw_quals = document.get("qualifications")
             if isinstance(raw_quals, list):
-                quals = [str(q).strip() for q in raw_quals if str(q).strip()]
+                quals = [str(q_item).strip() for q_item in raw_quals if str(q_item).strip()]
             elif isinstance(raw_quals, str) and raw_quals.strip():
-                quals = [q.strip() for q in raw_quals.split(",") if q.strip()]
+                quals = [q_item.strip() for q_item in raw_quals.split(",") if q_item.strip()]
             else:
                 quals = []
             raw_exp = document.get("experience_years")
@@ -279,7 +439,7 @@ async def public_list_doctors(
                 exp_years = None
 
             responses.append(DoctorResponse(
-                id=UUID(doctor_id), full_name=document.get("full_name", ""),
+                id=_to_uuid(doctor_id), full_name=document.get("full_name", ""),
                 specialty=document.get("specialty", ""), clinic_name=document.get("clinic_name", ""),
                 fee_paise=total_payable_paise, currency=currency,
                 base_fee_paise=base_fee_paise, platform_fee_paise=platform_fee_paise,
@@ -299,6 +459,90 @@ async def public_list_doctors(
             ))
         return responses
     return []
+
+
+@public_router.get("/doctors/availability-summary")
+async def public_doctors_availability_summary() -> dict[str, dict[str, Any]]:
+    """Batch summary of upcoming slot availability per doctor so directory views avoid N+1 requests."""
+    if not get_settings().mongodb_enabled:
+        return {}
+    tenant_id = str(public_tenant_id())
+    db = mongo_database.database()
+    now_utc = datetime.now(UTC)
+    now_iso = now_utc.isoformat()
+
+    clinic_timezone, blocked_docs, slot_docs, active_apts = await asyncio.gather(
+        _get_cached_clinic_timezone(db, tenant_id, default=DEFAULT_CLINIC_TIMEZONE),
+        find_with_projection(db["blocked_dates"], {"tenant_id": tenant_id}, projection={"_id": 0, "date": 1}).to_list(500),
+        find_with_projection(
+            db["doctor_availability"],
+            {
+                "tenant_id": tenant_id,
+                "status": "available",
+                "booked": {"$ne": True},
+                "is_booked": {"$ne": True},
+                "ends_at": {"$gt": now_iso},
+            },
+            projection={"_id": 0, "doctor_id": 1, "starts_at": 1, "ends_at": 1},
+        ).sort("starts_at", 1).to_list(2000),
+        find_with_projection(
+            db["appointments"],
+            {
+                "tenant_id": tenant_id,
+                "status": {"$in": list(ACTIVE_BOOKING_STATUSES)},
+                "ends_at": {"$gt": now_iso},
+            },
+            projection={"_id": 0, "doctor_id": 1, "starts_at": 1, "ends_at": 1},
+        ).to_list(1000),
+    )
+
+    clinic_zone = get_safe_timezone(clinic_timezone)
+    blocked_dates = {str(b["date"]) for b in blocked_docs if b.get("date")}
+    apts_by_doc: dict[str, list[tuple[datetime, datetime]]] = {}
+    for apt in active_apts:
+        did = str(apt.get("doctor_id") or "")
+        if did and apt.get("starts_at") and apt.get("ends_at"):
+            apts_by_doc.setdefault(did, []).append((_parse_datetime(apt["starts_at"]), _parse_datetime(apt["ends_at"])))
+
+    today_local = now_utc.astimezone(clinic_zone).date()
+    week_end_local = today_local + timedelta(days=7)
+
+    summary: dict[str, dict[str, Any]] = {}
+    for slot in slot_docs:
+        did = str(slot.get("doctor_id") or "")
+        if not did or not slot.get("starts_at") or not slot.get("ends_at"):
+            continue
+        start = _parse_datetime(slot["starts_at"])
+        end = _parse_datetime(slot["ends_at"])
+        if end <= now_utc:
+            continue
+        local_date = start.astimezone(clinic_zone).date()
+        if local_date.isoformat() in blocked_dates:
+            continue
+        if any(a_start < end and a_end > start for a_start, a_end in apts_by_doc.get(did, [])):
+            continue
+
+        entry = summary.setdefault(
+            did,
+            {
+                "next_available": None,
+                "available_today": False,
+                "available_this_week": False,
+                "available_weekend": False,
+                "total_available": 0,
+            },
+        )
+        if entry["next_available"] is None:
+            entry["next_available"] = start.isoformat()
+        entry["total_available"] += 1
+        if local_date == today_local:
+            entry["available_today"] = True
+        if today_local <= local_date <= week_end_local:
+            entry["available_this_week"] = True
+        if local_date.weekday() in (5, 6):
+            entry["available_weekend"] = True
+
+    return summary
 
 
 @public_router.get("/doctors/{doctor_id}/availability", response_model=list[AvailabilityResponse])
@@ -595,126 +839,153 @@ async def get_patient_health_timeline(
 
     db = mongo_database.database()
     patient_ids = await _resolve_patient_ids(db, principal.tenant_id, principal.user_id)
-
-    patient_doc = await db["patients"].find_one({
+    owner_filter = {
+        "tenant_id": principal.tenant_id,
+        "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
+    }
+    patient_filter = {
         "tenant_id": principal.tenant_id,
         "$or": [{"id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-    })
-    patient_name = (patient_doc or {}).get("full_name") or "Patient"
+    }
 
+    async def _safe_find_one(col_name: str, query: dict[str, Any], projection: dict[str, int]) -> dict[str, Any] | None:
+        try:
+            return await find_one_with_projection(db[col_name], query, projection=projection)
+        except Exception:
+            return None
+
+    async def _safe_find_list(col_name: str, query: dict[str, Any], projection: dict[str, int]) -> list[dict[str, Any]]:
+        try:
+            return await cursor_to_list(find_with_projection(db[col_name], query, projection=projection), 1000)
+        except Exception:
+            return []
+
+    patient_doc, apt_docs, rx_docs, sm_docs, rec_docs, intake = await asyncio.gather(
+        _safe_find_one("patients", patient_filter, {"_id": 0, "full_name": 1}),
+        _safe_find_list(
+            "appointments",
+            owner_filter,
+            {
+                "_id": 0,
+                "id": 1,
+                "doctor_name": 1,
+                "doctor": 1,
+                "specialty": 1,
+                "status": 1,
+                "starts_at": 1,
+                "created_at": 1,
+                "consultation_fee": 1,
+                "payment_status": 1,
+            },
+        ),
+        _safe_find_list(
+            "prescriptions",
+            owner_filter,
+            {
+                "_id": 0,
+                "id": 1,
+                "prescriber_name": 1,
+                "released_at": 1,
+                "created_at": 1,
+                "medications": 1,
+                "status": 1,
+            },
+        ),
+        _safe_find_list(
+            "consultation_summaries",
+            owner_filter,
+            {"_id": 0, "id": 1, "released_at": 1, "created_at": 1, "content": 1, "status": 1},
+        ),
+        _safe_find_list(
+            "records",
+            owner_filter,
+            {"_id": 0, "id": 1, "uploaded_at": 1, "created_at": 1, "title": 1, "file_name": 1, "summary": 1},
+        ),
+        _safe_find_one(
+            "medical_intakes",
+            owner_filter,
+            {"_id": 0, "submitted_at": 1, "blood_pressure": 1, "glucose": 1, "pulse": 1, "weight": 1},
+        ),
+    )
+
+    patient_name = (patient_doc or {}).get("full_name") or "Patient"
     events: list[ChronoTimelineEvent] = []
 
-    # 1. Aggregate Appointments (Completed / Scheduled)
-    try:
-        apt_cursor = db["appointments"].find({
-            "tenant_id": principal.tenant_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
-        async for apt in apt_cursor:
-            apt_id = str(apt.get("id"))
-            doc_name = apt.get("doctor_name") or (apt.get("doctor") or {}).get("name") or "Treating Clinician"
-            specialty = apt.get("specialty") or (apt.get("doctor") or {}).get("specialty") or "General Medicine"
-            status_val = str(apt.get("status", "completed")).lower()
-            starts_at = apt.get("starts_at") or apt.get("created_at") or datetime.now(UTC).isoformat()
+    for apt in apt_docs:
+        apt_id = str(apt.get("id"))
+        doc_name = apt.get("doctor_name") or (apt.get("doctor") or {}).get("name") or "Treating Clinician"
+        specialty = apt.get("specialty") or (apt.get("doctor") or {}).get("specialty") or "General Medicine"
+        status_val = str(apt.get("status", "completed")).lower()
+        starts_at = apt.get("starts_at") or apt.get("created_at") or datetime.now(UTC).isoformat()
+        events.append(ChronoTimelineEvent(
+            id=f"evt-apt-{apt_id}",
+            event_type="consultation",
+            title=f"Teleconsultation with {doc_name}",
+            timestamp=str(starts_at),
+            clinician_name=str(doc_name),
+            specialty=str(specialty),
+            summary=f"Consultation status: {status_val.capitalize()} ({specialty})",
+            status=status_val,
+            badge="Consultation",
+            details={
+                "appointment_id": apt_id,
+                "fee": apt.get("consultation_fee") or "Paid",
+                "payment_status": apt.get("payment_status", "captured"),
+            },
+        ))
 
-            events.append(ChronoTimelineEvent(
-                id=f"evt-apt-{apt_id}",
-                event_type="consultation",
-                title=f"Teleconsultation with {doc_name}",
-                timestamp=str(starts_at),
-                clinician_name=str(doc_name),
-                specialty=str(specialty),
-                summary=f"Consultation status: {status_val.capitalize()} ({specialty})",
-                status=status_val,
-                badge="Consultation",
-                details={
-                    "appointment_id": apt_id,
-                    "fee": apt.get("consultation_fee") or "Paid",
-                    "payment_status": apt.get("payment_status", "captured"),
-                },
-            ))
-    except Exception:
-        pass
+    for rx in rx_docs:
+        rx_id = str(rx.get("id"))
+        doc_name = rx.get("prescriber_name") or "Authorized Clinician"
+        created_at = rx.get("released_at") or rx.get("created_at") or datetime.now(UTC).isoformat()
+        meds = rx.get("medications") or []
+        med_summary = ", ".join(m.get("name", "Medicine") for m in meds[:3]) if meds else "Active digital prescription released"
+        events.append(ChronoTimelineEvent(
+            id=f"evt-rx-{rx_id}",
+            event_type="prescription",
+            title="E-Prescription Released",
+            timestamp=str(created_at),
+            clinician_name=str(doc_name),
+            summary=med_summary,
+            status=rx.get("status", "released"),
+            badge="Prescription",
+            details={
+                "prescription_id": rx_id,
+                "medications_count": len(meds),
+                "medications": meds,
+            },
+        ))
 
-    # 2. Aggregate Prescriptions
-    try:
-        rx_cursor = db["prescriptions"].find({
-            "tenant_id": principal.tenant_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
-        async for rx in rx_cursor:
-            rx_id = str(rx.get("id"))
-            doc_name = rx.get("prescriber_name") or "Authorized Clinician"
-            created_at = rx.get("released_at") or rx.get("created_at") or datetime.now(UTC).isoformat()
-            meds = rx.get("medications") or []
-            med_summary = ", ".join(m.get("name", "Medicine") for m in meds[:3]) if meds else "Active digital prescription released"
+    for sm in sm_docs:
+        sm_id = str(sm.get("id"))
+        created_at = sm.get("released_at") or sm.get("created_at") or datetime.now(UTC).isoformat()
+        content = sm.get("content") or ""
+        text_preview = content[:120] if isinstance(content, str) else "Clinical encounter notes finalized and signed"
+        events.append(ChronoTimelineEvent(
+            id=f"evt-sm-{sm_id}",
+            event_type="summary",
+            title="Clinical Encounter Summary Finalized",
+            timestamp=str(created_at),
+            summary=text_preview,
+            status=sm.get("status", "finalized"),
+            badge="Clinical Notes",
+            details={"summary_id": sm_id},
+        ))
 
-            events.append(ChronoTimelineEvent(
-                id=f"evt-rx-{rx_id}",
-                event_type="prescription",
-                title="E-Prescription Released",
-                timestamp=str(created_at),
-                clinician_name=str(doc_name),
-                summary=med_summary,
-                status=rx.get("status", "released"),
-                badge="Prescription",
-                details={
-                    "prescription_id": rx_id,
-                    "medications_count": len(meds),
-                    "medications": meds,
-                },
-            ))
-    except Exception:
-        pass
-
-    # 3. Aggregate Consultation Summaries
-    try:
-        sm_cursor = db["consultation_summaries"].find({
-            "tenant_id": principal.tenant_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
-        async for sm in sm_cursor:
-            sm_id = str(sm.get("id"))
-            created_at = sm.get("released_at") or sm.get("created_at") or datetime.now(UTC).isoformat()
-            content = sm.get("content") or ""
-            text_preview = content[:120] if isinstance(content, str) else "Clinical encounter notes finalized and signed"
-
-            events.append(ChronoTimelineEvent(
-                id=f"evt-sm-{sm_id}",
-                event_type="summary",
-                title="Clinical Encounter Summary Finalized",
-                timestamp=str(created_at),
-                summary=text_preview,
-                status=sm.get("status", "finalized"),
-                badge="Clinical Notes",
-                details={"summary_id": sm_id},
-            ))
-    except Exception:
-        pass
-
-    # 4. Aggregate Diagnostic Records
-    try:
-        rec_cursor = db["records"].find({
-            "tenant_id": principal.tenant_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
-        async for rec in rec_cursor:
-            rec_id = str(rec.get("id"))
-            uploaded_at = rec.get("uploaded_at") or rec.get("created_at") or datetime.now(UTC).isoformat()
-            rec_name = rec.get("title") or rec.get("file_name") or "Diagnostic Report"
-
-            events.append(ChronoTimelineEvent(
-                id=f"evt-rec-{rec_id}",
-                event_type="record",
-                title=f"Lab / Diagnostic Report: {rec_name}",
-                timestamp=str(uploaded_at),
-                summary=rec.get("summary") or "Diagnostic lab panel added to patient health records",
-                status="verified",
-                badge="Diagnostic Lab",
-                details={"record_id": rec_id, "file_name": rec.get("file_name")},
-            ))
-    except Exception:
-        pass
+    for rec in rec_docs:
+        rec_id = str(rec.get("id"))
+        uploaded_at = rec.get("uploaded_at") or rec.get("created_at") or datetime.now(UTC).isoformat()
+        rec_name = rec.get("title") or rec.get("file_name") or "Diagnostic Report"
+        events.append(ChronoTimelineEvent(
+            id=f"evt-rec-{rec_id}",
+            event_type="record",
+            title=f"Lab / Diagnostic Report: {rec_name}",
+            timestamp=str(uploaded_at),
+            summary=rec.get("summary") or "Diagnostic lab panel added to patient health records",
+            status="verified",
+            badge="Diagnostic Lab",
+            details={"record_id": rec_id, "file_name": rec.get("file_name")},
+        ))
 
     # Sort events chronologically descending
     events.sort(key=lambda x: x.timestamp, reverse=True)
@@ -726,10 +997,6 @@ async def get_patient_health_timeline(
     weight_trends = []
 
     try:
-        intake = await db["medical_intakes"].find_one({
-            "tenant_id": principal.tenant_id,
-            "$or": [{"patient_id": {"$in": patient_ids}}, {"user_id": principal.user_id}],
-        })
         if intake:
             sub_date = (intake.get("submitted_at") or datetime.now(UTC).isoformat())[:10]
             if intake.get("blood_pressure"):
@@ -2062,6 +2329,20 @@ def _parse_datetime(val: Any, default_tz: Any = UTC) -> datetime:
         return datetime.now(UTC)
 
 
+def _parse_policy_version(val: Any, default: int = 1) -> int:
+    if val is None:
+        return default
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    raw = str(val).strip().lstrip("vV")
+    if not raw:
+        return default
+    try:
+        return int(float(raw))
+    except (ValueError, TypeError):
+        return default
+
+
 @router.get("/appointments", response_model=list[AppointmentResponse])
 async def list_appointments(
     session: Any | None = None,
@@ -2069,28 +2350,119 @@ async def list_appointments(
 ) -> list[AppointmentResponse]:
     if get_settings().mongodb_enabled:
         database = mongo_database.database()
+        t_id = str(principal.tenant_id)
         await expire_pending_payment(database, tenant_id=principal.tenant_id)
-        clinic_settings = await database["clinic_settings"].find_one({"tenant_id": str(principal.tenant_id)})
-        clinic_timezone = (clinic_settings or {}).get("timezone", "Asia/Kolkata")
+        clinic_timezone, patient_ids = await asyncio.gather(
+            _get_cached_clinic_timezone(database, t_id, default="Asia/Kolkata"),
+            patient_identity_ids(database, principal),
+        )
 
-        patient_ids = await patient_identity_ids(database, principal)
-
-        cursor = database["appointments"].find({
-            "tenant_id": str(principal.tenant_id),
+        documents = await database["appointments"].find({
+            "tenant_id": t_id,
             "patient_id": {"$in": patient_ids},
-        }).sort("starts_at", -1)
+        }).sort("starts_at", -1).to_list(500)
+        if not documents:
+            return []
 
-        documents = await cursor.to_list(500)
+        doctor_ids = list({str(a["doctor_id"]) for a in documents if a.get("doctor_id")})
+        apt_ids = list({str(a.get("id") or a.get("_id")) for a in documents if (a.get("id") or a.get("_id"))})
+
+        from teleconsult.modules.resolution.routes import compute_available_actions
+        from teleconsult.services.refund_policy import (
+            get_or_seed_active_policy,
+            get_policy_for_appointment,
+        )
+
+        doctors_task = (
+            find_with_projection(
+                database["doctors"],
+                {
+                    "tenant_id": t_id,
+                    "$or": [
+                        {"id": {"$in": doctor_ids}},
+                        {"user_id": {"$in": doctor_ids}},
+                        {"user_account_id": {"$in": doctor_ids}},
+                    ],
+                },
+                projection={
+                    "_id": 0,
+                    "id": 1,
+                    "user_id": 1,
+                    "user_account_id": 1,
+                    "full_name": 1,
+                    "specialty": 1,
+                    "clinic_name": 1,
+                    "fee_paise": 1,
+                    "timezone": 1,
+                    "supported_languages": 1,
+                    "registration_number": 1,
+                },
+            ).to_list(len(doctor_ids) * 3)
+            if doctor_ids
+            else asyncio.sleep(0, result=[])
+        )
+        payments_task = (
+            database["payments"].find(
+                {"tenant_id": t_id, "appointment_id": {"$in": apt_ids}},
+            ).sort("created_at", -1).to_list(len(apt_ids) * 3)
+            if apt_ids
+            else asyncio.sleep(0, result=[])
+        )
+        refunds_task = (
+            database["refunds"].find(
+                {"tenant_id": t_id, "appointment_id": {"$in": apt_ids}},
+            ).to_list(len(apt_ids) * 3)
+            if apt_ids and (not isinstance(database, dict) or "refunds" in database)
+            else asyncio.sleep(0, result=[])
+        )
+        policies_task = (
+            database["refund_policies"].find({"tenant_id": t_id}).sort("version", -1).to_list(20)
+            if (not isinstance(database, dict) or "refund_policies" in database)
+            else asyncio.sleep(0, result=[])
+        )
+
+        doctor_docs, payment_docs, refund_docs, policy_docs = await asyncio.gather(
+            doctors_task, payments_task, refunds_task, policies_task
+        )
+
+        doctors_by_id: dict[str, dict[str, Any]] = {}
+        for d in doctor_docs:
+            for k in ("id", "user_id", "user_account_id"):
+                if d.get(k):
+                    doctors_by_id[str(d[k])] = d
+
+        latest_payments_by_apt: dict[str, dict[str, Any]] = {}
+        for p in payment_docs:
+            aid = str(p.get("appointment_id") or "")
+            if aid and aid not in latest_payments_by_apt:
+                latest_payments_by_apt[aid] = p
+
+        refunds_by_apt: dict[str, list[dict[str, Any]]] = {}
+        for r in refund_docs:
+            aid = str(r.get("appointment_id") or "")
+            if aid:
+                refunds_by_apt.setdefault(aid, []).append(r)
+
+        policies_by_version: dict[int, dict[str, Any]] = {}
+        active_policy: dict[str, Any] | None = None
+        for pol in policy_docs:
+            pol_clean = dict(pol)
+            pol_clean.pop("_id", None)
+            ver = _parse_policy_version(pol_clean.get("version"), 1)
+            policies_by_version[ver] = pol_clean
+            if active_policy is None and pol_clean.get("is_active"):
+                active_policy = pol_clean
+        if active_policy is None and policy_docs:
+            active_policy = policies_by_version.get(_parse_policy_version(policy_docs[0].get("version"), 1))
+        if active_policy is None:
+            active_policy = await get_or_seed_active_policy(database, t_id, seed_if_missing=True)
+
+        now_utc = datetime.now(UTC)
         results = []
         for appointment in documents:
             try:
                 doctor_id_raw = appointment.get("doctor_id")
-                doctor = None
-                if doctor_id_raw:
-                    doctor = await database["doctors"].find_one({
-                        "tenant_id": str(principal.tenant_id),
-                        "$or": [{"id": str(doctor_id_raw)}, {"user_id": str(doctor_id_raw)}, {"user_account_id": str(doctor_id_raw)}],
-                    })
+                doctor = doctors_by_id.get(str(doctor_id_raw)) if doctor_id_raw else None
 
                 doctor_response = None
                 if doctor:
@@ -2113,7 +2485,7 @@ async def list_appointments(
                 platform_fee_paise = _to_int(appointment.get("platform_fee_paise"))
 
                 apt_id_str = str(appointment.get("id") or appointment.get("_id") or "")
-                payment = await latest_payment(database, principal.tenant_id, apt_id_str)
+                payment = latest_payments_by_apt.get(apt_id_str)
 
                 if payment:
                     fee_paise = fee_paise if fee_paise is not None else _to_int(payment.get("amount_paise") or payment.get("amount"))
@@ -2138,22 +2510,23 @@ async def list_appointments(
                 )
                 currency = str(appointment.get("currency") or ((payment or {}).get("currency") if payment else None) or "INR")
 
-                # Always return the authoritative stored appointment status.
-                # Never mutate appointments.status to "completed" during a read or
-                # solely because a video session ended or time elapsed.
                 apt_status = str(appointment.get("status") or "confirmed").strip().lower()
-                now_utc = datetime.now(UTC)
                 is_session_ended = ends_at_dt <= now_utc
 
-                from teleconsult.modules.resolution.routes import compute_available_actions
-                from teleconsult.services.refund_policy import get_policy_for_appointment
-                apt_policy = await get_policy_for_appointment(database, principal.tenant_id, appointment)
-                apt_refunds = []
-                if not isinstance(database, dict) or "refunds" in database:
-                    apt_refunds = await database["refunds"].find({
-                        "tenant_id": str(principal.tenant_id),
-                        "appointment_id": apt_id_str,
-                    }).to_list(25)
+                pinned_snapshot = appointment.get("refund_policy_snapshot")
+                pinned_version = appointment.get("refund_policy_version")
+                if isinstance(pinned_snapshot, dict) and pinned_snapshot.get("rules"):
+                    apt_policy = await get_policy_for_appointment(database, principal.tenant_id, appointment)
+                elif pinned_version is not None:
+                    apt_policy = policies_by_version.get(_parse_policy_version(pinned_version, -1)) or active_policy
+                else:
+                    apt_policy = active_policy
+
+                apt_refunds = refunds_by_apt.get(apt_id_str, [])
+                resolved_policy_version = _parse_policy_version(
+                    appointment.get("refund_policy_version"),
+                    _parse_policy_version(apt_policy.get("version"), 1),
+                )
 
                 results.append(AppointmentResponse(
                     id=apt_id_str,
@@ -2185,7 +2558,7 @@ async def list_appointments(
                     payment_transferred_to_appointment_id=appointment.get("payment_transferred_to_appointment_id"),
                     payment_transferred_from_appointment_id=appointment.get("payment_transferred_from_appointment_id"),
                     free_reschedule_used_count=_to_int(appointment.get("free_reschedule_used_count")) or 0,
-                    refund_policy_version=_to_int(appointment.get("refund_policy_version")) or int(apt_policy.get("version") or 1),
+                    refund_policy_version=resolved_policy_version,
                     patient_attendance=appointment.get("patient_attendance") if isinstance(appointment.get("patient_attendance"), dict) else None,
                     doctor_attendance=appointment.get("doctor_attendance") if isinstance(appointment.get("doctor_attendance"), dict) else None,
                     available_actions=compute_available_actions(appointment, payment, apt_policy, apt_refunds, now=now_utc),

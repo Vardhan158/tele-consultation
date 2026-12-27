@@ -1,19 +1,21 @@
+import { Suspense, lazy } from "react";
 import { ToastProvider } from "../common/Toast";
 import ClinicOverviewTab from "./tabs/ClinicOverviewTab";
-import DoctorManagementTab from "./tabs/DoctorManagementTab";
-import ServiceFeeConfigTab from "./tabs/ServiceFeeConfigTab";
-import ScheduleManagementTab from "./tabs/ScheduleManagementTab";
-import AppointmentManagementTab from "./tabs/AppointmentManagementTab";
-import PaymentOversightTab from "./tabs/PaymentOversightTab";
-import OperationalReportsTab from "./tabs/OperationalReportsTab";
-import ClinicSettingsTab from "./tabs/ClinicSettingsTab";
-import RefundPolicySettingsTab from "./tabs/RefundPolicySettingsTab";
-import SupportStaffManagementTab from "./tabs/SupportStaffManagementTab";
-import InsuranceManagementTab from "./tabs/InsuranceManagementTab";
-import AdminNotificationsTab from "./tabs/AdminNotificationsTab";
-import AuditLogsTab from "./tabs/AuditLogsTab";
-import SupportScreen from "../screens/SupportScreen";
-import SecOpsDashboardScreen from "../secops/SecOpsDashboardScreen";
+
+const DoctorManagementTab = lazy(() => import("./tabs/DoctorManagementTab"));
+const ServiceFeeConfigTab = lazy(() => import("./tabs/ServiceFeeConfigTab"));
+const ScheduleManagementTab = lazy(() => import("./tabs/ScheduleManagementTab"));
+const AppointmentManagementTab = lazy(() => import("./tabs/AppointmentManagementTab"));
+const PaymentOversightTab = lazy(() => import("./tabs/PaymentOversightTab"));
+const OperationalReportsTab = lazy(() => import("./tabs/OperationalReportsTab"));
+const ClinicSettingsTab = lazy(() => import("./tabs/ClinicSettingsTab"));
+const RefundPolicySettingsTab = lazy(() => import("./tabs/RefundPolicySettingsTab"));
+const SupportStaffManagementTab = lazy(() => import("./tabs/SupportStaffManagementTab"));
+const InsuranceManagementTab = lazy(() => import("./tabs/InsuranceManagementTab"));
+const AdminNotificationsTab = lazy(() => import("./tabs/AdminNotificationsTab"));
+const AuditLogsTab = lazy(() => import("./tabs/AuditLogsTab"));
+const SupportScreen = lazy(() => import("../screens/SupportScreen"));
+const SecOpsDashboardScreen = lazy(() => import("../secops/SecOpsDashboardScreen"));
 
 export default function ClinicAdminDashboard({
   activeTab = "overview",
@@ -145,7 +147,11 @@ export default function ClinicAdminDashboard({
 
   return (
     <ToastProvider>
-      <div className="space-y-6 font-sans">{renderCurrentTab()}</div>
+      <div className="space-y-6 font-sans">
+        <Suspense fallback={<div className="p-6 text-xs text-[#577877]">Loading section...</div>}>
+          {renderCurrentTab()}
+        </Suspense>
+      </div>
     </ToastProvider>
   );
 }

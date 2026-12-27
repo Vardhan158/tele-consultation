@@ -1,13 +1,15 @@
-import { useEffect, useState, useRef, Suspense } from "react";
+import { useEffect, useState, useRef, Suspense, lazy } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import DoctorRegistrationScreen from "../auth/DoctorRegistrationScreen";
+import { useAuth } from "../../context/AuthContext";
 import {
-  authApi,
-  patientApi,
   notificationApi,
   adminNotificationApi,
   resolveAvatarUrl,
 } from "../../lib/api";
+
+const DoctorRegistrationScreen = lazy(
+  () => import("../auth/DoctorRegistrationScreen"),
+);
 
 const PUBLIC_NAV_LINKS = [
   { label: "Home", path: "/" },
@@ -21,11 +23,11 @@ const PUBLIC_NAV_LINKS = [
 export default function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user: currentUser, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const [showDoctorModal, setShowDoctorModal] = useState(false);
   const [activeHash, setActiveHash] = useState("");
   const [isScrolled, setIsScrolled] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -36,69 +38,36 @@ export default function Navbar() {
     setImgError(false);
   }, [avatarUrl]);
 
-  // Sync authentication state across page navigations
+  // Sync unread notification count only for roles permitted to read notifications
   useEffect(() => {
-    let isMounted = true;
-    authApi
-      .me()
-      .then(async (u) => {
-        if (!isMounted) return;
-        if (u?.authenticated) {
-          let userState = { ...u };
-          if (u.role === "patient") {
-            try {
-              const profile = await patientApi.getProfile();
-              if (profile && isMounted) {
-                userState = {
-                  ...userState,
-                  ...profile,
-                  avatar_url: profile.avatar_url || u.avatar_url,
-                  full_name: profile.full_name || u.full_name,
-                };
-              }
-            } catch {
-              // fallback to authApi.me
-            }
-          }
-          if (isMounted) setCurrentUser(userState);
-        } else {
-          if (isMounted) setCurrentUser(null);
-        }
-      })
-      .catch(() => {
-        if (isMounted) setCurrentUser(null);
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [location.pathname]);
-
-  // Sync unread notification count when authenticated
-  useEffect(() => {
-    if (!currentUser || currentUser.role === "doctor") {
+    const role = String(currentUser?.role || "").toLowerCase();
+    if (!currentUser || (role !== "patient" && role !== "clinic_admin" && role !== "admin")) {
       setUnreadCount(0);
       return;
     }
-    if (currentUser.role === "clinic_admin") {
+    let cancelled = false;
+    if (role === "clinic_admin" || role === "admin") {
       adminNotificationApi
         .unreadCount()
         .then((res) => {
-          setUnreadCount(res?.unread_count || 0);
+          if (!cancelled) setUnreadCount(res?.unread_count || 0);
         })
         .catch(() => {});
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     notificationApi
-      .list()
-      .then((items) => {
-        if (Array.isArray(items)) {
-          const unread = items.filter(
-            (n) => !n.read_at && n.status !== "read",
-          );
-          setUnreadCount(unread.length);
+      .unreadCount()
+      .then((res) => {
+        if (!cancelled && typeof res?.unread_count === "number") {
+          setUnreadCount(res.unread_count);
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [currentUser]);
 
   useEffect(() => {
@@ -250,15 +219,9 @@ export default function Navbar() {
   };
 
   const handleSignOut = async () => {
-    try {
-      await authApi.logout();
-    } catch {
-      // ignore error
-    }
-    setCurrentUser(null);
+    await signOut();
     setProfileOpen(false);
     navigate("/", { replace: true });
-    window.location.reload();
   };
 
   const getDashboardPath = () => {

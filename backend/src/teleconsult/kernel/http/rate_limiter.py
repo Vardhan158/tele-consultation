@@ -20,13 +20,15 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING
 
-from fastapi import Request, Response
-from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 from teleconsult.config.settings import get_settings
 
@@ -68,28 +70,25 @@ class SlidingWindowRateLimiter:
         # Key: (client_ip, tier) -> list of timestamp floats
         self._timestamps: dict[tuple[str, str], list[float]] = defaultdict(list)
 
-    def get_client_ip(self, request: Request) -> str:
-        """Extract client IP, inspecting X-Forwarded-For to prevent proxy spoofing."""
-        # Inspect X-Forwarded-For (client, proxy1, proxy2...)
-        xff = request.headers.get("X-Forwarded-For")
+    def _extract_ip_from_headers(self, headers: Headers, client_host: str | None) -> str:
+        xff = headers.get("X-Forwarded-For")
         if xff:
-            # Client IP is the leftmost entry
             client_ip = xff.split(",")[0].strip()
-            # Strip port if present in IPv4 (e.g. 192.168.1.1:8080)
             if ":" in client_ip and not client_ip.startswith("["):
                 client_ip = client_ip.split(":")[0]
             if client_ip:
                 return client_ip
-
-        # Fall back to client host
-        if request.client and request.client.host:
-            return request.client.host
-
+        if client_host:
+            return client_host
         return "127.0.0.1"
+
+    def get_client_ip(self, request: Request) -> str:
+        """Extract client IP, inspecting X-Forwarded-For to prevent proxy spoofing."""
+        client_host = request.client.host if request.client and request.client.host else None
+        return self._extract_ip_from_headers(request.headers, client_host)
 
     def match_tier(self, path: str) -> str | None:
         """Match request path against known sensitive tiers."""
-        # Normalize path
         normalized = path.rstrip("/") or "/"
         for endpoint, tier in SENSITIVE_ENDPOINTS:
             endpoint_norm = endpoint.rstrip("/")
@@ -111,17 +110,14 @@ class SlidingWindowRateLimiter:
             key = (client_ip, tier)
             history = self._timestamps[key]
 
-            # Prune timestamps older than window
             valid_timestamps = [ts for ts in history if ts > cutoff]
 
             if len(valid_timestamps) >= max_allowed:
-                # Limit exceeded: calculate retry_after from oldest timestamp in current window
                 oldest_in_window = valid_timestamps[0]
                 retry_after = max(1, int(oldest_in_window + self.window_seconds - now))
                 self._timestamps[key] = valid_timestamps
                 return False, 0, retry_after
 
-            # Within limit: record this request
             valid_timestamps.append(now)
             self._timestamps[key] = valid_timestamps
             remaining = max(0, max_allowed - len(valid_timestamps))
@@ -141,15 +137,18 @@ def get_rate_limiter() -> SlidingWindowRateLimiter:
     return _global_limiter
 
 
-class RateLimiterMiddleware(BaseHTTPMiddleware):
-    """FastAPI Middleware that enforces rate limiting on sensitive public endpoints."""
+class RateLimiterMiddleware:
+    """Pure ASGI Middleware that enforces rate limiting on sensitive public endpoints."""
 
-    def __init__(self, app: Any, limiter: SlidingWindowRateLimiter | None = None) -> None:
-        super().__init__(app)
+    def __init__(self, app: ASGIApp, limiter: SlidingWindowRateLimiter | None = None) -> None:
+        self.app = app
         self.limiter = limiter or _global_limiter
 
     async def check_rate_limit(self, client_ip: str, tier: str) -> tuple[bool, int, int]:
-        """Check rate limit using shared MongoDB collection when available, falling back to in-memory."""
+        """Check rate limit using atomic MongoDB bucket counters when available, falling back to in-memory."""
+        from pymongo import ReturnDocument
+        from pymongo.errors import DuplicateKeyError
+
         from teleconsult.kernel.mongodb.client import mongo_database
 
         try:
@@ -157,60 +156,74 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
                 db = mongo_database.database()
                 col = db["rate_limit_events"]
                 now = time.time()
-                cutoff = now - self.limiter.window_seconds
+                window = self.limiter.window_seconds
+                bucket = int(now // window)
                 max_allowed = TIER_LIMITS.get(tier, 60)
+                expires_at = datetime.now(UTC) + timedelta(seconds=window + 5)
 
-                # Count recent events in sliding window
-                recent_cursor = col.find(
-                    {"client_ip": client_ip, "tier": tier, "timestamp": {"$gt": cutoff}}
-                ).sort("timestamp", 1)
-                recent_events = await recent_cursor.to_list(length=max_allowed + 1)
+                doc = None
+                for attempt in range(2):
+                    try:
+                        doc = await col.find_one_and_update(
+                            {"client_ip": client_ip, "tier": tier, "bucket": bucket},
+                            {
+                                "$inc": {"count": 1},
+                                "$setOnInsert": {
+                                    "client_ip": client_ip,
+                                    "tier": tier,
+                                    "bucket": bucket,
+                                    "window_start": bucket * window,
+                                    "expires_at": expires_at,
+                                },
+                            },
+                            upsert=True,
+                            return_document=ReturnDocument.AFTER,
+                        )
+                        break
+                    except DuplicateKeyError:
+                        if attempt == 1:
+                            raise
 
-                if len(recent_events) >= max_allowed:
-                    oldest_ts = recent_events[0].get("timestamp", now)
-                    retry_after = max(1, int(oldest_ts + self.limiter.window_seconds - now))
+                count = int((doc or {}).get("count", 1))
+                if count > max_allowed:
+                    retry_after = max(1, int(((bucket + 1) * window) - now))
                     return False, 0, retry_after
 
-                # Record new event with TTL expiration
-                expires_at = datetime.now(UTC) + timedelta(seconds=self.limiter.window_seconds)
-                await col.insert_one({
-                    "client_ip": client_ip,
-                    "tier": tier,
-                    "timestamp": now,
-                    "expires_at": expires_at,
-                })
-                remaining = max(0, max_allowed - (len(recent_events) + 1))
+                remaining = max(0, max_allowed - count)
                 return True, remaining, 0
         except Exception as exc:
             logger.debug("Shared MongoDB rate limiter check failed, falling back to in-memory: %s", exc)
 
-        # Fallback to local in-memory sliding window
         return self.limiter.check_rate_limit(client_ip, tier)
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        # Preflight requests must NEVER be throttled, blocked, or intercepted
-        if request.method == "OPTIONS":
-            return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        if scope.get("method") == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
 
         settings = get_settings()
-
-        # Check if rate limiting is globally enabled
         if not getattr(settings, "rate_limiting_enabled", True):
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
 
-        # Allow test suite bypass if specifically requested by test harness
-        if request.headers.get("X-Test-RateLimit-Bypass") == "1":
-            return await call_next(request)
+        headers = Headers(scope=scope)
+        if headers.get("X-Test-RateLimit-Bypass") == "1":
+            await self.app(scope, receive, send)
+            return
 
-        # Match path to sensitive tier
-        path = request.url.path
+        path = scope.get("path", "")
         tier = self.limiter.match_tier(path)
-
         if not tier:
-            # Unthrottled path (authenticated internal routes, health probes)
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
 
-        client_ip = self.limiter.get_client_ip(request)
+        client = scope.get("client")
+        client_host = client[0] if client else None
+        client_ip = self.limiter._extract_ip_from_headers(headers, client_host)
         allowed, remaining, retry_after = await self.check_rate_limit(client_ip, tier)
         max_limit = TIER_LIMITS.get(tier, 60)
 
@@ -234,15 +247,19 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             response.headers["X-RateLimit-Limit"] = str(max_limit)
             response.headers["X-RateLimit-Remaining"] = "0"
             response.headers["X-RateLimit-Reset"] = str(retry_after)
-            origin = request.headers.get("origin")
+            origin = headers.get("origin")
             if origin:
                 response.headers["Access-Control-Allow-Origin"] = origin
                 response.headers["Access-Control-Allow-Credentials"] = "true"
-            return response
+            await response(scope, receive, send)
+            return
 
-        # Proceed with request
-        response = await call_next(request)
-        response.headers["X-RateLimit-Limit"] = str(max_limit)
-        response.headers["X-RateLimit-Remaining"] = str(remaining)
-        response.headers["X-RateLimit-Reset"] = "60"
-        return response
+        async def send_with_rate_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                resp_headers = MutableHeaders(scope=message)
+                resp_headers["X-RateLimit-Limit"] = str(max_limit)
+                resp_headers["X-RateLimit-Remaining"] = str(remaining)
+                resp_headers["X-RateLimit-Reset"] = "60"
+            await send(message)
+
+        await self.app(scope, receive, send_with_rate_headers)

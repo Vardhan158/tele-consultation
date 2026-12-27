@@ -1,14 +1,25 @@
 """Explicit application-level authorization for MongoDB repositories."""
 from dataclasses import dataclass
 
+_CLINIC_ADMIN_PERMS = frozenset({
+    "clinic:doctor:read", "clinic:doctor:approve", "clinic:settings:write",
+    "clinic:appointments:read", "clinic:appointments:write", "clinic:patients:read",
+    "clinic:reports:read", "clinic:audit:read", "clinic:insurance:read",
+    "clinic:insurance:write", "insurance:read", "insurance:write",
+})
+
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "patient": frozenset({"patient:read:self", "patient:write:self", "appointment:create:self", "insurance:read", "insurance:write", "records:read", "prescription:read", "notification:read"}),
     "doctor": frozenset({"doctor:read:self", "doctor:write:self", "clinical:read:authorized", "clinical:read", "clinical:write", "insurance:read"}),
-    "clinic_admin": frozenset({"clinic:doctor:read", "clinic:doctor:approve", "clinic:settings:write", "clinic:appointments:read", "clinic:appointments:write", "clinic:patients:read", "clinic:reports:read", "clinic:audit:read", "clinic:insurance:read", "clinic:insurance:write", "insurance:read", "insurance:write"}),
+    "clinic_admin": _CLINIC_ADMIN_PERMS,
+    "admin": _CLINIC_ADMIN_PERMS,
+    "platform_admin": _CLINIC_ADMIN_PERMS | frozenset({"platform:admin", "platform:policy:read", "platform:policy:write"}),
     "platform_support": frozenset({"support:read:scoped"}),
     "support": frozenset({"support:tickets:assigned"}),
     "support_supervisor": frozenset({"support:tickets:department", "support:tickets:assign", "support:escalations:manage", "support:team:read"}),
     "security_operations": frozenset({"security:audit:read"}),
+    "secops": frozenset({"security:audit:read"}),
+    "security_ops": frozenset({"security:audit:read"}),
 }
 
 

@@ -24,11 +24,14 @@ Provides authoritative financial reconciliation across:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
+
+from teleconsult.kernel.mongodb.client import find_one_with_projection, find_with_projection
 
 logger = logging.getLogger("teleconsult.finance.payout_ledger")
 
@@ -98,10 +101,15 @@ async def _cursor_to_list(cursor: Any, limit: int = 10000) -> list[Any]:
     return items
 
 
-async def _find_one(collection: Any, query: dict[str, Any]) -> Any:
+async def _find_one(
+    collection: Any,
+    query: dict[str, Any],
+    *,
+    projection: dict[str, int] | None = None,
+) -> Any:
     if hasattr(collection, "find_one"):
-        return await collection.find_one(query)
-    items = await _cursor_to_list(collection.find(query), 1)
+        return await find_one_with_projection(collection, query, projection=projection)
+    items = await _cursor_to_list(find_with_projection(collection, query, projection=projection), 1)
     return items[0] if items else None
 
 
@@ -783,13 +791,25 @@ async def compute_verified_payout_ledger(
     elif time_range == "ytd":
         start_at, end_at = datetime(ref_now.year, 1, 1, tzinfo=UTC), ref_now
 
-    clinic_settings = await _find_one(db["clinic_settings"], {"tenant_id": tenant_id})
-    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
-    raw_services = await _cursor_to_list(db["services"].find({"tenant_id": tenant_id}), 1000)
-    raw_appointments = await _cursor_to_list(db["appointments"].find({"tenant_id": tenant_id}), 10000)
-    raw_payments = await _cursor_to_list(db["payments"].find({"tenant_id": tenant_id}), 10000)
-    raw_refunds = await _cursor_to_list(db["refunds"].find({"tenant_id": tenant_id}), 10000)
-    raw_ledger_docs = await _cursor_to_list(db["doctor_payout_ledger"].find({"tenant_id": tenant_id}), 10000)
+    (
+        clinic_settings,
+        raw_doctors,
+        raw_services,
+        raw_appointments,
+        raw_payments,
+        raw_refunds,
+        raw_ledger_docs,
+        raw_payouts,
+    ) = await asyncio.gather(
+        _find_one(db["clinic_settings"], {"tenant_id": tenant_id}),
+        _cursor_to_list(find_with_projection(db["doctors"], {"tenant_id": tenant_id}), 10000),
+        _cursor_to_list(find_with_projection(db["services"], {"tenant_id": tenant_id}), 1000),
+        _cursor_to_list(find_with_projection(db["appointments"], {"tenant_id": tenant_id}), 10000),
+        _cursor_to_list(find_with_projection(db["payments"], {"tenant_id": tenant_id}), 10000),
+        _cursor_to_list(find_with_projection(db["refunds"], {"tenant_id": tenant_id}), 10000),
+        _cursor_to_list(find_with_projection(db["doctor_payout_ledger"], {"tenant_id": tenant_id}), 10000),
+        _cursor_to_list(find_with_projection(db["doctor_payouts"], {"tenant_id": tenant_id}), 10000),
+    )
 
     # Exclude synthetic test claims and test appointments from real financial reports (Requirement 8)
     raw_appointments = [
@@ -800,9 +820,6 @@ async def compute_verified_payout_ledger(
         p for p in raw_payments
         if not p.get("is_test_claim") and not p.get("is_synthetic")
     ]
-
-    # Optional external/manual payouts collection if present
-    raw_payouts = await _cursor_to_list(db["doctor_payouts"].find({"tenant_id": tenant_id}), 10000)
 
     doctors_by_any_id: dict[str, dict[str, Any]] = {}
     canonical_doctor_id_map: dict[str, str] = {}

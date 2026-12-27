@@ -1,3 +1,4 @@
+import asyncio
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -68,8 +69,25 @@ COLLECTIONS = {
 }
 
 INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
-    "users": [([("tenant_id", ASCENDING), ("email", ASCENDING)], {"unique": True})],
-    "doctors": [([("tenant_id", ASCENDING), ("registration_number", ASCENDING)], {})],
+    "users": [
+        ([("tenant_id", ASCENDING), ("email", ASCENDING)], {"unique": True}),
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"name": "idx_users_tenant_id_id"}),
+        ([("tenant_id", ASCENDING), ("user_id", ASCENDING)], {"name": "idx_users_tenant_user_id"}),
+        ([("tenant_id", ASCENDING), ("role", ASCENDING), ("department_ids", ASCENDING)], {"name": "idx_users_tenant_role_depts"}),
+        ([("id", ASCENDING)], {"name": "idx_users_id"}),
+    ],
+    "patients": [
+        ([("tenant_id", ASCENDING), ("user_id", ASCENDING)], {"name": "idx_patients_tenant_user_id"}),
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"name": "idx_patients_tenant_id"}),
+        ([("tenant_id", ASCENDING), ("user_account_id", ASCENDING)], {"name": "idx_patients_tenant_account_id"}),
+    ],
+    "doctors": [
+        ([("tenant_id", ASCENDING), ("registration_number", ASCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"name": "idx_doctors_tenant_id"}),
+        ([("tenant_id", ASCENDING), ("user_id", ASCENDING)], {"name": "idx_doctors_tenant_user_id"}),
+        ([("tenant_id", ASCENDING), ("user_account_id", ASCENDING)], {"name": "idx_doctors_tenant_account_id"}),
+        ([("tenant_id", ASCENDING), ("approval_status", ASCENDING), ("active", ASCENDING), ("suspended", ASCENDING), ("full_name", ASCENDING)], {"name": "idx_doctors_public_directory"}),
+    ],
     "doctor_credentials": [
         (
             [("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("document_type", ASCENDING)],
@@ -128,6 +146,9 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
         ([("tenant_id", ASCENDING), ("provider_order_id", ASCENDING)], {"unique": True, "sparse": True}),
         ([("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)], {"unique": True}),
         ([("tenant_id", ASCENDING), ("provider_transaction_id", ASCENDING)], {"unique": True, "sparse": True}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_payments_tenant_apt_created"}),
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_payments_tenant_patient_created"}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_payments_tenant_status_created"}),
     ],
     "payment_attempts": [([("tenant_id", ASCENDING), ("payment_id", ASCENDING), ("attempt_id", ASCENDING)], {"unique": True})],
     "payment_status_history": [([("tenant_id", ASCENDING), ("payment_id", ASCENDING), ("occurred_at", DESCENDING)], {})],
@@ -182,8 +203,33 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
         ([("tenant_id", ASCENDING), ("doctor_id", ASCENDING), ("created_at", DESCENDING)], {}),
     ],
     "clinical_notes": [([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {})],
+    "prescriptions": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_prescriptions_patient_created"}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"name": "idx_prescriptions_appointment"}),
+    ],
+    "consultation_summaries": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_summaries_patient_created"}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"name": "idx_summaries_appointment"}),
+    ],
+    "follow_up_plans": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_followups_patient_created"}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"name": "idx_followups_appointment"}),
+    ],
     "medical_records": [([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {})],
-    "user_sessions": [([("tenant_id", ASCENDING), ("token_hash", ASCENDING)], {"unique": True})],
+    "user_settings": [
+        ([("tenant_id", ASCENDING), ("user_id", ASCENDING)], {"name": "idx_user_settings_tenant_user"}),
+    ],
+    "clinic_settings": [
+        ([("tenant_id", ASCENDING)], {"name": "idx_clinic_settings_tenant"}),
+    ],
+    "services": [
+        ([("tenant_id", ASCENDING), ("active", ASCENDING)], {"name": "idx_services_tenant_active"}),
+    ],
+    "user_sessions": [
+        ([("tenant_id", ASCENDING), ("token_hash", ASCENDING)], {"unique": True}),
+        ([("token_hash", ASCENDING)], {"name": "idx_user_sessions_token_hash"}),
+        ([("tenant_id", ASCENDING), ("user_id", ASCENDING), ("revoked_at", ASCENDING)], {"name": "idx_user_sessions_tenant_user_revoked"}),
+    ],
     "support_tickets": [
         ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
         (
@@ -198,6 +244,8 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
         ([("tenant_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], {}),
         ([("tenant_id", ASCENDING), ("department_id", ASCENDING), ("created_at", DESCENDING)], {}),
         ([("tenant_id", ASCENDING), ("assigned_to", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("assigned_to", ASCENDING), ("status", ASCENDING)], {"name": "idx_support_tickets_assigned_status"}),
+        ([("tenant_id", ASCENDING), ("clinic_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_support_tickets_clinic_created"}),
     ],
     "support_ticket_events": [
         (
@@ -224,7 +272,40 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
         ([("tenant_id", ASCENDING), ("incident_id", ASCENDING)], {}),
     ],
     "clinics": [([("tenant_id", ASCENDING), ("clinic_id", ASCENDING)], {"unique": True, "sparse": True})],
-    "audit_logs": [([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {})],
+    "audit_logs": [
+        ([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("occurred_at", DESCENDING)], {"name": "idx_audit_logs_tenant_occurred"}),
+        ([("tenant_id", ASCENDING), ("actor_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_audit_logs_tenant_actor_created"}),
+    ],
+    "video_sessions": [
+        ([("tenant_id", ASCENDING), ("status", ASCENDING)], {"name": "idx_video_sessions_tenant_status"}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"name": "idx_video_sessions_tenant_apt"}),
+    ],
+    "urgent_care_queue": [
+        ([("tenant_id", ASCENDING), ("status", ASCENDING)], {"name": "idx_urgent_care_tenant_status"}),
+    ],
+    "secops_incidents": [
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_incidents_status"}),
+    ],
+    "secops_alerts": [
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_alerts_status"}),
+    ],
+    "secops_events": [
+        ([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_events_created"}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("severity", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_events_filter"}),
+    ],
+    "secops_health_logs": [
+        ([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_health_logs_created"}),
+    ],
+    "secops_provider_status": [
+        ([("tenant_id", ASCENDING), ("provider_key", ASCENDING)], {"name": "idx_secops_provider_key"}),
+    ],
+    "secops_backups": [
+        ([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_backups_created"}),
+    ],
+    "secops_recovery_requests": [
+        ([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_secops_recovery_created"}),
+    ],
     "video_telemetry_samples": [([("created_at", ASCENDING)], {"expireAfterSeconds": 2592000})],
     "knowledge_base_articles": [
         ([("tenant_id", ASCENDING), ("id", ASCENDING)], {"unique": True}),
@@ -251,6 +332,8 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "blocked_dates": [([("tenant_id", ASCENDING), ("date", ASCENDING)], {"unique": True})],
     "notifications": [
         ([("tenant_id", ASCENDING), ("recipient_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_notifications_patient_created"}),
+        ([("tenant_id", ASCENDING), ("recipient_id", ASCENDING), ("read_at", ASCENDING)], {"name": "idx_notifications_recipient_unread"}),
         (
             [("tenant_id", ASCENDING), ("dedup_key", ASCENDING)],
             {
@@ -272,12 +355,25 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "rate_limit_events": [
         ([("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
         ([("client_ip", ASCENDING), ("tier", ASCENDING), ("timestamp", DESCENDING)], {}),
+        (
+            [("client_ip", ASCENDING), ("tier", ASCENDING), ("bucket", ASCENDING)],
+            {
+                "unique": True,
+                "partialFilterExpression": {"bucket": {"$exists": True}},
+                "name": "uq_rate_limit_bucket",
+            },
+        ),
     ],
     "insurance_providers": [
         ([("tenant_id", ASCENDING), ("provider_code", ASCENDING)], {"unique": True}),
         ([("tenant_id", ASCENDING), ("status", ASCENDING)], {}),
         ([("tenant_id", ASCENDING), ("provider_type", ASCENDING)], {}),
         ([("tenant_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("status", ASCENDING), ("provider_type", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_insurance_providers_tenant_status_type_created"}),
+    ],
+    "worker_leases": [
+        ([("key", ASCENDING)], {"unique": True, "name": "uq_worker_leases_key"}),
+        ([("expires_at", ASCENDING)], {"expireAfterSeconds": 0, "name": "ttl_worker_leases_expires"}),
     ],
     "patient_insurance_policies": [
         ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {}),
@@ -356,61 +452,50 @@ async def ensure_clinic_seeded(db: Any = None) -> None:
         "created_at": now_iso,
         "updated_at": now_iso,
     }
-    await db["clinics"].update_one(
-        {"tenant_id": tenant_id},
-        {"$set": clinic_doc},
-        upsert=True,
-    )
-
-    await db["clinic_settings"].update_one(
-        {"tenant_id": tenant_id},
-        {"$set": clinic_settings_doc},
-        upsert=True,
-    )
-
-    # 2. Seed / Upsert Clinic Administrator User
     hashed_pwd = password_hash(admin_password)
     admin_user_id = "00000000-0000-0000-0000-000000000001"
-    await db["users"].update_one(
-        {"tenant_id": tenant_id, "email": admin_email},
-        {
-            "$set": {
-                "id": admin_user_id,
-                "user_id": admin_user_id,
-                "tenant_id": tenant_id,
-                "full_name": "Clinic Administrator",
-                "email": admin_email,
-                "mobile_number": "0000000000",
-                "password_hash": hashed_pwd,
-                "role": "clinic_admin",
-                "verified_at": now_iso,
-                "created_at": now_iso,
-            }
-        },
-        upsert=True,
-    )
-
-    # 2b. Seed / Upsert Platform Administrator User
     platform_admin_email = os.getenv("PLATFORM_ADMIN_EMAIL", "platform-admin@teleconsult.local")
     platform_admin_password = os.getenv("PLATFORM_ADMIN_PASSWORD", "PlatformPassword123!")
     platform_admin_user_id = "00000000-0000-0000-0000-000000000009"
-    await db["users"].update_one(
-        {"tenant_id": tenant_id, "email": platform_admin_email},
-        {
-            "$set": {
-                "id": platform_admin_user_id,
-                "user_id": platform_admin_user_id,
-                "tenant_id": tenant_id,
-                "full_name": "Platform Administrator",
-                "email": platform_admin_email,
-                "mobile_number": "0000000009",
-                "password_hash": password_hash(platform_admin_password),
-                "role": "platform_admin",
-                "verified_at": now_iso,
-                "created_at": now_iso,
-            }
-        },
-        upsert=True,
+    await asyncio.gather(
+        db["clinics"].update_one({"tenant_id": tenant_id}, {"$set": clinic_doc}, upsert=True),
+        db["clinic_settings"].update_one({"tenant_id": tenant_id}, {"$set": clinic_settings_doc}, upsert=True),
+        db["users"].update_one(
+            {"tenant_id": tenant_id, "email": admin_email},
+            {
+                "$set": {
+                    "id": admin_user_id,
+                    "user_id": admin_user_id,
+                    "tenant_id": tenant_id,
+                    "full_name": "Clinic Administrator",
+                    "email": admin_email,
+                    "mobile_number": "0000000000",
+                    "password_hash": hashed_pwd,
+                    "role": "clinic_admin",
+                    "verified_at": now_iso,
+                    "created_at": now_iso,
+                }
+            },
+            upsert=True,
+        ),
+        db["users"].update_one(
+            {"tenant_id": tenant_id, "email": platform_admin_email},
+            {
+                "$set": {
+                    "id": platform_admin_user_id,
+                    "user_id": platform_admin_user_id,
+                    "tenant_id": tenant_id,
+                    "full_name": "Platform Administrator",
+                    "email": platform_admin_email,
+                    "mobile_number": "0000000009",
+                    "password_hash": password_hash(platform_admin_password),
+                    "role": "platform_admin",
+                    "verified_at": now_iso,
+                    "created_at": now_iso,
+                }
+            },
+            upsert=True,
+        ),
     )
 
     import logging
@@ -421,75 +506,103 @@ async def ensure_clinic_seeded(db: Any = None) -> None:
 
 
 async def ensure_schema(db: Any = None) -> dict[str, Any]:
+    import asyncio
+
+    from pymongo import IndexModel
+
     db = mongo_database.database() if db is None else db
-    existing = await db.list_collection_names()
-    created = []
-    for name, validator in COLLECTIONS.items():
-        if name not in existing:
-            try:
-                await db.create_collection(name, validator={"$jsonSchema": validator}, validationLevel="strict")
-                created.append(name)
-            except Exception:
-                pass
-        else:
-            try:
-                await db.command({"collMod": name, "validator": {"$jsonSchema": validator}, "validationLevel": "strict"})
-            except Exception:
-                # Dedicated test users with readWrite permissions may lack collMod privileges on existing collections
-                pass
-        if name == "appointments" and hasattr(db[name], "index_information"):
-            indexes = await db[name].index_information()
-            idempotency_key = [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)]
-            for index_name, index_spec in indexes.items():
-                index_fields = [(key, direction) for key, direction in index_spec.get("key", [])]
-                if (
-                    index_spec.get("unique")
-                    and index_fields == idempotency_key
-                    and (
-                        index_name != "uq_appointment_idempotency_key"
-                        or index_spec.get("partialFilterExpression")
-                        != {"idempotency_key": {"$type": "string"}}
-                    )
-                ):
-                    await db[name].drop_index(index_name)
-        if name == "refunds" and hasattr(db[name], "index_information"):
-            indexes = await db[name].index_information()
-            legacy_refund_key = [("tenant_id", ASCENDING), ("payment_id", ASCENDING)]
-            for index_name, index_spec in indexes.items():
-                index_fields = [(key, direction) for key, direction in index_spec.get("key", [])]
-                if index_spec.get("unique") and index_fields == legacy_refund_key:
-                    await db[name].drop_index(index_name)
-        specs = INDEXES.get(name, [])
-        if name == "doctor_credentials" and hasattr(db[name], "index_information") and hasattr(db[name], "drop_index"):
-            try:
-                existing_indexes = await db[name].index_information()
-                legacy_idx = existing_indexes.get("tenant_id_1_registration_number_1")
-                if isinstance(legacy_idx, dict) and legacy_idx.get("unique"):
-                    await db[name].drop_index("tenant_id_1_registration_number_1")
-            except Exception:
-                pass
-        if specs:
-            if name == "doctor_credentials":
+    existing = set(await db.list_collection_names())
+    created: list[str] = []
+    sem = asyncio.Semaphore(10)
+
+    async def _setup_collection(name: str, validator: dict[str, Any]) -> None:
+        async with sem:
+            if name not in existing:
                 try:
-                    docs = await db["doctor_credentials"].find({}).to_list(10000)
-                    seen = set()
-                    for doc in docs:
-                        reg = doc.get("registration_number")
-                        tid = doc.get("tenant_id")
-                        if reg:
-                            key = (tid, reg)
-                            if key in seen:
-                                await db["doctor_credentials"].delete_one({"_id": doc["_id"]})
-                            else:
-                                seen.add(key)
+                    await db.create_collection(name, validator={"$jsonSchema": validator}, validationLevel="strict")
+                    created.append(name)
                 except Exception:
                     pass
-            try:
-                await db[name].create_indexes([
-                    __import__("pymongo").IndexModel(keys, **options) for keys, options in specs
-                ])
-            except Exception as e:
-                import logging
-                logging.getLogger("uvicorn").warning(f"Index creation warning for collection {name}: {e}")
+            else:
+                try:
+                    await db.command({"collMod": name, "validator": {"$jsonSchema": validator}, "validationLevel": "strict"})
+                except Exception:
+                    pass
+
+            if name == "appointments" and hasattr(db[name], "index_information"):
+                indexes = await db[name].index_information()
+                idempotency_key = [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)]
+                for index_name, index_spec in indexes.items():
+                    index_fields = [(key, direction) for key, direction in index_spec.get("key", [])]
+                    if (
+                        index_spec.get("unique")
+                        and index_fields == idempotency_key
+                        and (
+                            index_name != "uq_appointment_idempotency_key"
+                            or index_spec.get("partialFilterExpression")
+                            != {"idempotency_key": {"$type": "string"}}
+                        )
+                    ):
+                        await db[name].drop_index(index_name)
+
+            if name == "refunds" and hasattr(db[name], "index_information"):
+                indexes = await db[name].index_information()
+                legacy_refund_key = [("tenant_id", ASCENDING), ("payment_id", ASCENDING)]
+                for index_name, index_spec in indexes.items():
+                    index_fields = [(key, direction) for key, direction in index_spec.get("key", [])]
+                    if index_spec.get("unique") and index_fields == legacy_refund_key:
+                        await db[name].drop_index(index_name)
+
+            if name == "doctor_credentials" and hasattr(db[name], "index_information") and hasattr(db[name], "drop_index"):
+                try:
+                    existing_indexes = await db[name].index_information()
+                    legacy_idx = existing_indexes.get("tenant_id_1_registration_number_1")
+                    if isinstance(legacy_idx, dict) and legacy_idx.get("unique"):
+                        await db[name].drop_index("tenant_id_1_registration_number_1")
+                except Exception:
+                    pass
+
+            specs = INDEXES.get(name, [])
+            if specs:
+                if name == "doctor_credentials":
+                    try:
+                        docs = await db["doctor_credentials"].find({}, projection={"_id": 1, "registration_number": 1, "tenant_id": 1}).to_list(10000)
+                        seen = set()
+                        for doc in docs:
+                            reg = doc.get("registration_number")
+                            tid = doc.get("tenant_id")
+                            if reg:
+                                key = (tid, reg)
+                                if key in seen:
+                                    await db["doctor_credentials"].delete_one({"_id": doc["_id"]})
+                                else:
+                                    seen.add(key)
+                    except Exception:
+                        pass
+                try:
+                    await db[name].create_indexes([
+                        IndexModel(keys, **options) for keys, options in specs
+                    ])
+                except Exception as e:
+                    import logging
+                    logging.getLogger("uvicorn").warning(f"Index creation warning for collection {name}: {e}")
+
+    await asyncio.gather(*(_setup_collection(name, validator) for name, validator in COLLECTIONS.items()))
+
+    # Also ensure indexes for collections present in INDEXES that aren't in COLLECTIONS (e.g., services, clinic_settings, rate_limit_events, knowledge_base_*, etc.)
+    extra_indexed = [name for name in INDEXES if name not in COLLECTIONS]
+    async def _setup_extra_indexes(name: str) -> None:
+        async with sem:
+            specs = INDEXES.get(name, [])
+            if specs:
+                try:
+                    await db[name].create_indexes([IndexModel(keys, **options) for keys, options in specs])
+                except Exception as e:
+                    import logging
+                    logging.getLogger("uvicorn").warning(f"Index creation warning for collection {name}: {e}")
+
+    if extra_indexed:
+        await asyncio.gather(*(_setup_extra_indexes(name) for name in extra_indexed))
+
     await ensure_clinic_seeded(db)
     return {"collections": len(COLLECTIONS), "created": created, "indexed": len(INDEXES)}

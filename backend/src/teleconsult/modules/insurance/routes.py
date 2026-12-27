@@ -3,8 +3,10 @@
 - Patient Portal: My Insurance Policies & Active Providers (Checkpoint 2)
 - Patient Portal: Policy Registration & Secure Document Upload (Checkpoint 3)
 """
+import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -21,7 +23,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.mongodb_policy import MongoPrincipal, require_permission
 from teleconsult.kernel.authz.policy import Principal, require
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.mongodb.client import (
+    cursor_to_list,
+    find_one_with_projection,
+    find_with_projection,
+    mongo_database,
+)
 from teleconsult.modules.identity.auth_routes import token_hash
 from teleconsult.modules.insurance.schemas import (
     ActiveInsuranceProviderResponse,
@@ -225,6 +232,9 @@ def _assert_clinic_admin_claim_access(principal: MongoPrincipal, claim: dict[str
 
 
 async def clinic_admin_dep(request: Request) -> MongoPrincipal:
+    cached = getattr(request.state, "_teleconsult_insurance_admin", None)
+    if cached is not None:
+        return cached
     settings = get_settings()
     if not settings.mongodb_enabled or not mongo_database.enabled:
         raise HTTPException(503, "MongoDB clinic administration is not enabled")
@@ -238,17 +248,33 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
     if raw:
         now_dt = datetime.now(UTC)
         now_iso = now_dt.isoformat()
-        session = await db["user_sessions"].find_one({
-            "token_hash": token_hash(raw),
-            "revoked_at": {"$exists": False},
-            "$or": [
-                {"expires_at": {"$gt": now_dt}},
-                {"expires_at": {"$gt": now_iso}},
-            ],
-        })
+        session = await find_one_with_projection(
+            db["user_sessions"],
+            {
+                "token_hash": token_hash(raw),
+                "revoked_at": {"$exists": False},
+                "$or": [
+                    {"expires_at": {"$gt": now_dt}},
+                    {"expires_at": {"$gt": now_iso}},
+                ],
+            },
+            projection={"_id": 0, "user_id": 1, "tenant_id": 1},
+        )
         if not session:
             raise HTTPException(401, "Session expired or invalid")
-        user = await db["users"].find_one({"tenant_id": session.get("tenant_id", settings.default_tenant_id), "id": session["user_id"]})
+        user = await find_one_with_projection(
+            db["users"],
+            {"tenant_id": session.get("tenant_id", settings.default_tenant_id), "id": session["user_id"]},
+            projection={
+                "_id": 0,
+                "id": 1,
+                "tenant_id": 1,
+                "role": 1,
+                "clinic_id": 1,
+                "active": 1,
+                "must_change_password": 1,
+            },
+        )
         if not user:
             raise HTTPException(401, "Session expired or invalid")
         if user.get("active") is False:
@@ -257,12 +283,14 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
             raise HTTPException(403, "Password change required before accessing workspace")
         if user.get("role") not in {"clinic_admin", "admin", "secops", "platform_admin", "security_operations"}:
             raise HTTPException(403, "Clinic administrator access required")
-        return MongoPrincipal(
+        principal = MongoPrincipal(
             user_id=user["id"],
             tenant_id=user["tenant_id"],
             role=user["role"],
             clinic_id=user.get("clinic_id"),
         )
+        request.state._teleconsult_insurance_admin = principal
+        return principal
 
     # Local / dev explicit header fixture support (only when no session token is supplied)
     if settings.environment in {"dev", "local"} and (request.headers.get("X-Dev-Role") or request.headers.get("X-Dev-User-Id")):
@@ -270,12 +298,14 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
         if dev_role == "clinic_admin":
             dev_user_id = request.headers.get("X-Dev-User-Id") or "admin-user"
             dev_tenant_id = request.headers.get("X-Dev-Tenant-Id") or settings.default_tenant_id
-            return MongoPrincipal(
+            principal = MongoPrincipal(
                 user_id=dev_user_id,
                 tenant_id=dev_tenant_id,
                 role="clinic_admin",
                 clinic_id=request.headers.get("X-Dev-Clinic-Id"),
             )
+            request.state._teleconsult_insurance_admin = principal
+            return principal
 
     raise HTTPException(401, "Authentication required as Clinic Administrator")
 
@@ -553,21 +583,66 @@ async def list_insurance_providers(
             {"contact_email": regex_filter},
         ]
 
-    total = await db["insurance_providers"].count_documents(query)
     p_num = int(page if isinstance(page, int) else (getattr(page, "default", 1) or 1))
     l_num = int(limit if isinstance(limit, int) else (getattr(limit, "default", 10) or 10))
-    total_pages = math.ceil(total / l_num) if total > 0 else 1
     skip = (p_num - 1) * l_num
+    col = db["insurance_providers"]
 
-    cursor = db["insurance_providers"].find(query).sort("created_at", -1).skip(skip).limit(l_num)
-    items = [_clean(doc) async for doc in cursor]
+    async def _load_items() -> list[dict[str, Any]]:
+        cursor = find_with_projection(col, query).sort("created_at", -1).skip(skip).limit(l_num)
+        return [_clean(doc) for doc in await cursor_to_list(cursor, l_num)]
 
-    # Global clinic stats for metrics dashboard cards
-    total_all = await db["insurance_providers"].count_documents(scope)
-    active_count = await db["insurance_providers"].count_documents({**scope, "status": "Active"})
-    inactive_count = await db["insurance_providers"].count_documents({**scope, "status": "Inactive"})
-    ins_co_count = await db["insurance_providers"].count_documents({**scope, "provider_type": "Insurance Company"})
-    tpa_count = await db["insurance_providers"].count_documents({**scope, "provider_type": "TPA"})
+    async def _load_stats() -> dict[str, int]:
+        if hasattr(col, "aggregate"):
+            agg_cursor = col.aggregate([
+                {"$match": scope},
+                {
+                    "$group": {
+                        "_id": None,
+                        "total": {"$sum": 1},
+                        "active": {"$sum": {"$cond": [{"$eq": ["$status", "Active"]}, 1, 0]}},
+                        "inactive": {"$sum": {"$cond": [{"$eq": ["$status", "Inactive"]}, 1, 0]}},
+                        "insurance_company": {
+                            "$sum": {"$cond": [{"$eq": ["$provider_type", "Insurance Company"]}, 1, 0]}
+                        },
+                        "tpa": {"$sum": {"$cond": [{"$eq": ["$provider_type", "TPA"]}, 1, 0]}},
+                    }
+                },
+            ])
+            if inspect.isawaitable(agg_cursor):
+                agg_cursor = await agg_cursor
+            rows = await cursor_to_list(agg_cursor, 1)
+            if not rows:
+                return {"total": 0, "active": 0, "inactive": 0, "insurance_company": 0, "tpa": 0}
+            row = rows[0]
+            return {
+                "total": int(row.get("total", 0)),
+                "active": int(row.get("active", 0)),
+                "inactive": int(row.get("inactive", 0)),
+                "insurance_company": int(row.get("insurance_company", 0)),
+                "tpa": int(row.get("tpa", 0)),
+            }
+        total_all, active_count, inactive_count, ins_co_count, tpa_count = await asyncio.gather(
+            col.count_documents(scope),
+            col.count_documents({**scope, "status": "Active"}),
+            col.count_documents({**scope, "status": "Inactive"}),
+            col.count_documents({**scope, "provider_type": "Insurance Company"}),
+            col.count_documents({**scope, "provider_type": "TPA"}),
+        )
+        return {
+            "total": total_all,
+            "active": active_count,
+            "inactive": inactive_count,
+            "insurance_company": ins_co_count,
+            "tpa": tpa_count,
+        }
+
+    total, items, stats = await asyncio.gather(
+        col.count_documents(query),
+        _load_items(),
+        _load_stats(),
+    )
+    total_pages = math.ceil(total / l_num) if total > 0 else 1
 
     return {
         "items": items,
@@ -575,13 +650,7 @@ async def list_insurance_providers(
         "page": p_num,
         "limit": l_num,
         "total_pages": total_pages,
-        "stats": {
-            "total": total_all,
-            "active": active_count,
-            "inactive": inactive_count,
-            "insurance_company": ins_co_count,
-            "tpa": tpa_count,
-        },
+        "stats": stats,
     }
 
 
@@ -799,36 +868,110 @@ async def list_patient_insurance_policies(
         ],
     }
 
-    # Query both insurance_policies and legacy patient_insurance_policies
-    results: list[dict[str, Any]] = []
-    seen_ids = set()
-
-    for col_name in ("insurance_policies", "patient_insurance_policies"):
+    async def _fetch_col(col_name: str) -> list[dict[str, Any]]:
         try:
-            cursor = db[col_name].find(query).sort("created_at", -1)
-            async for doc in cursor:
-                if doc["id"] in seen_ids:
-                    continue
-                seen_ids.add(doc["id"])
-                clean_doc = _clean(doc)
-                raw_num = clean_doc.pop("policy_number", "")
-                if not clean_doc.get("policy_number_masked"):
-                    clean_doc["policy_number_masked"] = mask_policy_number(raw_num)
+            return await cursor_to_list(db[col_name].find(query).sort("created_at", -1), 100)
+        except Exception:
+            return []
 
-                # Automatic Expiration detection
-                exp_date = clean_doc.get("expiry_date")
-                if exp_date and exp_date < today_str and clean_doc.get("status") == "Active":
-                    clean_doc["status"] = "Expired"
-                    try:
-                        await db[col_name].update_one({"id": clean_doc["id"]}, {"$set": {"status": "Expired"}})
-                    except Exception:
-                        pass
+    pol_docs, legacy_docs, prov_docs = await asyncio.gather(
+        _fetch_col("insurance_policies"),
+        _fetch_col("patient_insurance_policies"),
+        cursor_to_list(
+            find_with_projection(
+                db["insurance_providers"],
+                {"tenant_id": principal.tenant_id},
+                projection={"_id": 0, "id": 1, "provider_name": 1, "provider_code": 1},
+            ),
+            200,
+        ),
+    )
+    providers_by_id = {str(p["id"]): p for p in prov_docs if p.get("id")}
 
-                clean_doc = await _enrich_policy_with_documents(db, clean_doc)
-                results.append(clean_doc)
+    seen_ids: set[str] = set()
+    raw_policies: list[tuple[str, dict[str, Any]]] = []
+    doc_ids_needed: set[str] = set()
+    for col_name, docs in (("insurance_policies", pol_docs), ("patient_insurance_policies", legacy_docs)):
+        for doc in docs:
+            pid = str(doc.get("id") or doc.get("_id") or "")
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            raw_policies.append((col_name, doc))
+            if doc.get("card_document_id"):
+                doc_ids_needed.add(str(doc["card_document_id"]))
+            if doc.get("policy_document_id"):
+                doc_ids_needed.add(str(doc["policy_document_id"]))
+
+    docs_by_id: dict[str, dict[str, Any]] = {}
+    if doc_ids_needed:
+        doc_rows = await cursor_to_list(
+            find_with_projection(
+                db["insurance_documents"],
+                {"id": {"$in": list(doc_ids_needed)}},
+                projection={
+                    "_id": 0,
+                    "id": 1,
+                    "file_name": 1,
+                    "content_type": 1,
+                    "size_bytes": 1,
+                    "document_type": 1,
+                    "created_at": 1,
+                },
+            ),
+            len(doc_ids_needed) * 2,
+        )
+        docs_by_id = {str(d["id"]): _clean(d) for d in doc_rows if d.get("id")}
+
+    results: list[dict[str, Any]] = []
+    expired_updates: list[tuple[str, str]] = []
+    for col_name, doc in raw_policies:
+        try:
+            clean_doc = _clean(doc)
+            clean_doc["id"] = str(clean_doc.get("id") or "")
+            clean_doc["patient_id"] = str(clean_doc.get("patient_id") or clean_doc.get("user_id") or principal.user_id)
+            clean_doc["provider_id"] = str(clean_doc.get("provider_id") or "")
+            prov = providers_by_id.get(clean_doc["provider_id"])
+            clean_doc["provider_name"] = str(
+                clean_doc.get("provider_name")
+                or (prov or {}).get("provider_name")
+                or "Insurance Provider"
+            )
+            clean_doc["provider_code"] = str(
+                clean_doc.get("provider_code")
+                or (prov or {}).get("provider_code")
+                or "INS"
+            )
+            clean_doc["policy_holder_name"] = str(clean_doc.get("policy_holder_name") or "Policy Holder")
+            clean_doc["status"] = str(clean_doc.get("status") or "Active")
+            clean_doc["created_at"] = str(clean_doc.get("created_at") or datetime.now(UTC).isoformat())
+
+            raw_num = clean_doc.pop("policy_number", "")
+            if not clean_doc.get("policy_number_masked"):
+                clean_doc["policy_number_masked"] = mask_policy_number(raw_num)
+
+            exp_date = clean_doc.get("expiry_date")
+            if exp_date and str(exp_date) < today_str and clean_doc.get("status") == "Active":
+                clean_doc["status"] = "Expired"
+                expired_updates.append((col_name, clean_doc["id"]))
+
+            card_id = clean_doc.get("card_document_id")
+            pol_doc_id = clean_doc.get("policy_document_id")
+            clean_doc["card_document"] = docs_by_id.get(str(card_id)) if card_id else None
+            clean_doc["policy_document"] = docs_by_id.get(str(pol_doc_id)) if pol_doc_id else None
+            results.append(clean_doc)
         except Exception as exc:
             logger.warning("Skipping invalid insurance policy record during listing: %s", exc)
             continue
+
+    if expired_updates:
+        await asyncio.gather(
+            *[
+                db[col].update_one({"id": pid}, {"$set": {"status": "Expired"}})
+                for col, pid in expired_updates
+            ],
+            return_exceptions=True,
+        )
 
     return results
 

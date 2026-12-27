@@ -1,4 +1,5 @@
 """Clinic Administrator endpoints for the 8-screen admin dashboard."""
+import asyncio
 import math
 import os
 import secrets
@@ -12,7 +13,12 @@ from pymongo.errors import DuplicateKeyError
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.authz.policy import Principal, get_principal, require
-from teleconsult.kernel.mongodb.client import mongo_database
+from teleconsult.kernel.cache import invalidate_tenant_reference_cache
+from teleconsult.kernel.mongodb.client import (
+    find_one_with_projection,
+    find_with_projection,
+    mongo_database,
+)
 from teleconsult.kernel.timezone import get_ist_timezone
 from teleconsult.services.refund_workflow import create_refund_request
 
@@ -161,11 +167,34 @@ async def _collect_real_ratings(
     ratings: list[float] = []
     rated_appointment_ids: set[str] = set()
 
-    for col_name in ("consultation_feedback", "patient_ratings", "reviews"):
+    async def _query_rating_col(col_name: str) -> list[Any]:
         query: dict[str, Any] = {"tenant_id": tenant_id}
         if doctor_id:
             query["doctor_id"] = doctor_id
-        docs = await _cursor_to_list(db[col_name].find(query), 10000)
+        return await _cursor_to_list(
+            find_with_projection(
+                db[col_name],
+                query,
+                projection={
+                    "_id": 0,
+                    "created_at": 1,
+                    "submitted_at": 1,
+                    "updated_at": 1,
+                    "rating": 1,
+                    "score": 1,
+                    "satisfaction_rating": 1,
+                    "appointment_id": 1,
+                },
+            ),
+            10000,
+        )
+
+    all_col_docs = await asyncio.gather(
+        _query_rating_col("consultation_feedback"),
+        _query_rating_col("patient_ratings"),
+        _query_rating_col("reviews"),
+    )
+    for docs in all_col_docs:
         for doc in docs:
             ts = _parse_dt(_field(doc, "created_at") or _field(doc, "submitted_at") or _field(doc, "updated_at"))
             if start_at is not None and end_at is not None:
@@ -228,14 +257,114 @@ async def _compute_clinic_analytics(
     ref_now = now or datetime.now(UTC)
     start_at, end_at = _resolve_time_bounds(time_range, now=ref_now)
 
-    raw_appointments = await _cursor_to_list(db["appointments"].find({"tenant_id": tenant_id}), 10000)
-    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
-    raw_payments = await _cursor_to_list(db["payments"].find({
-        "tenant_id": tenant_id,
-        "status": {"$in": ["captured", "success", "paid", "refunded"]},
-    }), 10000)
-    raw_refunds = await _cursor_to_list(db["refunds"].find({"tenant_id": tenant_id}), 10000)
-    raw_slots = await _cursor_to_list(db["doctor_availability"].find({"tenant_id": tenant_id}), 10000)
+    raw_appointments, raw_doctors, raw_payments, raw_refunds, raw_slots = await asyncio.gather(
+        _cursor_to_list(
+            find_with_projection(
+                db["appointments"],
+                {"tenant_id": tenant_id},
+                projection={
+                    "_id": 1,
+                    "id": 1,
+                    "appointment_id": 1,
+                    "doctor_id": 1,
+                    "patient_id": 1,
+                    "status": 1,
+                    "starts_at": 1,
+                    "ends_at": 1,
+                    "confirmed_at": 1,
+                    "created_at": 1,
+                    "duration_minutes": 1,
+                    "specialty": 1,
+                    "slot_id": 1,
+                    "patient_rating": 1,
+                    "rating": 1,
+                    "satisfaction_rating": 1,
+                    "feedback_rating": 1,
+                    "is_test_claim": 1,
+                    "is_synthetic": 1,
+                },
+            ),
+            10000,
+        ),
+        _cursor_to_list(
+            find_with_projection(
+                db["doctors"],
+                {"tenant_id": tenant_id},
+                projection={
+                    "_id": 0,
+                    "id": 1,
+                    "user_id": 1,
+                    "user_account_id": 1,
+                    "specialty": 1,
+                    "approval_status": 1,
+                    "active": 1,
+                },
+            ),
+            10000,
+        ),
+        _cursor_to_list(
+            find_with_projection(
+                db["payments"],
+                {"tenant_id": tenant_id, "status": {"$in": ["captured", "success", "paid", "refunded"]}},
+                projection={
+                    "_id": 1,
+                    "id": 1,
+                    "status": 1,
+                    "amount_paise": 1,
+                    "amount": 1,
+                    "appointment_id": 1,
+                    "doctor_id": 1,
+                    "patient_id": 1,
+                    "razorpay_order_id": 1,
+                    "provider_order_id": 1,
+                    "provider_transaction_id": 1,
+                    "razorpay_payment_id": 1,
+                    "verified_at": 1,
+                    "created_at": 1,
+                    "refunded_at": 1,
+                    "updated_at": 1,
+                    "is_test_claim": 1,
+                    "is_synthetic": 1,
+                },
+            ),
+            10000,
+        ),
+        _cursor_to_list(
+            find_with_projection(
+                db["refunds"],
+                {"tenant_id": tenant_id},
+                projection={
+                    "_id": 0,
+                    "status": 1,
+                    "payment_id": 1,
+                    "reconciled_at": 1,
+                    "created_at": 1,
+                    "amount_paise": 1,
+                    "amount": 1,
+                    "appointment_id": 1,
+                },
+            ),
+            10000,
+        ),
+        _cursor_to_list(
+            find_with_projection(
+                db["doctor_availability"],
+                {"tenant_id": tenant_id},
+                projection={
+                    "_id": 1,
+                    "id": 1,
+                    "doctor_id": 1,
+                    "status": 1,
+                    "active": 1,
+                    "starts_at": 1,
+                    "date": 1,
+                    "is_booked": 1,
+                    "booked": 1,
+                },
+            ),
+            10000,
+        ),
+    )
 
     # Exclude synthetic test claims and test appointments from real clinic overview & financial reconciliation (Requirement 10)
     raw_appointments = [
@@ -696,6 +825,7 @@ async def _compute_clinic_analytics(
         "time_range": time_range,
         "start_at": start_at,
         "end_at": end_at,
+        "raw_doctors": raw_doctors,
         "raw_appointments": raw_appointments,
         "raw_slots": raw_slots,
         "total_consultations": total,
@@ -773,18 +903,43 @@ async def get_overview(
         ist_tz = get_ist_timezone()
         today_ist = now.astimezone(ist_tz).date()
 
-        total_doctors = await db["doctors"].count_documents({"tenant_id": t_id})
-        pending_approvals = await db["doctors"].count_documents({
-            "tenant_id": t_id,
-            "approval_status": "pending",
-        })
-        active_doctors = await db["doctors"].count_documents({
-            "tenant_id": t_id,
-            "approval_status": "approved",
-            "active": True,
-        })
+        (
+            analytics,
+            open_tickets,
+            pending_payments_count,
+            audit_docs,
+        ) = await asyncio.gather(
+            _compute_clinic_analytics(db, t_id, time_range=time_range, now=now),
+            db["support_tickets"].count_documents({"tenant_id": t_id, "status": "open"}),
+            db["appointments"].count_documents({"tenant_id": t_id, "status": "pending_payment"}),
+            _cursor_to_list(
+                find_with_projection(
+                    db["audit_logs"],
+                    {"tenant_id": t_id},
+                    projection={
+                        "_id": 1,
+                        "id": 1,
+                        "occurred_at": 1,
+                        "created_at": 1,
+                        "action": 1,
+                        "actor_id": 1,
+                        "resource_type": 1,
+                    },
+                ).sort("occurred_at", -1),
+                10,
+            ),
+        )
 
-        analytics = await _compute_clinic_analytics(db, t_id, time_range=time_range, now=now)
+        raw_doctors = analytics["raw_doctors"]
+        total_doctors = len(raw_doctors)
+        pending_approvals = sum(
+            1 for d in raw_doctors if _field(d, "approval_status") == "pending"
+        )
+        active_doctors = sum(
+            1
+            for d in raw_doctors
+            if _field(d, "approval_status") == "approved" and _field(d, "active") is True
+        )
 
         today_appointments = 0
         for apt in analytics["raw_appointments"]:
@@ -800,7 +955,6 @@ async def get_overview(
             if slot_dt and slot_dt.astimezone(ist_tz).date() == today_ist:
                 today_slots += 1
 
-        # Generate Operational Alerts from Real Conditions
         alerts = []
         if pending_approvals > 0:
             alerts.append({
@@ -808,23 +962,18 @@ async def get_overview(
                 "type": "warning",
                 "message": f"{pending_approvals} clinician application(s) awaiting verification and approval.",
             })
-
-        open_tickets = await db["support_tickets"].count_documents({"tenant_id": t_id, "status": "open"})
         if open_tickets > 0:
             alerts.append({
                 "id": "alert-open-tickets",
                 "type": "warning",
                 "message": f"{open_tickets} open patient support / refill request ticket(s) require care team review.",
             })
-
-        pending_payments_count = await db["appointments"].count_documents({"tenant_id": t_id, "status": "pending_payment"})
         if pending_payments_count > 0:
             alerts.append({
                 "id": "alert-pending-payments",
                 "type": "warning",
                 "message": f"{pending_payments_count} appointment booking(s) awaiting payment verification.",
             })
-
         if today_slots == 0:
             alerts.append({
                 "id": "alert-no-slots",
@@ -832,20 +981,37 @@ async def get_overview(
                 "message": "No clinician availability slots currently scheduled for today.",
             })
 
-        # Recent Activity Log with Readable Date/Time & Context
+        actor_ids = list({
+            str(ev.get("actor_id"))
+            for ev in audit_docs
+            if ev.get("actor_id") and str(ev.get("actor_id")) != "System"
+        })
+        actors_by_id: dict[str, str] = {}
+        if actor_ids:
+            actor_docs = await find_with_projection(
+                db["users"],
+                {
+                    "tenant_id": t_id,
+                    "$or": [{"id": {"$in": actor_ids}}, {"user_id": {"$in": actor_ids}}],
+                },
+                projection={"_id": 0, "id": 1, "user_id": 1, "full_name": 1},
+            ).to_list(len(actor_ids) * 2)
+            for a_doc in actor_docs:
+                fname = a_doc.get("full_name")
+                if fname:
+                    if a_doc.get("id"):
+                        actors_by_id[str(a_doc["id"])] = fname
+                    if a_doc.get("user_id"):
+                        actors_by_id[str(a_doc["user_id"])] = fname
+
         recent_activity = []
-        audit_documents = db["audit_logs"].find({"tenant_id": t_id}).sort("occurred_at", -1).limit(10)
-        async for event in audit_documents:
+        for event in audit_docs:
             occurred_at = event.get("occurred_at") or event.get("created_at")
             formatted_ts = _format_activity_timestamp(occurred_at)
-
             action_raw = str(event.get("action", "Clinic Event")).replace(".", " ").replace("_", " ").strip().title()
             actor_id = str(event.get("actor_id") or "System")
             resource_type = str(event.get("resource_type") or "Resource").replace("_", " ").title()
-
-            actor_doc = await db["users"].find_one({"tenant_id": t_id, "$or": [{"id": actor_id}, {"user_id": actor_id}]})
-            actor_label = actor_doc.get("full_name") if actor_doc else ("Clinic Admin" if "admin" in action_raw.lower() else "Authorized Actor")
-
+            actor_label = actors_by_id.get(actor_id) or ("Clinic Admin" if "admin" in action_raw.lower() else "Authorized Actor")
             recent_activity.append({
                 "id": str(event.get("id", event.get("_id"))),
                 "timestamp": formatted_ts,
@@ -902,10 +1068,14 @@ async def get_doctors(
         db = mongo_database.database()
         doctor_query: dict[str, Any] = {"tenant_id": str(principal.tenant_id or settings.default_tenant_id)}
         if "platform_admin" not in principal.roles:
-            admin_user = await db["users"].find_one({
-                "tenant_id": str(principal.tenant_id or settings.default_tenant_id),
-                "id": str(principal.user_id),
-            })
+            admin_user = await find_one_with_projection(
+                db["users"],
+                {
+                    "tenant_id": str(principal.tenant_id or settings.default_tenant_id),
+                    "id": str(principal.user_id),
+                },
+                projection={"_id": 0, "clinic_id": 1},
+            )
             if admin_user and admin_user.get("clinic_id"):
                 doctor_query["clinic_id"] = str(admin_user["clinic_id"])
         docs = await db["doctors"].find(doctor_query).to_list(200)
@@ -913,8 +1083,21 @@ async def get_doctors(
         user_ids = [
             d.get("user_account_id") or d.get("user_id") or d.get("id") for d in docs
         ]
-        users = await db["users"].find({"id": {"$in": user_ids}}).to_list(200)
-        credentials = await db["doctor_credentials"].find({"tenant_id": settings.default_tenant_id, "doctor_id": {"$in": user_ids}}).to_list(1000)
+        if user_ids:
+            users, credentials = await asyncio.gather(
+                find_with_projection(
+                    db["users"],
+                    {"id": {"$in": user_ids}},
+                    projection={"_id": 0, "id": 1, "full_name": 1, "email": 1, "mobile_number": 1, "phone": 1, "date_of_birth": 1, "gender": 1, "verified_at": 1},
+                ).to_list(200),
+                find_with_projection(
+                    db["doctor_credentials"],
+                    {"tenant_id": settings.default_tenant_id, "doctor_id": {"$in": user_ids}},
+                    projection={"_id": 1, "id": 1, "doctor_id": 1, "document_type": 1, "document_title": 1, "file_name": 1, "content_type": 1, "size_bytes": 1, "status": 1, "uploaded_at": 1, "created_at": 1},
+                ).to_list(1000),
+            )
+        else:
+            users, credentials = [], []
         credentials_by_doctor = {}
         all_docs_by_doctor = {}
         for item in credentials:
@@ -1022,6 +1205,7 @@ async def toggle_doctor_status(
         )
         if res.matched_count == 0:
             raise HTTPException(status_code=404, detail="Doctor not found")
+        invalidate_tenant_reference_cache(settings.default_tenant_id)
         await _audit_log(
             principal,
             action="doctor.status_toggle",
@@ -1235,6 +1419,7 @@ async def save_service(
             {"$set": item},
             upsert=True,
         )
+        invalidate_tenant_reference_cache(settings.default_tenant_id)
     await _audit_log(
         principal,
         action="service.save_fee",
@@ -1257,6 +1442,7 @@ async def delete_service(
         res = await db["services"].delete_one({"tenant_id": settings.default_tenant_id, "id": service_id})
         if res.deleted_count == 0:
             raise HTTPException(status_code=404, detail="Service configuration not found")
+        invalidate_tenant_reference_cache(settings.default_tenant_id)
     await _audit_log(
         principal,
         action="service.delete",
@@ -1279,38 +1465,100 @@ async def get_schedules(request: Request, doctor_id: str | None = None) -> dict[
     settings = get_settings()
     if settings.mongodb_enabled:
         db = mongo_database.database()
-        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": settings.default_tenant_id})
+        t_id = settings.default_tenant_id
+        q = {"tenant_id": t_id}
+        if doctor_id:
+            q["doctor_id"] = doctor_id
+
+        clinic_settings, active_blocked_dates, slots, doctors = await asyncio.gather(
+            find_one_with_projection(
+                db["clinic_settings"],
+                {"tenant_id": t_id},
+                projection={"_id": 0, "timezone": 1},
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["blocked_dates"],
+                    {"tenant_id": t_id},
+                    projection={"_id": 1, "id": 1, "date": 1, "reason": 1},
+                ),
+                500,
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["doctor_availability"],
+                    q,
+                    projection={
+                        "_id": 1,
+                        "id": 1,
+                        "doctor_id": 1,
+                        "starts_at": 1,
+                        "ends_at": 1,
+                        "booked": 1,
+                        "status": 1,
+                    },
+                ),
+                500,
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["doctors"],
+                    {"tenant_id": t_id},
+                    projection={"_id": 0, "id": 1, "user_id": 1, "full_name": 1},
+                ),
+                200,
+            ),
+        )
+
         clinic_timezone = clinic_settings.get("timezone", DEFAULT_CLINIC_SETTINGS["timezone"]) if clinic_settings else DEFAULT_CLINIC_SETTINGS["timezone"]
         try:
             clinic_zone = ZoneInfo(clinic_timezone)
         except (ZoneInfoNotFoundError, Exception):
             from datetime import timezone
             clinic_zone = timezone(timedelta(hours=5, minutes=30), name="IST") if "kolkata" in str(clinic_timezone).lower() else UTC
-        active_blocked_dates = await db["blocked_dates"].find({
-            "tenant_id": settings.default_tenant_id,
-        }).to_list(500)
+
         reconciled_slots = 0
-        for blocked_date in active_blocked_dates:
-            blocked_day = datetime.strptime(blocked_date["date"], "%Y-%m-%d").date()
-            day_start = datetime.combine(blocked_day, time.min, tzinfo=clinic_zone).astimezone(UTC)
-            day_end = day_start + timedelta(days=1)
-            result = await db["doctor_availability"].update_many(
-                {
-                    "tenant_id": settings.default_tenant_id,
-                    "starts_at": {"$lt": day_end.isoformat()},
-                    "ends_at": {"$gt": day_start.isoformat()},
-                    "booked": {"$ne": True},
-                    "status": {"$nin": ["blocked", "booked", "reserved"]},
-                },
-                {"$set": {"status": "blocked"}},
-            )
-            reconciled_slots += result.modified_count
-        q = {"tenant_id": settings.default_tenant_id}
-        if doctor_id:
-            q["doctor_id"] = doctor_id
-        slots = await db["doctor_availability"].find(q).to_list(500)
+        eligible_unblocked = [
+            s for s in slots
+            if s.get("booked") is not True
+            and s.get("status") not in {"blocked", "booked", "reserved"}
+            and s.get("starts_at")
+            and s.get("ends_at")
+        ]
+        if active_blocked_dates and eligible_unblocked:
+            blocked_windows = []
+            for blocked_date in active_blocked_dates:
+                blocked_day = datetime.strptime(blocked_date["date"], "%Y-%m-%d").date()
+                day_start = datetime.combine(blocked_day, time.min, tzinfo=clinic_zone).astimezone(UTC)
+                day_end = day_start + timedelta(days=1)
+                day_start_iso = day_start.isoformat()
+                day_end_iso = day_end.isoformat()
+                if any(
+                    str(s.get("starts_at")) < day_end_iso and str(s.get("ends_at")) > day_start_iso
+                    for s in eligible_unblocked
+                ):
+                    blocked_windows.append((day_start_iso, day_end_iso))
+            if blocked_windows:
+                results = await asyncio.gather(*(
+                    db["doctor_availability"].update_many(
+                        {
+                            "tenant_id": t_id,
+                            "starts_at": {"$lt": day_end_iso},
+                            "ends_at": {"$gt": day_start_iso},
+                            "booked": {"$ne": True},
+                            "status": {"$nin": ["blocked", "booked", "reserved"]},
+                        },
+                        {"$set": {"status": "blocked"}},
+                    )
+                    for day_start_iso, day_end_iso in blocked_windows
+                ))
+                reconciled_slots = sum(r.modified_count for r in results)
+                for s in eligible_unblocked:
+                    s_start, s_end = str(s.get("starts_at")), str(s.get("ends_at"))
+                    if any(s_start < end_iso and s_end > start_iso for start_iso, end_iso in blocked_windows):
+                        s["status"] = "blocked"
+
         slots.sort(key=lambda slot: (slot.get("starts_at") or "", slot.get("ends_at") or ""))
-        doctors = await db["doctors"].find({"tenant_id": settings.default_tenant_id}).to_list(200)
         blocked = active_blocked_dates
         docs_by_id = {
             d.get("id") or d.get("user_id"): d.get("full_name") for d in doctors
@@ -1670,16 +1918,41 @@ async def get_appointments(
     if settings.mongodb_enabled:
         db = mongo_database.database()
         tenant_id = str(getattr(principal, "tenant_id", None) or settings.default_tenant_id)
-        clinic_settings = await db["clinic_settings"].find_one({"tenant_id": tenant_id})
-        clinic_timezone = (clinic_settings or {}).get("timezone") or "Asia/Kolkata"
         start_at, end_at = _resolve_time_bounds(time_range)
 
         query: dict[str, Any] = {"tenant_id": tenant_id}
         if status_filter and status_filter != "all":
             query["status"] = status_filter
-        apts = await _cursor_to_list(db["appointments"].find(query), 10000)
+        clinic_settings, apts, raw_doctors, raw_patients, raw_payments = await asyncio.gather(
+            find_one_with_projection(db["clinic_settings"], {"tenant_id": tenant_id}, projection={"_id": 0, "timezone": 1}),
+            _cursor_to_list(db["appointments"].find(query), 10000),
+            _cursor_to_list(
+                find_with_projection(
+                    db["doctors"],
+                    {"tenant_id": tenant_id},
+                    projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1, "full_name": 1, "specialty": 1},
+                ),
+                10000,
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["patients"],
+                    {"tenant_id": tenant_id},
+                    projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1, "full_name": 1},
+                ),
+                10000,
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["payments"],
+                    {"tenant_id": tenant_id},
+                    projection={"_id": 0, "id": 1, "appointment_id": 1, "status": 1, "amount_paise": 1, "amount": 1, "verified_at": 1, "created_at": 1},
+                ),
+                10000,
+            ),
+        )
+        clinic_timezone = (clinic_settings or {}).get("timezone") or "Asia/Kolkata"
 
-        raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
         docs_by_id: dict[str, Any] = {}
         for d in raw_doctors:
             for key_field in ("id", "user_id", "user_account_id"):
@@ -1687,15 +1960,12 @@ async def get_appointments(
                 if val:
                     docs_by_id[str(val)] = d
 
-        raw_patients = await _cursor_to_list(db["patients"].find({"tenant_id": tenant_id}), 10000)
         patients_by_id: dict[str, Any] = {}
         for p in raw_patients:
             for key_field in ("id", "user_id", "user_account_id"):
                 val = _field(p, key_field)
                 if val:
                     patients_by_id[str(val)] = p
-
-        raw_payments = await _cursor_to_list(db["payments"].find({"tenant_id": tenant_id}), 10000)
         apt_captured_paise: dict[str, int] = {}
         apt_refunded_paise: dict[str, int] = {}
         apt_latest_payment: dict[str, dict[str, Any]] = {}
@@ -1869,9 +2139,33 @@ async def get_payments(
                 q["status"] = {"$in": ["captured", "success", "paid"]}
             else:
                 q["status"] = status_filter
-        records = await _cursor_to_list(db["payments"].find(q), 10000)
-
-        raw_patients = await _cursor_to_list(db["patients"].find({"tenant_id": tenant_id}), 10000)
+        records, raw_patients, raw_doctors, raw_appointments = await asyncio.gather(
+            _cursor_to_list(db["payments"].find(q), 10000),
+            _cursor_to_list(
+                find_with_projection(
+                    db["patients"],
+                    {"tenant_id": tenant_id},
+                    projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1, "full_name": 1},
+                ),
+                10000,
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["doctors"],
+                    {"tenant_id": tenant_id},
+                    projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1, "full_name": 1},
+                ),
+                10000,
+            ),
+            _cursor_to_list(
+                find_with_projection(
+                    db["appointments"],
+                    {"tenant_id": tenant_id},
+                    projection={"_id": 1, "id": 1, "appointment_id": 1, "status": 1, "starts_at": 1, "doctor_id": 1, "patient_id": 1},
+                ),
+                10000,
+            ),
+        )
         patients_by_id: dict[str, str] = {}
         for p in raw_patients:
             for key_field in ("id", "user_id", "user_account_id"):
@@ -1879,7 +2173,6 @@ async def get_payments(
                 if val and _field(p, "full_name"):
                     patients_by_id[str(val)] = str(_field(p, "full_name"))
 
-        raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
         doctors_by_id: dict[str, str] = {}
         for d in raw_doctors:
             for key_field in ("id", "user_id", "user_account_id"):
@@ -1887,7 +2180,6 @@ async def get_payments(
                 if val and _field(d, "full_name"):
                     doctors_by_id[str(val)] = str(_field(d, "full_name"))
 
-        raw_appointments = await _cursor_to_list(db["appointments"].find({"tenant_id": tenant_id}), 10000)
         apts_by_id: dict[str, Any] = {}
         for a in raw_appointments:
             aid = str(_field(a, "id") or _field(a, "appointment_id") or "")
@@ -2281,6 +2573,7 @@ async def update_clinic_settings(
             {"$set": data},
             upsert=True,
         )
+        invalidate_tenant_reference_cache(settings.default_tenant_id)
     await _audit_log(
         principal,
         action="settings.update",
@@ -2528,11 +2821,13 @@ async def get_clinic_audit_logs(
     if action and action.strip():
         query["action"] = action.strip()
 
-    total = await db["audit_logs"].count_documents(query)
-    cursor = db["audit_logs"].find(query).sort("created_at", -1).skip(skip).limit(limit)
+    total, raw_items = await asyncio.gather(
+        db["audit_logs"].count_documents(query),
+        db["audit_logs"].find(query).sort("created_at", -1).skip(skip).limit(limit).to_list(limit),
+    )
 
     logs = []
-    async for item in cursor:
+    for item in raw_items:
         logs.append({
             "id": item.get("id", str(item.get("_id"))),
             "actor_id": str(item.get("actor_id", "System")),
@@ -2691,19 +2986,66 @@ async def get_clinical_sla_monitor(
     now = datetime.now(UTC)
     now_iso = now.isoformat()
 
-    # 1. Count available on-duty doctors & active clinic clinicians dynamically (no hardcoded floor)
-    available_docs_count = await db["doctors"].count_documents({
-        "tenant_id": tenant_id,
-        "active": True,
-        "urgent_care_duty": True,
-    })
-    active_clinicians_count = await db["doctors"].count_documents({
-        "tenant_id": tenant_id,
-        "active": True,
-        "approval_status": "approved",
-    })
+    # 1 & 2. Gather counts, clinician/patient lookups, and queue entries concurrently
+    (
+        available_docs_count,
+        active_clinicians_count,
+        raw_doctors,
+        raw_patients,
+        urgent_docs,
+        checked_in_apts,
+        video_sessions,
+    ) = await asyncio.gather(
+        db["doctors"].count_documents({
+            "tenant_id": tenant_id,
+            "active": True,
+            "urgent_care_duty": True,
+        }),
+        db["doctors"].count_documents({
+            "tenant_id": tenant_id,
+            "active": True,
+            "approval_status": "approved",
+        }),
+        _cursor_to_list(
+            find_with_projection(
+                db["doctors"],
+                {"tenant_id": tenant_id},
+                projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1, "full_name": 1},
+            ),
+            10000,
+        ),
+        _cursor_to_list(
+            find_with_projection(
+                db["patients"],
+                {"tenant_id": tenant_id},
+                projection={"_id": 0, "id": 1, "user_id": 1, "user_account_id": 1, "full_name": 1},
+            ),
+            10000,
+        ),
+        _cursor_to_list(
+            db["urgent_care_queue"].find({
+                "tenant_id": tenant_id,
+                "status": {"$in": ["waiting", "claimed"]},
+            }),
+            1000,
+        ),
+        _cursor_to_list(
+            db["appointments"].find({
+                "tenant_id": tenant_id,
+                "status": "checked_in",
+            }),
+            1000,
+        ),
+        _cursor_to_list(
+            find_with_projection(
+                db["video_sessions"],
+                {"tenant_id": tenant_id},
+                projection={"_id": 0, "appointment_id": 1, "created_at": 1},
+            ),
+            2000,
+        ),
+    )
 
-    raw_doctors = await _cursor_to_list(db["doctors"].find({"tenant_id": tenant_id}), 10000)
     doctors_by_id: dict[str, str] = {}
     for d in raw_doctors:
         for key_field in ("id", "user_id", "user_account_id"):
@@ -2711,33 +3053,12 @@ async def get_clinical_sla_monitor(
             if val and _field(d, "full_name"):
                 doctors_by_id[str(val)] = str(_field(d, "full_name"))
 
-    raw_patients = await _cursor_to_list(db["patients"].find({"tenant_id": tenant_id}), 10000)
     patients_by_id: dict[str, str] = {}
     for p in raw_patients:
         for key_field in ("id", "user_id", "user_account_id"):
             val = _field(p, key_field)
             if val and _field(p, "full_name"):
                 patients_by_id[str(val)] = str(_field(p, "full_name"))
-
-    # 2. Gather active urgent_care_queue tickets and checked-in scheduled appointments
-    urgent_docs = await _cursor_to_list(
-        db["urgent_care_queue"].find({
-            "tenant_id": tenant_id,
-            "status": {"$in": ["waiting", "claimed"]},
-        }),
-        1000,
-    )
-    checked_in_apts = await _cursor_to_list(
-        db["appointments"].find({
-            "tenant_id": tenant_id,
-            "status": "checked_in",
-        }),
-        1000,
-    )
-    video_sessions = await _cursor_to_list(
-        db["video_sessions"].find({"tenant_id": tenant_id}),
-        2000,
-    )
     video_by_apt: dict[str, Any] = {}
     for vs in video_sessions:
         v_apt_id = str(_field(vs, "appointment_id") or "")

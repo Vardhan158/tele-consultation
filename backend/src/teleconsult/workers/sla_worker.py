@@ -210,6 +210,8 @@ async def run_sla_evaluation_tick(db: Any) -> dict[str, Any]:
 async def start_sla_background_worker(poll_interval_seconds: float = 5.0) -> None:
     """Background worker loop started during FastAPI application lifespan context."""
     global _WORKER_RUNNING
+    from teleconsult.workers.leases import acquire_worker_lease
+
     _WORKER_RUNNING = True
     logger.info("SLA Background Worker started (poll_interval=%ss)", poll_interval_seconds)
 
@@ -218,7 +220,8 @@ async def start_sla_background_worker(poll_interval_seconds: float = 5.0) -> Non
             await asyncio.sleep(poll_interval_seconds)
             if mongo_database.enabled:
                 db = mongo_database.database()
-                await run_sla_evaluation_tick(db)
+                if await acquire_worker_lease(db, "worker:sla_sweep", max(4.0, poll_interval_seconds * 1.5)):
+                    await run_sla_evaluation_tick(db)
         except asyncio.CancelledError:
             logger.info("SLA Background Worker task cancelled")
             break

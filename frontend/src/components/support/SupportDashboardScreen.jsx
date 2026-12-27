@@ -1379,8 +1379,8 @@ function SupportDashboardContent({ user, onLogout }) {
             </span>
           </div>
         </div>
-        {access && (
-          <div className="px-5 py-3 border-b border-[#176354]/40 space-y-1.5" data-testid="support-access-summary">
+        {access ? (
+          <div className="px-5 py-3 border-b border-[#176354]/40 space-y-1.5 min-h-[60px]" data-testid="support-access-summary">
             <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#20C7A7]/15 text-[#20C7A7]">
               {roleLabel}
             </span>
@@ -1401,6 +1401,11 @@ function SupportDashboardContent({ user, onLogout }) {
               )}
             </div>
           </div>
+        ) : (
+          <div className="px-5 py-3 border-b border-[#176354]/40 space-y-2 min-h-[60px] animate-pulse" aria-hidden="true">
+            <div className="h-4 w-24 rounded-full bg-white/10" />
+            <div className="h-4 w-32 rounded-md bg-white/10" />
+          </div>
         )}
 
         {/* Sidebar Nav Items (14px font, 20px icons, no truncation) */}
@@ -1408,7 +1413,15 @@ function SupportDashboardContent({ user, onLogout }) {
           <p className="px-3.5 text-[10px] font-bold uppercase tracking-wider text-[#20C7A7]/70 mb-2">
             Operations Desk
           </p>
-          {tabs.map((tab) => {
+          {!access
+            ? [0, 1, 2, 3, 4, 5].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-10 mx-1 rounded-xl bg-white/10 animate-pulse"
+                  aria-hidden="true"
+                />
+              ))
+            : tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
@@ -1655,7 +1668,20 @@ function SupportDashboardContent({ user, onLogout }) {
               </div>
 
               {/* Supervisor team monitoring (MongoDB-backed availability, presence, workload & capacity) */}
-              {can("can_view_team") && team && (
+              {(!access || (can("can_view_team") && !team)) ? (
+                <div
+                  className="bg-white p-5 rounded-2xl border border-zinc-200 shadow-xs space-y-3 min-h-[220px] animate-pulse"
+                  aria-hidden="true"
+                >
+                  <div className="h-4 w-48 rounded bg-zinc-200" />
+                  <div className="flex gap-2">
+                    <div className="h-7 w-44 rounded-xl bg-zinc-100" />
+                    <div className="h-7 w-44 rounded-xl bg-zinc-100" />
+                  </div>
+                  <div className="h-24 w-full rounded-xl bg-zinc-50" />
+                </div>
+              ) : (
+                can("can_view_team") && team && (
                 <div className="bg-white p-5 rounded-2xl border border-zinc-200 shadow-xs space-y-4" data-testid="support-team-panel">
                   <div className="flex items-center justify-between">
                     <div>
@@ -1809,10 +1835,20 @@ function SupportDashboardContent({ user, onLogout }) {
                     </div>
                   )}
                 </div>
+                )
               )}
 
               {/* Ticket Category Summary Distribution */}
-              {overviewData?.category_summary && (
+              {overviewLoading ? (
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200 shadow-xs space-y-3 animate-pulse" aria-hidden="true">
+                  <div className="h-3.5 w-64 rounded bg-zinc-200" />
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <div key={i} className="h-11 rounded-xl bg-zinc-100" />
+                    ))}
+                  </div>
+                </div>
+              ) : overviewData?.category_summary && (
                 <div className="bg-white p-5 rounded-2xl border border-zinc-200 shadow-xs space-y-3">
                   <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-wider">
                     Active Ticket Distribution by Issue Category
@@ -1858,9 +1894,11 @@ function SupportDashboardContent({ user, onLogout }) {
                   </div>
 
                   {overviewLoading ? (
-                    <p className="text-xs text-zinc-400 py-6 text-center">
-                      Loading tickets…
-                    </p>
+                    <div className="space-y-3 min-h-[260px] animate-pulse" aria-hidden="true">
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <div key={i} className="h-16 rounded-xl bg-zinc-100" />
+                      ))}
+                    </div>
                   ) : !overviewData?.recent_tickets?.length ? (
                     <p className="text-xs text-zinc-400 py-6 text-center">
                       No active tickets.
@@ -1914,9 +1952,11 @@ function SupportDashboardContent({ user, onLogout }) {
                   </h3>
 
                   {overviewLoading ? (
-                    <p className="text-xs text-zinc-400 py-6 text-center">
-                      Loading logs…
-                    </p>
+                    <div className="space-y-3 min-h-[260px] animate-pulse" aria-hidden="true">
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <div key={i} className="h-14 rounded-xl bg-zinc-100" />
+                      ))}
+                    </div>
                   ) : !overviewData?.recent_activity?.length ? (
                     <p className="text-xs text-zinc-400 py-6 text-center">
                       No audit logs available.

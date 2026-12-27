@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, useRef } from "react";
 import { doctorApi } from "../../lib/api";
 import WebRtcConsultation from "../consultation/WebRtcConsultation";
 import PrescriptionComposer from "../consultation/PrescriptionComposer";
-import PainVisualizer3D from "../consultation/PainVisualizer3D";
 import TeleconsentModal from "../consultation/TeleconsentModal";
+
+const PainVisualizer3D = lazy(() => import("../consultation/PainVisualizer3D"));
 
 export default function DoctorConsultationScreen({ appointment, onBack }) {
   const [room, setRoom] = useState(null);
@@ -605,13 +606,21 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
             </div>
 
             <div className="p-4 overflow-y-auto">
-              <PainVisualizer3D
-                initialPoints={painMapData?.points || []}
-                patientNotes={painMapData?.patient_notes || ""}
-                doctorNotes={painMapData?.doctor_notes || ""}
-                isDoctorMode={true}
-                onSave={handleSaveDoctorPainMap}
-              />
+              <Suspense
+                fallback={
+                  <div className="p-10 text-center text-xs font-medium text-slate-300">
+                    Loading 3D anatomical pain visualizer…
+                  </div>
+                }
+              >
+                <PainVisualizer3D
+                  initialPoints={painMapData?.points || []}
+                  patientNotes={painMapData?.patient_notes || ""}
+                  doctorNotes={painMapData?.doctor_notes || ""}
+                  isDoctorMode={true}
+                  onSave={handleSaveDoctorPainMap}
+                />
+              </Suspense>
             </div>
           </div>
         </div>

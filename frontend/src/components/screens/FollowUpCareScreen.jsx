@@ -113,18 +113,28 @@ export default function FollowUpCareScreen({ onNavigate }) {
     try {
       const apts = await patientApi.appointments().catch(() => []);
       if (!Array.isArray(apts) || apts.length === 0) return;
+      const priorityRank = (status) => {
+        const s = String(status || "").toLowerCase();
+        if (s === "completed") return 0;
+        if (s === "in_progress" || s === "checked_in") return 1;
+        return 2;
+      };
       const sorted = [...apts].sort(
-        (a, b) => new Date(b.starts_at) - new Date(a.starts_at),
+        (a, b) =>
+          priorityRank(a.status) - priorityRank(b.status) ||
+          new Date(b.starts_at) - new Date(a.starts_at),
       );
-      for (const apt of sorted) {
-        try {
-          const thread = await patientApi.getFollowUpThread(apt.id);
-          if (thread) {
-            setActiveFollowUp(thread);
-            break;
-          }
-        } catch {
-          // ignore
+      for (let i = 0; i < sorted.length; i += 3) {
+        const batch = sorted.slice(i, i + 3);
+        const results = await Promise.allSettled(
+          batch.map((apt) => patientApi.getFollowUpThread(apt.id)),
+        );
+        const hit = results.find(
+          (res) => res.status === "fulfilled" && res.value,
+        );
+        if (hit && hit.value) {
+          setActiveFollowUp(hit.value);
+          break;
         }
       }
     } catch {

@@ -1,5 +1,6 @@
 """Fixtures for tests that require an isolated MongoDB instance."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -15,11 +16,13 @@ from teleconsult.modules.identity.auth_routes import password_hash
 TEST_TENANT = get_settings().default_tenant_id or "1"
 TEST_ADMIN_ID = "test-clinic-admin"
 TEST_DOCTOR_ID = "51ae2a4f-3fe9-4ca0-a106-3266454e4171"
+_SCHEMA_ENSURED_FOR_DB: str | None = None
 
 
 @pytest_asyncio.fixture
 async def mongodb_test_database(request: pytest.FixtureRequest) -> AsyncIterator[object]:
     """Provide a clean, synthetic database for explicitly marked Mongo tests."""
+    global _SCHEMA_ENSURED_FOR_DB
     if request.node.get_closest_marker("mongodb_integration") is None:
         yield None
         return
@@ -43,9 +46,21 @@ async def mongodb_test_database(request: pytest.FixtureRequest) -> AsyncIterator
 
     await mongo_database.connect()
     database = mongo_database.database()
-    await ensure_schema(database)
-    for collection in await database.list_collection_names():
-        await database[collection].delete_many({})
+    if _SCHEMA_ENSURED_FOR_DB != test_database:
+        await ensure_schema(database)
+        _SCHEMA_ENSURED_FOR_DB = test_database
+
+    collection_names = [
+        name for name in await database.list_collection_names()
+        if not name.startswith("system.")
+    ]
+    clean_sem = asyncio.Semaphore(8)
+
+    async def _clear_collection(name: str) -> None:
+        async with clean_sem:
+            await database[name].delete_many({})
+
+    await asyncio.gather(*(_clear_collection(name) for name in collection_names))
 
     now = datetime.now(UTC)
     await database["users"].update_one(

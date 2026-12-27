@@ -20,6 +20,11 @@ from fastapi import HTTPException
 from pymongo.errors import OperationFailure, PyMongoError
 
 from teleconsult.config.settings import get_settings
+from teleconsult.kernel.mongodb.client import (
+    cursor_to_list,
+    find_one_with_projection,
+    find_with_projection,
+)
 from teleconsult.services import support_rbac as rbac
 
 AVAILABILITY_STATUSES: tuple[str, ...] = ("available", "busy", "away", "offline")
@@ -81,32 +86,43 @@ def normalize_availability_status(value: str | None) -> str:
     return normalized
 
 
-async def _find_one(col: Any, query: dict[str, Any], *, session: Any = None) -> dict[str, Any] | None:
+async def _find_one(
+    col: Any,
+    query: dict[str, Any],
+    *,
+    projection: dict[str, int] | None = None,
+    session: Any = None,
+) -> dict[str, Any] | None:
     if session is not None:
         try:
+            if projection:
+                return await col.find_one(query, projection=projection, session=session)
             return await col.find_one(query, session=session)
         except TypeError:
             pass
-    return await col.find_one(query)
+    return await find_one_with_projection(col, query, projection=projection)
 
 
-async def _find_list(col: Any, query: dict[str, Any], *, session: Any = None, limit: int = 2000) -> list[dict[str, Any]]:
-    cursor = None
+async def _find_list(
+    col: Any,
+    query: dict[str, Any],
+    *,
+    projection: dict[str, int] | None = None,
+    session: Any = None,
+    limit: int = 2000,
+) -> list[dict[str, Any]]:
     if session is not None:
         try:
-            cursor = col.find(query, session=session)
+            cursor = (
+                col.find(query, projection=projection, session=session)
+                if projection
+                else col.find(query, session=session)
+            )
         except TypeError:
-            cursor = col.find(query)
+            cursor = find_with_projection(col, query, projection=projection)
     else:
-        cursor = col.find(query)
-    if hasattr(cursor, "to_list"):
-        return await cursor.to_list(limit)
-    items: list[dict[str, Any]] = []
-    async for doc in cursor:
-        items.append(doc)
-        if len(items) >= limit:
-            break
-    return items
+        cursor = find_with_projection(col, query, projection=projection)
+    return await cursor_to_list(cursor, limit)
 
 
 async def _update_one(
@@ -267,6 +283,7 @@ async def count_unresolved_tickets_by_agent(
             "tenant_id": tenant_id,
             "assigned_to": {"$in": list(agent_ids)},
         },
+        projection={"_id": 0, "id": 1, "ticket_id": 1, "status": 1, "assigned_to": 1},
         session=session,
         limit=5000,
     )
@@ -296,30 +313,50 @@ async def build_agent_snapshots(
 ) -> list[dict[str, Any]]:
     """Build live availability, presence, capacity, and workload snapshots for agents."""
     now_dt = now or datetime.now(UTC)
-    resolved_policy = policy or await get_workload_policy(db, tenant_id, session=session)
-    stale_seconds = int(resolved_policy.get("agent_presence_stale_seconds") or 300)
     user_ids = [str(u["id"]) for u in users if u.get("id")]
 
-    sessions_by_user: dict[str, list[dict[str, Any]]] = {uid: [] for uid in user_ids}
-    if user_ids and _can_use_collection(db, "user_sessions"):
-        all_sessions = await _find_list(
+    async def _load_policy() -> dict[str, Any]:
+        if policy is not None:
+            return policy
+        return await get_workload_policy(db, tenant_id, session=session)
+
+    async def _load_sessions() -> list[dict[str, Any]]:
+        if not user_ids or not _can_use_collection(db, "user_sessions"):
+            return []
+        return await _find_list(
             db["user_sessions"],
             {"tenant_id": tenant_id, "user_id": {"$in": user_ids}},
+            projection={
+                "_id": 0,
+                "user_id": 1,
+                "last_seen_at": 1,
+                "created_at": 1,
+                "disconnected_at": 1,
+                "revoked_at": 1,
+                "expires_at": 1,
+            },
             session=session,
             limit=5000,
         )
-        for sess in all_sessions:
-            uid = str(sess.get("user_id") or "")
-            if uid in sessions_by_user:
-                sessions_by_user[uid].append(sess)
 
-    workload_counts = await count_unresolved_tickets_by_agent(
-        db,
-        tenant_id,
-        user_ids,
-        exclude_ticket_id=exclude_ticket_id,
-        session=session,
+    resolved_policy, all_sessions, workload_counts = await asyncio.gather(
+        _load_policy(),
+        _load_sessions(),
+        count_unresolved_tickets_by_agent(
+            db,
+            tenant_id,
+            user_ids,
+            exclude_ticket_id=exclude_ticket_id,
+            session=session,
+        ),
     )
+    stale_seconds = int(resolved_policy.get("agent_presence_stale_seconds") or 300)
+
+    sessions_by_user: dict[str, list[dict[str, Any]]] = {uid: [] for uid in user_ids}
+    for sess in all_sessions:
+        uid = str(sess.get("user_id") or "")
+        if uid in sessions_by_user:
+            sessions_by_user[uid].append(sess)
 
     snapshots: list[dict[str, Any]] = []
     for user in users:

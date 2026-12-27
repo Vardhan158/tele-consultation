@@ -124,8 +124,10 @@ export default function InsuranceClaimsTab({ initialClaimId = null }) {
   // Load Active Providers for Filter
   useEffect(() => {
     insuranceApi
-      .getActiveProviders()
-      .then((data) => setActiveProviders(Array.isArray(data) ? data : []))
+      .listProviders({ status: "Active", limit: 100 })
+      .then((data) =>
+        setActiveProviders(Array.isArray(data?.items) ? data.items : []),
+      )
       .catch(() => {});
   }, []);
 

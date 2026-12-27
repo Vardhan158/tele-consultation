@@ -4,6 +4,7 @@ Provides security analysts, operations engineers, clinic administrators, and sys
 with centralized operational health, security threat monitoring, audit logs, incident management,
 provider status, backup readiness, and operational alerts.
 """
+import asyncio
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -227,20 +228,21 @@ async def get_system_health(principal: MongoPrincipal = Depends(secops_user)) ->
     db = mongo_database.database()
     now = datetime.now(UTC)
 
-    # 1. API Liveness & Database Connectivity Probe
-    db_status = "Healthy"
-    db_latency_ms = 4.2
-    try:
-        start_ping = datetime.now(UTC)
-        await db.command("ping")
-        db_latency_ms = round((datetime.now(UTC) - start_ping).total_seconds() * 1000, 1)
-    except Exception:
-        db_status = "Down"
+    # 1. API Liveness, Database Connectivity Probe & Query Counts in parallel
+    async def _probe_db() -> tuple[str, float]:
+        try:
+            start_ping = datetime.now(UTC)
+            await db.command("ping")
+            return "Healthy", round((datetime.now(UTC) - start_ping).total_seconds() * 1000, 1)
+        except Exception:
+            return "Down", 4.2
 
-    # 2. Query Counts
-    active_incidents = await db["secops_incidents"].count_documents({"tenant_id": principal.tenant_id, "status": {"$nin": ["RESOLVED", "CLOSED"]}})
-    active_alerts = await db["secops_alerts"].count_documents({"tenant_id": principal.tenant_id, "status": {"$nin": ["RESOLVED", "ACKNOWLEDGED"]}})
-    active_consultations = await db["video_sessions"].count_documents({"tenant_id": principal.tenant_id, "status": {"$in": ["in_progress", "connecting", "waiting"]}})
+    (db_status, db_latency_ms), active_incidents, active_alerts, active_consultations = await asyncio.gather(
+        _probe_db(),
+        db["secops_incidents"].count_documents({"tenant_id": principal.tenant_id, "status": {"$nin": ["RESOLVED", "CLOSED"]}}),
+        db["secops_alerts"].count_documents({"tenant_id": principal.tenant_id, "status": {"$nin": ["RESOLVED", "ACKNOWLEDGED"]}}),
+        db["video_sessions"].count_documents({"tenant_id": principal.tenant_id, "status": {"$in": ["in_progress", "connecting", "waiting"]}}),
+    )
 
     # 3. Component Health Status Evaluation
     overall_status = "Healthy"
@@ -361,8 +363,15 @@ async def get_security_events(
             {"event_id": {"$regex": search, "$options": "i"}},
         ]
 
-    items_raw = [_clean(x) async for x in db["secops_events"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
-    total = await db["secops_events"].count_documents(query)
+    async def _load_events() -> list[dict[str, Any]]:
+        return [_clean(x) async for x in db["secops_events"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
+
+    items_raw, total, failed_logins, mfa_challenge_failures = await asyncio.gather(
+        _load_events(),
+        db["secops_events"].count_documents(query),
+        db["audit_logs"].count_documents({"tenant_id": principal.tenant_id, "action": "auth.login.failed"}),
+        db["audit_logs"].count_documents({"tenant_id": principal.tenant_id, "action": {"$regex": r"mfa\.failed"}}),
+    )
 
     if total == 0 and not search and not status and not severity:
         audit_events = [_clean(x) async for x in db["audit_logs"].find({
@@ -404,15 +413,13 @@ async def get_security_events(
                 })
             total = len(items_raw)
 
-    failed_logins = await db["audit_logs"].count_documents({"tenant_id": principal.tenant_id, "action": "auth.login.failed"})
-
     return {
         "events": items_raw,
         "total": total,
         "threat_metrics": {
             "failed_logins_24h": failed_logins,
             "blocked_ips_count": 0,
-            "mfa_challenge_failures": await db["audit_logs"].count_documents({"tenant_id": principal.tenant_id, "action": {"$regex": r"mfa\.failed"}}),
+            "mfa_challenge_failures": mfa_challenge_failures,
             "active_threat_level": "LOW" if failed_logins < 10 else "MEDIUM" if failed_logins < 50 else "HIGH",
         },
         "offset": offset,
@@ -596,8 +603,13 @@ async def get_audit_logs(
             {"id": correlation_id},
         ]
 
-    items_raw = [_clean(x) async for x in db["audit_logs"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
-    total = await db["audit_logs"].count_documents(query)
+    async def _load_audit_items() -> list[dict[str, Any]]:
+        return [_clean(x) async for x in db["audit_logs"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
+
+    items_raw, total = await asyncio.gather(
+        _load_audit_items(),
+        db["audit_logs"].count_documents(query),
+    )
 
     formatted_items = []
     for log in items_raw:
@@ -720,8 +732,13 @@ async def list_incidents(
     if category:
         query["category"] = category
 
-    items = [_clean(x) async for x in db["secops_incidents"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
-    total = await db["secops_incidents"].count_documents(query)
+    async def _load_incidents() -> list[dict[str, Any]]:
+        return [_clean(x) async for x in db["secops_incidents"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
+
+    items, total = await asyncio.gather(
+        _load_incidents(),
+        db["secops_incidents"].count_documents(query),
+    )
     return {"items": items, "total": total, "offset": offset, "limit": limit}
 
 
@@ -2061,8 +2078,13 @@ async def get_alerts(
     if severity:
         query["severity"] = severity.upper()
 
-    items = [_clean(x) async for x in db["secops_alerts"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
-    total = await db["secops_alerts"].count_documents(query)
+    async def _load_alerts() -> list[dict[str, Any]]:
+        return [_clean(x) async for x in db["secops_alerts"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
+
+    items, total = await asyncio.gather(
+        _load_alerts(),
+        db["secops_alerts"].count_documents(query),
+    )
 
     if total == 0 and not status and not severity:
         # Seed realistic deduplicated operational alerts matching PRD 11.2

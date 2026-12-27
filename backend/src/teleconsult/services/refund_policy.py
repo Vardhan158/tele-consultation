@@ -7,6 +7,7 @@ flagged as pending business/legal approval.
 """
 from __future__ import annotations
 
+import time
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
@@ -17,6 +18,12 @@ from pymongo.errors import DuplicateKeyError
 
 DEFAULT_APPROVAL_STATUS = "pending_business_legal_approval"
 APPROVED_STATUS = "approved"
+
+_DISCLOSURE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_DISCLOSURE_TTL_SECONDS = 60.0
+
+def clear_disclosure_policy_cache() -> None:
+    _DISCLOSURE_CACHE.clear()
 
 DEFAULT_POLICY_RULES: dict[str, Any] = {
     # Cancellation time windows (hours before scheduled start, UTC-compared)
@@ -272,6 +279,20 @@ async def get_or_seed_active_policy(
         raise
 
 
+def _parse_version_int(value: Any, default: int = 1) -> int:
+    if value is None:
+        return default
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raw = str(value).strip().lstrip("vV")
+    if not raw:
+        return default
+    try:
+        return int(float(raw))
+    except (ValueError, TypeError):
+        return default
+
+
 async def get_policy_for_appointment(
     db: Any,
     tenant_id: str,
@@ -286,9 +307,9 @@ async def get_policy_for_appointment(
 
     if isinstance(pinned_snapshot, dict) and pinned_snapshot.get("rules"):
         return {
-            "id": pinned_snapshot.get("id") or f"snapshot-v{pinned_version or 1}",
+            "id": pinned_snapshot.get("id") or f"snapshot-v{_parse_version_int(pinned_version)}",
             "tenant_id": tenant_str,
-            "version": int(pinned_snapshot.get("version") or pinned_version or 1),
+            "version": _parse_version_int(pinned_snapshot.get("version") or pinned_version, 1),
             "approval_status": pinned_snapshot.get("approval_status") or DEFAULT_APPROVAL_STATUS,
             "is_proposed_default": bool(pinned_snapshot.get("is_proposed_default", False)),
             "effective_from": pinned_snapshot.get("effective_from"),
@@ -296,8 +317,8 @@ async def get_policy_for_appointment(
         }
 
     if pinned_version is not None and (not isinstance(db, dict) or "refund_policies" in db):
-        try:
-            ver = int(pinned_version)
+        ver = _parse_version_int(pinned_version, -1)
+        if ver >= 0:
             found = await _find_one(
                 db["refund_policies"],
                 {"tenant_id": tenant_str, "version": ver},
@@ -305,8 +326,6 @@ async def get_policy_for_appointment(
             )
             if found:
                 return _clean(found)
-        except (TypeError, ValueError):
-            pass
 
     return await get_or_seed_active_policy(db, tenant_str, seed_if_missing=True, session=session)
 
@@ -403,6 +422,7 @@ async def create_new_policy_version(
             "created_at": now_iso,
         })
 
+    clear_disclosure_policy_cache()
     return _clean(new_doc)
 
 
@@ -442,10 +462,19 @@ async def get_published_disclosure_policy(
     retired, or future-dated policies.
     """
     tenant_str = str(tenant_id)
+    clean_clinic_id = clinic_id.strip() if isinstance(clinic_id, str) and clinic_id.strip() else None
+
+    if now is None:
+        cache_key = f"{tenant_str}:{clean_clinic_id or 'default'}"
+        now_ts = time.time()
+        if cache_key in _DISCLOSURE_CACHE:
+            ts, cached_val = _DISCLOSURE_CACHE[cache_key]
+            if now_ts - ts < _DISCLOSURE_TTL_SECONDS:
+                return deepcopy(cached_val)
+
     if isinstance(db, dict) and "refund_policies" not in db:
         raise HTTPException(404, "No published cancellation and refund policy is currently effective")
 
-    clean_clinic_id = clinic_id.strip() if isinstance(clinic_id, str) and clinic_id.strip() else None
     if clean_clinic_id is not None:
         if isinstance(db, dict) and "clinics" not in db:
             raise HTTPException(404, "Clinic not found")
@@ -467,11 +496,19 @@ async def get_published_disclosure_policy(
     if clean_clinic_id is not None:
         for doc in candidates:
             if str(doc.get("clinic_id") or "") == clean_clinic_id and _is_effective_published_policy(doc, now_utc):
-                return _clean(doc)
+                cleaned = _clean(doc)
+                if now is None:
+                    cache_key = f"{tenant_str}:{clean_clinic_id or 'default'}"
+                    _DISCLOSURE_CACHE[cache_key] = (time.time(), deepcopy(cleaned))
+                return cleaned
 
     for doc in candidates:
         if not doc.get("clinic_id") and _is_effective_published_policy(doc, now_utc):
-            return _clean(doc)
+            cleaned = _clean(doc)
+            if now is None:
+                cache_key = f"{tenant_str}:{clean_clinic_id or 'default'}"
+                _DISCLOSURE_CACHE[cache_key] = (time.time(), deepcopy(cleaned))
+            return cleaned
 
     raise HTTPException(404, "No published cancellation and refund policy is currently effective")
 

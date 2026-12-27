@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { paymentApi, patientApi } from "../../lib/api";
+import { paymentApi } from "../../lib/api";
+import { useAuth } from "../../context/AuthContext";
 import { SkeletonTable } from "../common/LoadingSystem";
 
 export default function PaymentsScreen({ onNavigate, navParams }) {
+  const { user: authProfile } = useAuth();
   const [userView, setUserView] = useState(null);
   const view = userView ?? (navParams?.view || "billing");
   const setView = (v) => setUserView(v);
 
-  const [patientProfile, setPatientProfile] = useState(null);
+  const patientProfile = authProfile;
   const [dbTransactions, setDbTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -23,9 +25,6 @@ export default function PaymentsScreen({ onNavigate, navParams }) {
     setLoading(true);
     setLoadError("");
     try {
-      const profile = await patientApi.profile().catch(() => null);
-      if (profile) setPatientProfile(profile);
-
       const items = await paymentApi.list();
       if (!Array.isArray(items)) {
         throw new Error("Payment service returned an invalid response.");
