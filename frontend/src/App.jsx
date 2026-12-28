@@ -2,12 +2,12 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
 import { getWorkspacePathForRole, isAuthorizedRouteForRole } from "./lib/roleRouting";
-import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
-import Layout from "./components/layout/Layout";
-import AuthScreen from "./components/auth/AuthScreen";
-import ForcePasswordChangeScreen from "./components/auth/ForcePasswordChangeScreen";
+import LandingScreen from "./components/public/LandingScreen";
 
-const LandingScreen = lazy(() => import("./components/public/LandingScreen"));
+const MobileConsultationRoom = lazy(() => import("./components/consultation/MobileConsultationRoom"));
+const Layout = lazy(() => import("./components/layout/Layout"));
+const AuthScreen = lazy(() => import("./components/auth/AuthScreen"));
+const ForcePasswordChangeScreen = lazy(() => import("./components/auth/ForcePasswordChangeScreen"));
 const AboutUsScreen = lazy(() => import("./components/public/AboutUsScreen"));
 const FaqsScreen = lazy(() => import("./components/public/FaqsScreen"));
 const ServicesScreen = lazy(() => import("./components/public/ServicesScreen"));
@@ -106,11 +106,28 @@ function entryModeFromLocation() {
   return PUBLIC_PATHS[window.location.pathname] || "landing";
 }
 
+function AppLoadingFallback() {
+  return (
+    <div className="flex h-screen items-center justify-center bg-[#F0F5F7]">
+      <div className="flex flex-col items-center space-y-4">
+        <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#295255] border-t-transparent" />
+        <p className="text-sm font-medium text-[#577877]">Loading Kaizen Care...</p>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const { pathname } = useLocation();
-  if (pathname === "/mobile-consultation") return <MobileConsultationRoom />;
+  if (pathname === "/mobile-consultation") {
+    return (
+      <Suspense fallback={<AppLoadingFallback />}>
+        <MobileConsultationRoom />
+      </Suspense>
+    );
+  }
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={pathname === "/" ? null : <AppLoadingFallback />}>
       <AppContent />
     </Suspense>
   );
@@ -192,15 +209,8 @@ function AppContent() {
     };
   }, [authenticated, patient?.role, location.pathname, navigate, refreshUser]);
 
-  if (checkingAuth) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-[#F0F5F7]">
-        <div className="flex flex-col items-center space-y-4">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#295255] border-t-transparent" />
-          <p className="text-sm font-medium text-[#577877]">Loading Kaizen Care...</p>
-        </div>
-      </div>
-    );
+  if (checkingAuth && location.pathname !== "/") {
+    return <AppLoadingFallback />;
   }
 
   const navigateEntry = (mode) => {

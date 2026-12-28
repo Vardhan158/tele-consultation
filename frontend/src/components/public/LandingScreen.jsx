@@ -359,7 +359,7 @@ export default function LandingScreen({
                   : "translate-y-4 opacity-0"
               }`}
             >
-              <span className="material-symbols-outlined text-[#145A4A] text-lg shrink-0">
+              <span className="material-symbols-outlined w-[18px] overflow-hidden text-[#145A4A] text-lg shrink-0">
                 verified_user
               </span>
               <span className="text-[#145A4A] font-semibold text-xs sm:text-sm tracking-tight">
@@ -381,6 +381,8 @@ export default function LandingScreen({
             <img
               src="/assets/doctor.png"
               alt="Physician at Kaizen Care"
+              width={567}
+              height={885}
               className="w-auto h-auto max-h-[min(36svh,340px)] lg:max-h-[clamp(460px,68svh,610px)] object-contain object-bottom pointer-events-none select-none drop-shadow-sm"
               loading="eager"
               fetchPriority="high"
