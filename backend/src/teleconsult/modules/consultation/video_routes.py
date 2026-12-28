@@ -142,7 +142,12 @@ async def join_waiting_room(
     if not join_eligible(apt_doc, pay_status, now, settings.video_join_window_minutes):
         raise HTTPException(status_code=409, detail="Consultation is not eligible or its joining window is closed.")
 
+    now_iso = now.isoformat()
+    expires_at = now + timedelta(minutes=15)
+    expires_iso = expires_at.isoformat()
     raw_token = secrets.token_urlsafe(24)
+    new_token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+
     video_doc = await db["video_sessions"].find_one({
         "tenant_id": principal.tenant_id,
         "appointment_id": str(appointment_id),
@@ -157,14 +162,50 @@ async def join_waiting_room(
             "room_id": f"teleconsult-{appointment_id}",
             "provider": "webrtc",
             "status": "waiting",
-            "patient_token_hash": hashlib.sha256(raw_token.encode()).hexdigest(),
-            "created_at": now.isoformat(),
+            "patient_token_hash": new_token_hash,
+            "patient_token_expires_at": expires_iso,
+            "token_expires_at": expires_iso,
+            "created_at": now_iso,
         }
-        await db["video_sessions"].insert_one(dict(video_doc))
+        try:
+            await db["video_sessions"].insert_one(dict(video_doc))
+        except Exception:
+            existing = await db["video_sessions"].find_one({
+                "tenant_id": principal.tenant_id,
+                "appointment_id": str(appointment_id),
+            })
+            if not existing:
+                raise
+            video_doc = existing
+
+    if str(video_doc.get("status") or "").lower() in {"completed", "ended", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Consultation session has already ended.")
+
+    patient_update: dict[str, Any] = {
+        "patient_token_hash": new_token_hash,
+        "patient_token_expires_at": expires_iso,
+        "token_expires_at": expires_iso,
+    }
+    prev_hash = video_doc.get("patient_token_hash")
+    if prev_hash and prev_hash != new_token_hash:
+        raw_prev_exp = video_doc.get("patient_token_expires_at") or video_doc.get("token_expires_at")
+        if raw_prev_exp:
+            try:
+                parsed_prev = datetime.fromisoformat(str(raw_prev_exp).replace("Z", "+00:00"))
+                if parsed_prev.tzinfo is None:
+                    parsed_prev = parsed_prev.replace(tzinfo=UTC)
+                if parsed_prev > now:
+                    patient_update["patient_prev_token_hash"] = prev_hash
+                    patient_update["patient_prev_token_expires_at"] = min(parsed_prev, now + timedelta(seconds=60)).isoformat()
+            except ValueError:
+                pass
+        else:
+            patient_update["patient_prev_token_hash"] = prev_hash
+            patient_update["patient_prev_token_expires_at"] = (now + timedelta(seconds=60)).isoformat()
 
     await db["video_sessions"].update_one(
         {"id": video_doc["id"], "tenant_id": str(principal.tenant_id)},
-        {"$set": {"patient_token_hash": hashlib.sha256(raw_token.encode()).hexdigest()}},
+        {"$set": patient_update},
     )
     await db["video_sessions"].update_one(
         {"id": video_doc["id"], "tenant_id": str(principal.tenant_id), "status": "disconnected"},
@@ -172,7 +213,7 @@ async def join_waiting_room(
     )
     await db["appointments"].update_one(
         {"id": str(appointment_id), "tenant_id": str(principal.tenant_id), "status": "confirmed"},
-        {"$set": {"status": "checked_in", "checked_in_at": now.isoformat()}}
+        {"$set": {"status": "checked_in", "checked_in_at": now_iso}}
     )
     from teleconsult.services.missed_consultation import record_attendance_event
     await record_attendance_event(
@@ -193,7 +234,7 @@ async def join_waiting_room(
         room_id=video_doc.get("room_id", f"teleconsult-{appointment_id}"),
         room_url=None,
         token=raw_token,
-        token_expires_at=now + timedelta(minutes=15),
+        token_expires_at=expires_at,
         status=video_doc.get("status", "waiting"),
     )
 

@@ -37,9 +37,9 @@ export default function VideoConsultationScreen({ onNavigate }) {
   const timerRef = useRef(null);
   const previewVideoRef = useRef(null);
   const streamRef = useRef(null);
-  const joiningRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     const urlAptId = params.get("appointmentId");
     const urlToken = params.get("token");
@@ -51,14 +51,22 @@ export default function VideoConsultationScreen({ onNavigate }) {
       localStorage.setItem("teleconsult_token", urlToken);
       localStorage.setItem("teleconsult_in_call", "true");
       setRoomState("IN_CALL");
-      consultationApi
-        .join(urlAptId || localStorage.getItem("teleconsult_appointment_id") || "")
-        .then((auth) => {
-          setRoomAuth(auth);
-          setRoomState("IN_CALL");
-        })
-        .catch(() => {});
+      const targetId = urlAptId || localStorage.getItem("teleconsult_appointment_id") || "";
+      if (targetId) {
+        consultationApi
+          .join(targetId)
+          .then((auth) => {
+            if (!cancelled) {
+              setRoomAuth(auth);
+              setRoomState("IN_CALL");
+            }
+          })
+          .catch(() => {});
+      }
     }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Auto-resume call on page reload if active call flag is present
@@ -68,24 +76,28 @@ export default function VideoConsultationScreen({ onNavigate }) {
       localStorage.getItem("teleconsult_in_call") === "true" &&
       targetAptId &&
       roomState === "IN_CALL" &&
-      !roomAuth &&
-      !joiningRef.current
+      !roomAuth
     ) {
-      joiningRef.current = true;
+      let cancelled = false;
       consultationApi
         .join(targetAptId)
         .then((auth) => {
-          setRoomAuth(auth);
-          setRoomState("IN_CALL");
+          if (!cancelled) {
+            setRoomAuth(auth);
+            setRoomState("IN_CALL");
+          }
         })
         .catch(() => {
-          localStorage.removeItem("teleconsult_in_call");
-          setRoomState("READINESS");
-        })
-        .finally(() => {
-          joiningRef.current = false;
+          if (!cancelled) {
+            localStorage.removeItem("teleconsult_in_call");
+            setRoomState("READINESS");
+          }
         });
+      return () => {
+        cancelled = true;
+      };
     }
+    return undefined;
   }, [appointment?.id, appointmentId, roomState, roomAuth]);
 
   useEffect(() => {

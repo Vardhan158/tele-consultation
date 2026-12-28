@@ -34,24 +34,26 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
   const [showTeleconsentModal, setShowTeleconsentModal] = useState(false);
   const [teleconsents, setTeleconsents] = useState([]);
 
+  const appointmentId = appointment?.id;
+
   const loadPhase4Data = useCallback(async () => {
-    if (!appointment?.id) return;
+    if (!appointmentId) return;
     try {
       const [pmap, tconsents] = await Promise.all([
-        doctorApi.getPainMap(appointment.id).catch(() => null),
-        doctorApi.getTeleconsentStatus(appointment.id).catch(() => []),
+        doctorApi.getPainMap(appointmentId).catch(() => null),
+        doctorApi.getTeleconsentStatus(appointmentId).catch(() => []),
       ]);
       if (pmap) setPainMapData(pmap);
       if (Array.isArray(tconsents)) setTeleconsents(tconsents);
     } catch {
       // Ignored
     }
-  }, [appointment]);
+  }, [appointmentId]);
 
   const handleSaveDoctorPainMap = async (updatedData) => {
-    if (!appointment?.id) return;
+    if (!appointmentId) return;
     try {
-      await doctorApi.annotatePainMap(appointment.id, {
+      await doctorApi.annotatePainMap(appointmentId, {
         doctor_notes: updatedData.doctor_notes,
         additional_points: [],
       });
@@ -64,31 +66,40 @@ export default function DoctorConsultationScreen({ appointment, onBack }) {
   };
 
   const loadBoardData = useCallback(async () => {
-    if (!appointment?.id) return;
+    if (!appointmentId) return;
     try {
       const [members, notes] = await Promise.all([
-        doctorApi.getBoardMembers(appointment.id).catch(() => []),
-        doctorApi.getBoardNotes(appointment.id).catch(() => []),
+        doctorApi.getBoardMembers(appointmentId).catch(() => []),
+        doctorApi.getBoardNotes(appointmentId).catch(() => []),
       ]);
       setBoardMembers(Array.isArray(members) ? members : []);
       setBoardNotes(Array.isArray(notes) ? notes : []);
     } catch {
       // Handled
     }
-  }, [appointment]);
+  }, [appointmentId]);
 
   useEffect(() => {
-    if (appointment?.id) {
-      doctorApi
-        .joinConsultation(appointment.id)
-        .then(setRoom)
-        .catch((err) =>
-          setError(err.message || "Unable to authorize consultation."),
-        );
-      loadBoardData();
-      loadPhase4Data();
-    }
-  }, [appointment, loadBoardData, loadPhase4Data]);
+    if (!appointmentId) return undefined;
+    let cancelled = false;
+    doctorApi
+      .joinConsultation(appointmentId)
+      .then((data) => {
+        if (!cancelled) {
+          setRoom(data);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err.message || "Unable to authorize consultation.");
+        }
+      });
+    loadBoardData();
+    loadPhase4Data();
+    return () => {
+      cancelled = true;
+    };
+  }, [appointmentId, loadBoardData, loadPhase4Data]);
 
   const handleSendInvite = async (e) => {
     e.preventDefault();
