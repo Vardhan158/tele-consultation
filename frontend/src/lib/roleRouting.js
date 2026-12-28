@@ -23,6 +23,8 @@ export function getWorkspacePathForRole(role) {
     case "supervisor":
     case "finance":
       return "/refund-approval";
+    case "platform_support":
+      return "/restricted";
     case "patient":
       return "/dashboard";
     default:
@@ -37,6 +39,9 @@ export function isAuthorizedRouteForRole(role, pathname) {
   if (!r) return false;
 
   if (r === "platform_admin" || r === "clinic_admin" || r === "admin") {
+    if (path === "/clinic/secops" || path.startsWith("/clinic/secops/")) {
+      return false;
+    }
     if (
       path.startsWith("/clinic/") ||
       path === "/clinic" ||
@@ -72,6 +77,10 @@ export function isAuthorizedRouteForRole(role, pathname) {
 
   if (r === "refund_supervisor" || r === "supervisor" || r === "finance") {
     return path.startsWith("/refund-approval");
+  }
+
+  if (r === "platform_support") {
+    return path === "/restricted";
   }
 
   if (r === "patient") {

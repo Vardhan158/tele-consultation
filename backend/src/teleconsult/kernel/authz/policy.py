@@ -168,6 +168,8 @@ async def get_principal(request: Request) -> Principal:
         permissions = {"refund:read", "refund:approve", "platform:policy:read"}
     elif role in {"secops", "security_ops", "security_operations"}:
         permissions = {"secops:read"}
+    elif role == "platform_support":
+        permissions = {"support:read:scoped"}
     else:
         permissions = {
             "notification:read", "notification:retry", "patient:profile:read", "patient:profile:write",

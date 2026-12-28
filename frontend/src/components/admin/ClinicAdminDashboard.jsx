@@ -15,7 +15,6 @@ const InsuranceManagementTab = lazy(() => import("./tabs/InsuranceManagementTab"
 const AdminNotificationsTab = lazy(() => import("./tabs/AdminNotificationsTab"));
 const AuditLogsTab = lazy(() => import("./tabs/AuditLogsTab"));
 const SupportScreen = lazy(() => import("../screens/SupportScreen"));
-const SecOpsDashboardScreen = lazy(() => import("../secops/SecOpsDashboardScreen"));
 
 export default function ClinicAdminDashboard({
   activeTab = "overview",
@@ -58,9 +57,6 @@ export default function ClinicAdminDashboard({
       case "support-staff":
       case "clinic-support-staff":
         return "support-staff";
-      case "secops":
-      case "clinic-secops":
-        return "secops";
       case "support":
       case "clinic-support":
         return "support";
@@ -115,8 +111,6 @@ export default function ClinicAdminDashboard({
         return <AuditLogsTab />;
       case "support-staff":
         return <SupportStaffManagementTab currentUser={user} />;
-      case "secops":
-        return <SecOpsDashboardScreen />;
       case "support":
         return (
           <SupportScreen

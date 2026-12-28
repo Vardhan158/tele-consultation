@@ -80,7 +80,6 @@ const PATH_TO_TAB = {
   "/clinic/reports": "clinic-reports",
   "/clinic/audit": "clinic-audit",
   "/clinic/support-staff": "clinic-support-staff",
-  "/clinic/secops": "clinic-secops",
   "/clinic/support": "clinic-support",
   "/clinic/settings": "clinic-settings",
   "/clinic/approvals": "clinic-doctors",
@@ -334,12 +333,48 @@ function AppContent() {
     );
   }
 
+  const KNOWN_INTERACTIVE_ROLES = new Set([
+    "patient",
+    "doctor",
+    "clinic_admin",
+    "admin",
+    "platform_admin",
+    "support",
+    "support_supervisor",
+    "refund_supervisor",
+    "supervisor",
+    "finance",
+    "secops",
+    "security_ops",
+    "security_operations",
+  ]);
+  if (!KNOWN_INTERACTIVE_ROLES.has(String(patient?.role || "").toLowerCase())) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F0F5F7] p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[#577877]/20 p-6 shadow-sm space-y-4 text-center">
+          <h1 className="text-lg font-bold text-[#162623]">
+            Workspace Unavailable
+          </h1>
+          <p className="text-sm text-[#577877]">
+            Your account role (<code className="font-mono">{patient?.role || "unknown"}</code>) has limited scoped access and no interactive workspace enabled.
+          </p>
+          <button
+            type="button"
+            onClick={signOut}
+            className="px-4 py-2 rounded-xl bg-[#185A4D] text-white text-xs font-semibold cursor-pointer hover:bg-[#144c41]"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const renderScreen = () => {
     if (
       patient?.role === "secops" ||
       patient?.role === "security_ops" ||
-      patient?.role === "security_operations" ||
-      routedTab === "secops"
+      patient?.role === "security_operations"
     ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;
     }
