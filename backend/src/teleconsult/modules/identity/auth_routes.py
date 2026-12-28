@@ -150,12 +150,12 @@ async def send_brevo_email(
 ) -> None:
     settings = get_settings()
     sender = settings.brevo_sender_email or settings.email_from
+    if settings.environment in ("dev", "local", "test") and (not settings.brevo_api_key or not sender or settings.environment == "test"):
+        logging.getLogger("teleconsult.auth").info(
+            f"[TEST/DEV EMAIL FALLBACK] To: {email} | Subject: {subject}"
+        )
+        return
     if not settings.brevo_api_key or not sender:
-        if settings.environment == "dev":
-            logging.getLogger("teleconsult.auth").info(
-                f"[DEV EMAIL FALLBACK] To: {email} | Subject: {subject} | Content: {text}"
-            )
-            return
         raise HTTPException(status_code=503, detail="Brevo email delivery is not configured")
     import aiohttp
     payload = {
@@ -203,7 +203,7 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
     if not settings.brevo_api_key or not (settings.brevo_sender_email or settings.email_from):
-        if settings.environment != "dev":
+        if settings.environment not in ("dev", "local", "test"):
             raise HTTPException(status_code=503, detail="Email delivery is not configured")
 
     from pymongo.errors import DuplicateKeyError
@@ -212,7 +212,7 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
     existing_user = await database["users"].find_one(
         {"tenant_id": settings.default_tenant_id, "email": email}
     )
-    dev_otp = os.getenv("E2E_OTP") if settings.environment in ("dev", "local") and os.getenv("E2E_OTP") else None
+    dev_otp = os.getenv("E2E_OTP") if settings.environment in ("dev", "local", "test") and os.getenv("E2E_OTP") else None
     if existing_user and existing_user.get("verified_at") is None:
         now = datetime.now(UTC)
         code = dev_otp or f"{secrets.randbelow(1_000_000):06d}"
