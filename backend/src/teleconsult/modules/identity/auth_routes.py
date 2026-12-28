@@ -216,6 +216,10 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
     if existing_user and existing_user.get("verified_at") is None:
         now = datetime.now(UTC)
         code = dev_otp or f"{secrets.randbelow(1_000_000):06d}"
+        await database["recovery_tokens"].update_many(
+            {"user_id": existing_user["id"], "used_at": None},
+            {"$set": {"used_at": now, "invalidated": True}},
+        )
         token_id = str(uuid4())
         await database["recovery_tokens"].insert_one(
             {
@@ -412,7 +416,10 @@ async def verify_email(payload: VerifyEmailRequest, response: Response) -> dict[
         await database["recovery_tokens"].update_one({"_id": token["_id"]}, {"$inc": {"attempts": 1}})
         raise HTTPException(status_code=400, detail="Invalid verification code")
 
-    await database["recovery_tokens"].update_one({"_id": token["_id"]}, {"$set": {"used_at": now_dt}})
+    await database["recovery_tokens"].update_many(
+        {"user_id": user["id"], "used_at": None},
+        {"$set": {"used_at": now_dt}},
+    )
     await database["users"].update_one({"_id": user["_id"]}, {"$set": {"verified_at": now_dt}})
     raw_token = secrets.token_urlsafe(48)
     await database["user_sessions"].insert_one({

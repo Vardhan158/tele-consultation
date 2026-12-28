@@ -61,7 +61,7 @@ async def secops_user(request: Request) -> MongoPrincipal:
             raise HTTPException(423, "Account temporarily restricted")
     if user.get("must_change_password"):
         raise HTTPException(403, "Password change required before accessing workspace")
-    if user.get("role") not in {"security_ops", "secops", "clinic_admin", "admin", "support"}:
+    if user.get("role") not in {"security_ops", "secops", "security_operations", "clinic_admin", "admin", "support"}:
         raise HTTPException(403, "Security & Operations Dashboard access required")
 
     return MongoPrincipal(user_id=user["id"], tenant_id=user["tenant_id"], role=user["role"], clinic_id=user.get("clinic_id"))

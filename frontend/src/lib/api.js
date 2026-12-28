@@ -25,10 +25,12 @@ export function resolveAvatarUrl(rawUrl) {
 
 const inFlightGetRequests = new Map();
 const staticApiCache = new Map();
+let cacheEpoch = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 const TRANSIENT_RETRY_STATUSES = new Set([502, 503, 504]);
 
 export function clearClientApiCache() {
+  cacheEpoch += 1;
   inFlightGetRequests.clear();
   staticApiCache.clear();
 }
@@ -47,11 +49,14 @@ export async function cachedGet(path, ttlMs = 60000, options = {}) {
   if (cached && cached.expiresAt > Date.now()) {
     return cached.value;
   }
+  const startEpoch = cacheEpoch;
   const value = await apiRequest(normalizedPath, options);
-  staticApiCache.set(normalizedPath, {
-    expiresAt: Date.now() + ttlMs,
-    value,
-  });
+  if (startEpoch === cacheEpoch) {
+    staticApiCache.set(normalizedPath, {
+      expiresAt: Date.now() + ttlMs,
+      value,
+    });
+  }
   return value;
 }
 
@@ -218,7 +223,9 @@ export async function apiRequest(path, options = {}) {
   if (isGet && !options.signal) {
     inFlightGetRequests.set(normalizedPath, requestPromise);
     requestPromise.finally(() => {
-      inFlightGetRequests.delete(normalizedPath);
+      if (inFlightGetRequests.get(normalizedPath) === requestPromise) {
+        inFlightGetRequests.delete(normalizedPath);
+      }
     });
   }
 
@@ -575,11 +582,13 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
-  login: (payload) =>
-    apiRequest("/auth/login", {
+  login: async (payload) => {
+    clearClientApiCache();
+    return apiRequest("/auth/login", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+  },
   logout: async () => {
     clearClientApiCache();
     return apiRequest("/auth/logout", { method: "POST" });

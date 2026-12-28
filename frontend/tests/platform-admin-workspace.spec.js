@@ -61,11 +61,12 @@ test.describe('Platform Admin Workspace & Role-Based Routing', () => {
     await expect(fullRefundInput).toBeDisabled();
 
     // Verify backend API 403 Forbidden for Clinic Admin
-    const loginRes = await request.post('http://127.0.0.1:8000/auth/login', {
+    const apiBase = process.env.E2E_API_BASE_URL || 'http://127.0.0.1:8000';
+    const loginRes = await request.post(`${apiBase}/auth/login`, {
       data: { email: CLINIC_ADMIN_EMAIL, password: CLINIC_ADMIN_PASSWORD },
     });
     const { token } = await loginRes.json();
-    const policyRes = await request.post('http://127.0.0.1:8000/resolution/policy', {
+    const policyRes = await request.post(`${apiBase}/resolution/policy`, {
       headers: { Authorization: `Bearer ${token}` },
       data: {
         change_note: 'Unauthorized Clinic Admin test update',

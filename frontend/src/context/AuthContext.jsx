@@ -23,20 +23,28 @@ export function AuthProvider({ children }) {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [user, setUser] = useState(null);
   const refreshPromiseRef = useRef(null);
+  const authEpochRef = useRef(0);
 
   const refreshUser = useCallback(async () => {
     if (refreshPromiseRef.current) {
       return refreshPromiseRef.current;
     }
 
+    const requestEpoch = authEpochRef.current;
     const promise = (async () => {
       try {
         const result = await authApi.me();
+        if (authEpochRef.current !== requestEpoch) {
+          return null;
+        }
         if (result?.authenticated) {
           let userState = { ...result };
           if (result.role === "patient") {
             try {
               const profile = await patientApi.getProfile();
+              if (authEpochRef.current !== requestEpoch) {
+                return null;
+              }
               if (profile) {
                 userState = {
                   ...userState,
@@ -49,6 +57,9 @@ export function AuthProvider({ children }) {
               // fallback to authApi.me result
             }
           }
+          if (authEpochRef.current !== requestEpoch) {
+            return null;
+          }
           setAuthenticated(true);
           setUser(userState);
           return userState;
@@ -58,12 +69,17 @@ export function AuthProvider({ children }) {
         setUser(null);
         return null;
       } catch {
+        if (authEpochRef.current !== requestEpoch) {
+          return null;
+        }
         setAuthenticated(false);
         setUser(null);
         return null;
       } finally {
         setCheckingAuth(false);
-        refreshPromiseRef.current = null;
+        if (refreshPromiseRef.current === promise) {
+          refreshPromiseRef.current = null;
+        }
       }
     })();
 
@@ -80,11 +96,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    clearClientApiCache();
-    await authApi.logout().catch(() => {});
+    authEpochRef.current += 1;
+    refreshPromiseRef.current = null;
     clearClientApiCache();
     setAuthenticated(false);
     setUser(null);
+    await authApi.logout().catch(() => {});
+    clearClientApiCache();
   }, []);
 
   const value = useMemo(

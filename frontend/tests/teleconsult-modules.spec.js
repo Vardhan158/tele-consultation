@@ -40,21 +40,75 @@ test.describe('Kaizentrix teleconsult E2E modules', () => {
   });
 
   test('07 WebRTC requires both contexts and live remote media', async ({ browser }) => {
-    if (!hasPatient || !hasDoctor || !process.env.E2E_CONSULTATION_ID) blocked(test, 'patient, doctor, and consultation credentials/data missing');
+    if (!hasPatient || !hasDoctor || !process.env.E2E_CONSULTATION_ID) {
+      blocked(test, 'patient, doctor, and consultation credentials/data missing');
+    }
     const pctx = await browser.newContext({ permissions: ['camera', 'microphone'] });
     const dctx = await browser.newContext({ permissions: ['camera', 'microphone'] });
-    const pp = await pctx.newPage(); const dp = await dctx.newPage();
-    await login(pp, patient); await login(dp, doctor);
-    await pp.goto('/appointments'); await dp.goto('/doctor/appointments');
-    await expect(pp.locator('video')).toHaveCount(1); await expect(dp.locator('video')).toHaveCount(1);
-    await expect(pp.locator('video').nth(0)).toHaveJSProperty('readyState', 4);
-    await expect(dp.locator('video').nth(0)).toHaveJSProperty('readyState', 4);
-    await pctx.close(); await dctx.close();
+    const pp = await pctx.newPage();
+    const dp = await dctx.newPage();
+
+    await login(pp, patient);
+    await login(dp, doctor);
+
+    // Patient joins eligible appointment waiting room and enters video consultation
+    await pp.goto('/appointments');
+    const joinVideoBtn = pp.getByRole('button', { name: /join video room/i }).first();
+    await expect(joinVideoBtn).toBeVisible({ timeout: 15000 });
+    const [pJoinRes] = await Promise.all([
+      pp.waitForResponse((r) => r.url().includes('/patient/consultations/') && r.url().includes('/join')),
+      joinVideoBtn.click(),
+    ]);
+    expect(pJoinRes.status()).toBe(200);
+
+    const enterRoomBtn = pp.getByRole('button', { name: /join consultation room/i });
+    await expect(enterRoomBtn).toBeEnabled({ timeout: 10000 });
+    await enterRoomBtn.click();
+    await expect(pp).toHaveURL(/\/video-consultation/);
+
+    // Doctor opens consultation from doctor appointments
+    await dp.goto('/doctor/appointments');
+    const openConsultBtn = dp.getByRole('button', { name: /open consultation/i }).first();
+    await expect(openConsultBtn).toBeVisible({ timeout: 15000 });
+    await Promise.all([
+      dp.waitForResponse((r) => r.url().includes('/doctor/consultations/') && r.url().includes('/join')),
+      openConsultBtn.click(),
+    ]);
+
+    const admitBtn = dp.getByRole('button', { name: /admit patient/i });
+    if (await admitBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await admitBtn.click();
+    }
+
+    // Verify signaling and live peer connection + local & remote media in both contexts
+    await expect(pp.getByText(/connected · video \+ audio live|connected · peer connected/i)).toBeVisible({ timeout: 25000 });
+    await expect(dp.getByText(/connected · video \+ audio live|connected · peer connected/i)).toBeVisible({ timeout: 25000 });
+    await expect(pp.locator('video')).toHaveCount(2, { timeout: 15000 });
+    await expect(dp.locator('video')).toHaveCount(2, { timeout: 15000 });
+    await expect(pp.locator('video').nth(0)).toHaveJSProperty('readyState', 4, { timeout: 15000 });
+    await expect(pp.locator('video').nth(1)).toHaveJSProperty('readyState', 4, { timeout: 15000 });
+    await expect(dp.locator('video').nth(0)).toHaveJSProperty('readyState', 4, { timeout: 15000 });
+    await expect(dp.locator('video').nth(1)).toHaveJSProperty('readyState', 4, { timeout: 15000 });
+
+    // Verify reconnect recovery handling via offline -> online transition
+    await pp.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(pp.getByText(/reconnecting/i)).toBeVisible({ timeout: 5000 });
+    await pp.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(pp.getByText(/connected · video \+ audio live|connected · peer connected/i)).toBeVisible({ timeout: 20000 });
+
+    // Verify consultation end and cleanup
+    await dp.getByRole('button', { name: /end consultation/i }).click();
+    await expect(pp.getByText(/consultation session ended|consultation ended/i)).toBeVisible({ timeout: 15000 });
+    await expect(pp.locator('video')).toHaveCount(0, { timeout: 10000 });
+
+    await pctx.close();
+    await dctx.close();
   });
 
   test('08 consultation completion', async ({ page }) => {
     if (!hasPatient || !process.env.E2E_CONSULTATION_ID) blocked(test, 'patient credentials or consultation data missing');
-    await login(page, patient); await page.goto('/appointments');
+    await login(page, patient);
+    await page.goto('/appointments');
     await expect(page.getByRole('main')).toBeVisible();
   });
 

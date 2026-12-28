@@ -17,6 +17,7 @@ export function getWorkspacePathForRole(role) {
       return "/support";
     case "secops":
     case "security_ops":
+    case "security_operations":
       return "/secops";
     case "refund_supervisor":
     case "supervisor":
@@ -65,7 +66,7 @@ export function isAuthorizedRouteForRole(role, pathname) {
     return path.startsWith("/support");
   }
 
-  if (r === "secops" || r === "security_ops") {
+  if (r === "secops" || r === "security_ops" || r === "security_operations") {
     return path.startsWith("/secops");
   }
 

@@ -338,6 +338,7 @@ function AppContent() {
     if (
       patient?.role === "secops" ||
       patient?.role === "security_ops" ||
+      patient?.role === "security_operations" ||
       routedTab === "secops"
     ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;

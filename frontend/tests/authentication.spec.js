@@ -52,16 +52,48 @@ test.describe('Kaizentrix patient authentication', () => {
   });
 
   test('OTP verification uses only an approved development code', async ({ page }) => {
-    if (!process.env.E2E_REGISTRATION_EMAIL || !process.env.E2E_OTP) {
-      blocked(test, 'approved E2E registration email and OTP are not configured');
+    if (!Object.values(registration).every(Boolean) || !process.env.E2E_OTP) {
+      blocked(test, 'approved E2E registration data and OTP are not configured');
     }
+    const apiBase = process.env.E2E_API_BASE_URL || 'http://127.0.0.1:8000';
     await page.goto('/register');
+    await page.locator('input[name="full_name"]').fill(registration.full_name);
+    await page.locator('input[name="mobile_number"]').fill(registration.mobile_number);
+    await page.locator('input[name="email"]').fill(registration.email);
+    await page.locator('input[name="password"]').fill(registration.password);
+    await page.locator('input[name="confirm_password"]').fill(registration.password);
+    await page.locator('input[name="terms_accepted"]').check();
+    const regPromise = page.waitForResponse((response) => response.url().includes('/auth/register'));
+    await page.getByRole('button', { name: 'Create Account' }).click();
+    expect([200, 201]).toContain((await regPromise).status());
     await expect(page.getByRole('heading', { name: /6-digit security code/i })).toBeVisible();
-    const digits = String(process.env.E2E_OTP).split('');
-    for (let i = 0; i < digits.length; i += 1) await page.locator('input[inputmode="numeric"]').nth(i).fill(digits[i]);
-    const responsePromise = page.waitForResponse((response) => response.url().includes('/auth/verify-email'));
+
+    // 1. Invalid OTP is rejected without verifying the account
+    const invalidOtp = process.env.E2E_OTP === '000000' ? '111111' : '000000';
+    for (let i = 0; i < invalidOtp.length; i += 1) {
+      await page.locator('input[inputmode="numeric"]').nth(i).fill(invalidOtp[i]);
+    }
+    const invalidPromise = page.waitForResponse((response) => response.url().includes('/auth/verify-email'));
     await page.getByRole('button', { name: /verify/i }).click();
-    expect((await responsePromise).status()).toBe(200);
+    expect((await invalidPromise).status()).toBe(400);
+    await expect(page.getByText(/invalid verification code|verification failed/i)).toBeVisible();
+
+    // 2. Valid authorized development OTP verifies and establishes authenticated session
+    const digits = String(process.env.E2E_OTP).split('');
+    for (let i = 0; i < digits.length; i += 1) {
+      await page.locator('input[inputmode="numeric"]').nth(i).fill(digits[i]);
+    }
+    const validPromise = page.waitForResponse((response) => response.url().includes('/auth/verify-email'));
+    await page.getByRole('button', { name: /verify/i }).click();
+    expect((await validPromise).status()).toBe(200);
+    await expect(page).not.toHaveURL(/\/(register|login)$/);
+    await expect(page.getByRole('main')).toBeVisible();
+
+    // 3. Reused OTP cannot be verified a second time
+    const reuseRes = await page.request.post(`${apiBase}/auth/verify-email`, {
+      data: { email: registration.email, code: process.env.E2E_OTP },
+    });
+    expect(reuseRes.status()).toBe(400);
   });
 
   test('authorized login, API status, dashboard, refresh, logout, and protection', async ({ page }) => {

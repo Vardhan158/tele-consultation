@@ -37,6 +37,7 @@ export default function VideoConsultationScreen({ onNavigate }) {
   const timerRef = useRef(null);
   const previewVideoRef = useRef(null);
   const streamRef = useRef(null);
+  const joiningRef = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -67,8 +68,10 @@ export default function VideoConsultationScreen({ onNavigate }) {
       localStorage.getItem("teleconsult_in_call") === "true" &&
       targetAptId &&
       roomState === "IN_CALL" &&
-      !roomAuth
+      !roomAuth &&
+      !joiningRef.current
     ) {
+      joiningRef.current = true;
       consultationApi
         .join(targetAptId)
         .then((auth) => {
@@ -78,9 +81,12 @@ export default function VideoConsultationScreen({ onNavigate }) {
         .catch(() => {
           localStorage.removeItem("teleconsult_in_call");
           setRoomState("READINESS");
+        })
+        .finally(() => {
+          joiningRef.current = false;
         });
     }
-  }, [appointment, appointmentId, roomState, roomAuth]);
+  }, [appointment?.id, appointmentId, roomState, roomAuth]);
 
   useEffect(() => {
     let cancelled = false;

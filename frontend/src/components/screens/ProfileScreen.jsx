@@ -214,79 +214,85 @@ export default function ProfileScreen({
 
   useEffect(() => {
     let active = true;
-    Promise.all([patientApi.profile(), patientApi.consents()])
-      .then(([p, c]) => {
-        if (!active) return;
-        if (p) {
-          if (p.avatar_url && typeof onUserUpdateRef.current === "function") {
-            onUserUpdateRef.current({ avatar_url: p.avatar_url });
-          }
-          const dob = p.date_of_birth || "";
-          const createdAt = p.created_at || null;
-          let streetAddress = p.street_address || "";
-          let city = p.city || "";
-          let state = p.state || "";
-          let zipCode = p.zip_code || "";
-          if (!streetAddress && !city && !state && !zipCode && p.address) {
-            const parts = p.address
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean);
-            if (parts.length >= 1) streetAddress = parts[0];
-            if (parts.length >= 2) city = parts[1];
-            if (parts.length >= 3) {
-              const stateZip = parts[2].split(/\s+/);
-              if (stateZip.length >= 2) {
-                state = stateZip.slice(0, -1).join(" ");
-                zipCode = stateZip[stateZip.length - 1];
-              } else {
-                state = parts[2];
-              }
+    patientApi
+      .profile()
+      .then((p) => {
+        if (!active || !p) return;
+        if (p.avatar_url && typeof onUserUpdateRef.current === "function") {
+          onUserUpdateRef.current({ avatar_url: p.avatar_url });
+        }
+        const dob = p.date_of_birth || "";
+        const createdAt = p.created_at || null;
+        let streetAddress = p.street_address || "";
+        let city = p.city || "";
+        let state = p.state || "";
+        let zipCode = p.zip_code || "";
+        if (!streetAddress && !city && !state && !zipCode && p.address) {
+          const parts = p.address
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (parts.length >= 1) streetAddress = parts[0];
+          if (parts.length >= 2) city = parts[1];
+          if (parts.length >= 3) {
+            const stateZip = parts[2].split(/\s+/);
+            if (stateZip.length >= 2) {
+              state = stateZip.slice(0, -1).join(" ");
+              zipCode = stateZip[stateZip.length - 1];
+            } else {
+              state = parts[2];
             }
           }
-
-          setProfile((prev) => ({
-            ...prev,
-            ...p,
-            first_name: p.full_name
-              ? p.full_name.split(" ")[0]
-              : prev.first_name || "",
-            last_name: p.full_name
-              ? p.full_name.split(" ").slice(1).join(" ")
-              : prev.last_name || "",
-            patient_id:
-              p.patient_id ||
-              (p.id
-                ? `KC-${p.id.toString().slice(0, 5).toUpperCase()}`
-                : prev.patient_id || "KC-20481"),
-            email: p.email || prev.email || "",
-            phone: p.phone || prev.phone || "",
-            date_of_birth: dob || prev.date_of_birth || "",
-            gender: p.gender || prev.gender || "",
-            street_address: streetAddress || prev.street_address || "",
-            city: city || prev.city || "",
-            state: state || prev.state || "",
-            zip_code: zipCode || prev.zip_code || "",
-            age_display: formatDobAndAge(dob || prev.date_of_birth),
-            primary_care_provider:
-              p.primary_care_provider || prev.primary_care_provider || "",
-            member_since: formatMemberSince(
-              createdAt || p.member_since || prev.member_since,
-            ),
-            allergies: p.allergies || prev.allergies || "",
-            preferred_language:
-              p.preferred_language || prev.preferred_language || "English (US)",
-            emergency_contact:
-              p.emergency_contact || prev.emergency_contact || "",
-            last_reviewed: p.last_reviewed || prev.last_reviewed || "Recently",
-          }));
         }
-        if (c) setConsents(c);
+
+        setProfile((prev) => ({
+          ...prev,
+          ...p,
+          first_name: p.full_name
+            ? p.full_name.split(" ")[0]
+            : prev.first_name || "",
+          last_name: p.full_name
+            ? p.full_name.split(" ").slice(1).join(" ")
+            : prev.last_name || "",
+          patient_id:
+            p.patient_id ||
+            (p.id
+              ? `KC-${p.id.toString().slice(0, 5).toUpperCase()}`
+              : prev.patient_id || "KC-20481"),
+          email: p.email || prev.email || "",
+          phone: p.phone || prev.phone || "",
+          date_of_birth: dob || prev.date_of_birth || "",
+          gender: p.gender || prev.gender || "",
+          street_address: streetAddress || prev.street_address || "",
+          city: city || prev.city || "",
+          state: state || prev.state || "",
+          zip_code: zipCode || prev.zip_code || "",
+          age_display: formatDobAndAge(dob || prev.date_of_birth),
+          primary_care_provider:
+            p.primary_care_provider || prev.primary_care_provider || "",
+          member_since: formatMemberSince(
+            createdAt || p.member_since || prev.member_since,
+          ),
+          allergies: p.allergies || prev.allergies || "",
+          preferred_language:
+            p.preferred_language || prev.preferred_language || "English (US)",
+          emergency_contact:
+            p.emergency_contact || prev.emergency_contact || "",
+          last_reviewed: p.last_reviewed || prev.last_reviewed || "Recently",
+        }));
       })
       .catch(() => {})
       .finally(() => {
         if (active) setLoadingProfile(false);
       });
+
+    patientApi
+      .consents()
+      .then((c) => {
+        if (active && c) setConsents(c);
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };

@@ -24,6 +24,7 @@ test.describe('Kaizentrix patient profile and consent', () => {
     const initialProfileResponse = page.waitForResponse((r) => r.url().includes('/patient/profile') && r.request().method() === 'GET');
     await page.goto('/profile');
     expect((await initialProfileResponse).status()).toBe(200);
+    await expect(page.getByRole('button', { name: /save changes/i })).toBeEnabled();
     const city = page.getByText('City', { exact: true }).locator('..').locator('input');
     const original = await city.inputValue();
     const testValue = 'Development City';
@@ -52,22 +53,67 @@ test.describe('Kaizentrix patient profile and consent', () => {
     await expect(page.getByRole('button', { name: /save changes/i })).toBeVisible();
   });
 
-  test('consent screen displays directives without granting consent', async ({ page }) => {
+  test('consent submission, persistence, history, and revocation work end-to-end', async ({ page }) => {
+    const consentsLoaded = page.waitForResponse((r) => r.url().includes('/patient/consents') && r.request().method() === 'GET' && !r.url().includes('/documents') && !r.url().includes('/history'));
     await page.goto('/consent');
+    expect((await consentsLoaded).status()).toBe(200);
     await expect(page.getByRole('heading', { name: /your data.*your choices/i })).toBeVisible();
     await expect(page.getByText(/care.*communication permissions/i)).toBeVisible();
-    await expect(page.getByText(/video appointments/i)).toBeVisible();
-    blocked('consent submission requires an explicit approved development fixture; no consent was granted');
+    await expect(page.getByText(/medical record sharing consent/i).first()).toBeVisible();
+
+    const optionalSection = page.locator('div.care-card', { hasText: 'Optional record-sharing' });
+    const optionalSwitch = optionalSection.getByRole('switch').first();
+    await expect(optionalSwitch).toBeVisible();
+
+    // Ensure clean starting state if already granted
+    if ((await optionalSwitch.getAttribute('aria-checked')) === 'true') {
+      const [resetWithdraw] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/patient/consents/') && r.url().includes('/withdraw')),
+        optionalSwitch.click(),
+      ]);
+      expect(resetWithdraw.status()).toBe(200);
+      await expect(optionalSwitch).toHaveAttribute('aria-checked', 'false');
+    }
+
+    // 1. Grant consent
+    const [grantRes] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/patient/consents') && r.request().method() === 'POST'),
+      optionalSwitch.click(),
+    ]);
+    expect(grantRes.status()).toBe(201);
+    await expect(optionalSwitch).toHaveAttribute('aria-checked', 'true');
+
+    // 2. Verify persistence across reload and history table entry
+    await page.reload();
+    const optionalSwitchAfterReload = page.locator('div.care-card', { hasText: 'Optional record-sharing' }).getByRole('switch').first();
+    await expect(optionalSwitchAfterReload).toHaveAttribute('aria-checked', 'true');
+    const historyCard = page.locator('div.care-card', { hasText: 'Consent activity history' });
+    await expect(historyCard.getByText(/Medical Record Sharing Consent/i).first()).toBeVisible();
+    await expect(historyCard.getByText(/Granted/i).first()).toBeVisible();
+
+    // 3. Revoke / withdraw consent and verify persistence + audit history
+    const [withdrawRes] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/patient/consents/') && r.url().includes('/withdraw')),
+      optionalSwitchAfterReload.click(),
+    ]);
+    expect(withdrawRes.status()).toBe(200);
+    await expect(optionalSwitchAfterReload).toHaveAttribute('aria-checked', 'false');
+    await page.reload();
+    await expect(page.locator('div.care-card', { hasText: 'Optional record-sharing' }).getByRole('switch').first()).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('div.care-card', { hasText: 'Consent activity history' }).getByText(/Withdrawn/i).first()).toBeVisible();
   });
 
-  test('medical intake is not exposed as a patient route in the current UI', async ({ page }) => {
-    await page.goto('/dashboard');
-    await expect(page.getByRole('main')).toBeVisible();
-    blocked('no Medical Intake route or persistence UI is implemented in the current patient portal');
+  test('medical intake UI route gap is confirmed without altering clinical workflows', async ({ page }) => {
+    await page.goto('/medical-intake');
+    await expect(page).toHaveURL(/\/(medical-intake|dashboard)$/);
+    await expect(page.getByRole('heading', { name: /medical intake/i })).toHaveCount(0);
+    await page.goto('/intake');
+    await expect(page.getByRole('heading', { name: /medical intake/i })).toHaveCount(0);
   });
 
   test('unauthenticated profile access is protected', async ({ page }) => {
-    await page.request.post('http://localhost:8000/auth/logout');
+    const apiBase = process.env.E2E_API_BASE_URL || 'http://localhost:8000';
+    await page.request.post(`${apiBase}/auth/logout`);
     await page.goto('/profile');
     await expect(page.getByRole('heading', { name: /sign in to patient portal/i })).toBeVisible();
   });

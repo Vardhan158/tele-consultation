@@ -48,6 +48,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
   const peerRef = useRef(null);
   const socketRef = useRef(null);
   const pendingIceRef = useRef([]);
+  const onEndedRef = useRef(onEnded);
+  useEffect(() => {
+    onEndedRef.current = onEnded;
+  }, [onEnded]);
 
   useImperativeHandle(ref, () => ({
     emitPrescriptionPublished: (result, payloadContent) => {
@@ -662,6 +666,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
         };
         socket.on("connect", () => {
           diagnostic("socket-connected", { socketId: socket.id });
+          setError("");
           socket.emit("join_room", { appointmentId, role }, (ack) =>
             diagnostic("room-join-ack", ack || { acknowledged: true }),
           );
@@ -678,6 +683,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
             } else {
               socket.emit("request_ice_restart");
             }
+          } else if (
+            active &&
+            peerRef.current &&
+            (peerRef.current.connectionState === "connected" ||
+              peerRef.current.iceConnectionState === "connected" ||
+              peerRef.current.iceConnectionState === "completed")
+          ) {
+            setStatus("in_progress");
           } else if (active && statusRef.current !== "in_progress") {
             setStatus("waiting");
           }
@@ -729,7 +742,27 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
         });
         socket.on("status", ({ status: next }) => {
           diagnostic("server-status", { status: next });
-          if (active && ["waiting", "connecting", "completed"].includes(next))
+          if (next === "completed") {
+            if (active) {
+              streamRef.current?.getTracks().forEach((track) => track.stop());
+              peerRef.current?.close();
+              streamRef.current = null;
+              peerRef.current = null;
+              remoteStreamRef.current = null;
+              setHasStream(false);
+              setRemoteMedia({ audio: false, video: false });
+              setStatus("completed");
+              onEndedRef.current?.();
+            }
+            return;
+          }
+          if (
+            active &&
+            peer.connectionState !== "connected" &&
+            peer.iceConnectionState !== "connected" &&
+            peer.iceConnectionState !== "completed" &&
+            ["waiting", "connecting"].includes(next)
+          )
             setStatus(next);
           if (
             active &&
@@ -772,6 +805,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
               signalingState: peer.signalingState,
             });
             socket.emit("answer", { answer, sdp: answer });
+            if (
+              active &&
+              (peer.connectionState === "connected" ||
+                peer.iceConnectionState === "connected" ||
+                peer.iceConnectionState === "completed")
+            ) {
+              setStatus("in_progress");
+            }
           } catch (err) {
             diagnostic("offer-handling-error", err.message);
           }
@@ -789,6 +830,14 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
                 new RTCSessionDescription(answer),
               );
               await flushIce();
+              if (
+                active &&
+                (peer.connectionState === "connected" ||
+                  peer.iceConnectionState === "connected" ||
+                  peer.iceConnectionState === "completed")
+              ) {
+                setStatus("in_progress");
+              }
             }
           } catch (err) {
             diagnostic("answer-handling-error", err.message);
@@ -1151,7 +1200,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
 
           {/* Picture-in-Picture Local Self Camera (Bottom Right) */}
           <div className="absolute bottom-4 right-4 z-20 rounded-xl overflow-hidden shadow-2xl border-2 border-white w-32 sm:w-44 aspect-16/10 bg-[#162623]">
-            {!cameraOff ? (
+            {!cameraOff && status !== "completed" && status !== "ended" ? (
               <video
                 ref={localVideo}
                 autoPlay
