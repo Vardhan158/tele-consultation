@@ -34,8 +34,6 @@ export default function RefundApprovalDashboard({ user, onLogout }) {
         "platform_admin",
         "admin",
         "finance",
-        "refund_supervisor",
-        "supervisor",
       ].includes(userRole);
       const [response, resCases] = await Promise.all([
         adminApi.refundRequests(),
