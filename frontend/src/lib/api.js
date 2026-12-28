@@ -24,6 +24,7 @@ export function resolveAvatarUrl(rawUrl) {
 }
 
 const inFlightGetRequests = new Map();
+const inFlightConsultationJoins = new Map();
 const staticApiCache = new Map();
 let cacheEpoch = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
@@ -32,7 +33,26 @@ const TRANSIENT_RETRY_STATUSES = new Set([502, 503, 504]);
 export function clearClientApiCache() {
   cacheEpoch += 1;
   inFlightGetRequests.clear();
+  inFlightConsultationJoins.clear();
   staticApiCache.clear();
+}
+
+function dedupeConsultationJoin(key, fetcher) {
+  if (inFlightConsultationJoins.has(key)) {
+    return inFlightConsultationJoins.get(key);
+  }
+  const startEpoch = cacheEpoch;
+  const promise = Promise.resolve()
+    .then(fetcher)
+    .finally(() => {
+      if (inFlightConsultationJoins.get(key) === promise) {
+        inFlightConsultationJoins.delete(key);
+      }
+    });
+  if (startEpoch === cacheEpoch) {
+    inFlightConsultationJoins.set(key, promise);
+  }
+  return promise;
 }
 
 export function invalidateClientCachePrefix(prefix) {
@@ -492,9 +512,11 @@ export const doctorApi = {
       },
     ),
   joinConsultation: (appointmentId) =>
-    apiRequest(`/doctor/consultations/${appointmentId}/join`, {
-      method: "POST",
-    }),
+    dedupeConsultationJoin(`doctor:${appointmentId}`, () =>
+      apiRequest(`/doctor/consultations/${appointmentId}/join`, {
+        method: "POST",
+      }),
+    ),
   amendments: (noteId) => apiRequest(`/doctor/notes/${noteId}/amendments`),
   amendNote: (noteId, content_reference, reason = "") =>
     apiRequest(`/doctor/notes/${noteId}/amend`, {
@@ -717,7 +739,9 @@ export const adminNotificationApi = {
 export const consultationApi = {
   config: () => apiRequest("/patient/consultations/config"),
   join: (id) =>
-    apiRequest(`/patient/consultations/${id}/join`, { method: "POST" }),
+    dedupeConsultationJoin(`patient:${id}`, () =>
+      apiRequest(`/patient/consultations/${id}/join`, { method: "POST" }),
+    ),
   status: (id) => apiRequest(`/patient/consultations/${id}/status`),
   connected: (id) =>
     apiRequest(`/patient/consultations/${id}/connected`, { method: "POST" }),

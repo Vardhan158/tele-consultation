@@ -56,11 +56,6 @@ const roleNavigation = {
       label: "Support staff",
       icon: "support_agent",
     },
-    {
-      id: "clinic-secops",
-      label: "Security & Operations",
-      icon: "shield_person",
-    },
     { id: "clinic-settings", label: "Clinic settings", icon: "settings" },
     { id: "clinic-support", label: "Help & support", icon: "headset_mic" },
   ],
@@ -90,11 +85,6 @@ const roleNavigation = {
       id: "clinic-support-staff",
       label: "Support staff",
       icon: "support_agent",
-    },
-    {
-      id: "clinic-secops",
-      label: "Security & Operations",
-      icon: "shield_person",
     },
     { id: "clinic-settings", label: "Platform & Refund Settings", icon: "settings" },
     { id: "clinic-support", label: "Help & support", icon: "headset_mic" },
@@ -153,13 +143,17 @@ export default function Sidebar({
 }) {
   const userRole = String(patient?.role || "").toLowerCase();
   const role =
-    userRole === "doctor" || userRole === "support" || userRole === "secops"
-      ? userRole
-      : userRole === "platform_admin"
-        ? "platform_admin"
-        : userRole === "clinic_admin" || userRole === "admin"
-          ? "clinic_admin"
-          : "patient";
+    userRole === "doctor" || userRole === "support" || userRole === "support_supervisor"
+      ? userRole === "support_supervisor"
+        ? "support"
+        : userRole
+      : userRole === "secops" || userRole === "security_ops" || userRole === "security_operations"
+        ? "secops"
+        : userRole === "platform_admin"
+          ? "platform_admin"
+          : userRole === "clinic_admin" || userRole === "admin"
+            ? "clinic_admin"
+            : "patient";
   const isDoctor = role === "doctor";
   const isPlatformAdmin = role === "platform_admin";
   const isAdmin = role === "clinic_admin" || role === "platform_admin";
@@ -178,9 +172,11 @@ export default function Sidebar({
             onSelectTab(
               isAdmin
                 ? "clinic-overview"
-                : isDoctor
-                  ? "doctor-dashboard"
-                  : "dashboard",
+                : role === "secops"
+                  ? "secops"
+                  : isDoctor
+                    ? "doctor-dashboard"
+                    : "dashboard",
             )
           }
         >
@@ -216,9 +212,11 @@ export default function Sidebar({
                 ? "Platform Admin"
                 : isAdmin
                   ? "Clinic Admin"
-                  : isDoctor
-                    ? "Doctor Portal"
-                    : "Patient Portal"}
+                  : role === "secops"
+                    ? "SecOps Portal"
+                    : isDoctor
+                      ? "Doctor Portal"
+                      : "Patient Portal"}
             </span>
           </div>
         </div>
@@ -276,7 +274,7 @@ export default function Sidebar({
       <div className="my-4 border-t border-white/15" />
 
       {/* Secondary Navigation */}
-      {!isAdmin && (
+      {!isAdmin && role !== "secops" && (
         <nav aria-label="Account navigation" className="space-y-1">
           {secondaryNavItems
             .filter((item) => !(isDoctor && item.id === "settings"))
@@ -318,7 +316,7 @@ export default function Sidebar({
       )}
 
       {/* Bottom Support section */}
-      {!isDoctor && !isAdmin && (
+      {!isDoctor && !isAdmin && role !== "secops" && (
         <div className="mt-6 p-4 rounded-2xl bg-white/10 border border-white/15 space-y-2">
           <div className="w-8 h-8 rounded-lg bg-[#F0F5F7] flex items-center justify-center text-[#185A4D] shadow-2xs">
             <span className="material-symbols-outlined !text-[#185A4D] text-lg">

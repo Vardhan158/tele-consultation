@@ -2,12 +2,12 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
 import { getWorkspacePathForRole, isAuthorizedRouteForRole } from "./lib/roleRouting";
-import MobileConsultationRoom from "./components/consultation/MobileConsultationRoom";
-import Layout from "./components/layout/Layout";
-import AuthScreen from "./components/auth/AuthScreen";
-import ForcePasswordChangeScreen from "./components/auth/ForcePasswordChangeScreen";
+import LandingScreen from "./components/public/LandingScreen";
 
-const LandingScreen = lazy(() => import("./components/public/LandingScreen"));
+const MobileConsultationRoom = lazy(() => import("./components/consultation/MobileConsultationRoom"));
+const Layout = lazy(() => import("./components/layout/Layout"));
+const AuthScreen = lazy(() => import("./components/auth/AuthScreen"));
+const ForcePasswordChangeScreen = lazy(() => import("./components/auth/ForcePasswordChangeScreen"));
 const AboutUsScreen = lazy(() => import("./components/public/AboutUsScreen"));
 const FaqsScreen = lazy(() => import("./components/public/FaqsScreen"));
 const ServicesScreen = lazy(() => import("./components/public/ServicesScreen"));
@@ -80,7 +80,6 @@ const PATH_TO_TAB = {
   "/clinic/reports": "clinic-reports",
   "/clinic/audit": "clinic-audit",
   "/clinic/support-staff": "clinic-support-staff",
-  "/clinic/secops": "clinic-secops",
   "/clinic/support": "clinic-support",
   "/clinic/settings": "clinic-settings",
   "/clinic/approvals": "clinic-doctors",
@@ -107,11 +106,28 @@ function entryModeFromLocation() {
   return PUBLIC_PATHS[window.location.pathname] || "landing";
 }
 
+function AppLoadingFallback() {
+  return (
+    <div className="flex h-screen items-center justify-center bg-[#F0F5F7]">
+      <div className="flex flex-col items-center space-y-4">
+        <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#295255] border-t-transparent" />
+        <p className="text-sm font-medium text-[#577877]">Loading Kaizen Care...</p>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const { pathname } = useLocation();
-  if (pathname === "/mobile-consultation") return <MobileConsultationRoom />;
+  if (pathname === "/mobile-consultation") {
+    return (
+      <Suspense fallback={<AppLoadingFallback />}>
+        <MobileConsultationRoom />
+      </Suspense>
+    );
+  }
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={pathname === "/" ? null : <AppLoadingFallback />}>
       <AppContent />
     </Suspense>
   );
@@ -193,15 +209,8 @@ function AppContent() {
     };
   }, [authenticated, patient?.role, location.pathname, navigate, refreshUser]);
 
-  if (checkingAuth) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-[#F0F5F7]">
-        <div className="flex flex-col items-center space-y-4">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#295255] border-t-transparent" />
-          <p className="text-sm font-medium text-[#577877]">Loading Kaizen Care...</p>
-        </div>
-      </div>
-    );
+  if (checkingAuth && location.pathname !== "/") {
+    return <AppLoadingFallback />;
   }
 
   const navigateEntry = (mode) => {
@@ -334,12 +343,48 @@ function AppContent() {
     );
   }
 
+  const KNOWN_INTERACTIVE_ROLES = new Set([
+    "patient",
+    "doctor",
+    "clinic_admin",
+    "admin",
+    "platform_admin",
+    "support",
+    "support_supervisor",
+    "refund_supervisor",
+    "supervisor",
+    "finance",
+    "secops",
+    "security_ops",
+    "security_operations",
+  ]);
+  if (!KNOWN_INTERACTIVE_ROLES.has(String(patient?.role || "").toLowerCase())) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F0F5F7] p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[#577877]/20 p-6 shadow-sm space-y-4 text-center">
+          <h1 className="text-lg font-bold text-[#162623]">
+            Workspace Unavailable
+          </h1>
+          <p className="text-sm text-[#577877]">
+            Your account role (<code className="font-mono">{patient?.role || "unknown"}</code>) has limited scoped access and no interactive workspace enabled.
+          </p>
+          <button
+            type="button"
+            onClick={signOut}
+            className="px-4 py-2 rounded-xl bg-[#185A4D] text-white text-xs font-semibold cursor-pointer hover:bg-[#144c41]"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const renderScreen = () => {
     if (
       patient?.role === "secops" ||
       patient?.role === "security_ops" ||
-      patient?.role === "security_operations" ||
-      routedTab === "secops"
+      patient?.role === "security_operations"
     ) {
       return <SecOpsDashboardScreen user={patient} onLogout={signOut} />;
     }

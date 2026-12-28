@@ -105,6 +105,13 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
   const remoteStreamRef = useRef(null);
   const statusRef = useRef(status);
   const onPrescriptionPublishedRef = useRef(onPrescriptionPublished);
+  const authorizationRef = useRef(authorization);
+  authorizationRef.current = authorization;
+  const authTokenKey =
+    authorization?.mobile_room_token ||
+    authorization?.token ||
+    authorization?.session_id ||
+    "";
 
   useEffect(() => {
     statusRef.current = status;
@@ -339,15 +346,21 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
         streamRef.current?.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         setHasStream(false);
+        const currentAuth = authorizationRef.current;
         const room =
-          authorization ||
+          currentAuth ||
           (await (role === "doctor"
             ? doctorApi.joinConsultation(appointmentId)
             : consultationApi.join(appointmentId)));
-        if (!active) return;
+        if (!active) {
+          return;
+        }
         const ice = room.mobile_room_token ? room : await consultationApi
           .config()
           .catch(() => ({ ice_servers: fallbackIceServers }));
+        if (!active) {
+          return;
+        }
         let stream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
@@ -878,7 +891,10 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
           setError(err.message || "Unable to access the consultation.");
           setStatus("error");
         }
-        startingRef.current = false;
+      } finally {
+        if (active) {
+          startingRef.current = false;
+        }
       }
     };
     startRef.current = start;
@@ -911,7 +927,7 @@ const WebRtcConsultation = forwardRef(function WebRtcConsultation(
       startingRef.current = false;
       startRef.current = null;
     };
-  }, [appointmentId, authorization, role]);
+  }, [appointmentId, authTokenKey, role]);
 
   const toggleTrack = (kind) => {
     const track = streamRef.current

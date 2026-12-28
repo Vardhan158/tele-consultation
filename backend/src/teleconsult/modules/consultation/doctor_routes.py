@@ -95,12 +95,61 @@ async def doctor_join_consultation(appointment_id: str, principal: Principal = D
         raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail="Payment is required before joining the consultation room.")
 
     now = datetime.now(UTC)
+    now_iso = now.isoformat()
+    expires_at = (now + timedelta(minutes=15)).isoformat()
     raw_token = secrets.token_urlsafe(48)
+    new_token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+
     video = await db["video_sessions"].find_one({"tenant_id": principal.tenant_id, "appointment_id": appointment_id})
     if not video:
-        video = {"id": f"vses-{secrets.token_hex(6)}", "tenant_id": principal.tenant_id, "appointment_id": appointment_id, "patient_id": appointment.get("patient_id"), "room_id": f"teleconsult-{appointment_id}", "provider": "webrtc", "status": "waiting", "created_at": now.isoformat()}
-        await db["video_sessions"].insert_one(dict(video))
-    await db["video_sessions"].update_one({"id": video["id"]}, {"$set": {"doctor_token_hash": hashlib.sha256(raw_token.encode()).hexdigest(), "token_expires_at": (now + timedelta(minutes=15)).isoformat(), "status": video.get("status", "waiting")}})
+        video = {
+            "id": f"vses-{secrets.token_hex(6)}",
+            "tenant_id": principal.tenant_id,
+            "appointment_id": appointment_id,
+            "patient_id": appointment.get("patient_id"),
+            "room_id": f"teleconsult-{appointment_id}",
+            "provider": "webrtc",
+            "status": "waiting",
+            "doctor_token_hash": new_token_hash,
+            "doctor_token_expires_at": expires_at,
+            "token_expires_at": expires_at,
+            "created_at": now_iso,
+        }
+        try:
+            await db["video_sessions"].insert_one(dict(video))
+        except DuplicateKeyError:
+            video = await db["video_sessions"].find_one({"tenant_id": principal.tenant_id, "appointment_id": appointment_id})
+            if not video:
+                raise
+
+    if str(video.get("status") or "").lower() in {"completed", "ended", "cancelled"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Consultation session has already ended.")
+
+    update_fields: dict[str, Any] = {
+        "doctor_token_hash": new_token_hash,
+        "doctor_token_expires_at": expires_at,
+        "token_expires_at": expires_at,
+        "status": video.get("status", "waiting"),
+    }
+    prev_hash = video.get("doctor_token_hash")
+    if prev_hash and prev_hash != new_token_hash:
+        prev_grace = min(now + timedelta(minutes=15), now + timedelta(seconds=60)).isoformat()
+        raw_prev_exp = video.get("doctor_token_expires_at") or video.get("token_expires_at")
+        if raw_prev_exp:
+            try:
+                parsed_prev = datetime.fromisoformat(str(raw_prev_exp).replace("Z", "+00:00"))
+                if parsed_prev.tzinfo is None:
+                    parsed_prev = parsed_prev.replace(tzinfo=UTC)
+                if parsed_prev > now:
+                    update_fields["doctor_prev_token_hash"] = prev_hash
+                    update_fields["doctor_prev_token_expires_at"] = min(parsed_prev, now + timedelta(seconds=60)).isoformat()
+            except ValueError:
+                pass
+        else:
+            update_fields["doctor_prev_token_hash"] = prev_hash
+            update_fields["doctor_prev_token_expires_at"] = prev_grace
+
+    await db["video_sessions"].update_one({"id": video["id"], "tenant_id": principal.tenant_id}, {"$set": update_fields})
     from teleconsult.services.missed_consultation import record_attendance_event
     await record_attendance_event(
         db,

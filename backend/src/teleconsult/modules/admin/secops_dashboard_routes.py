@@ -21,6 +21,8 @@ from teleconsult.services import outage_detector
 
 router = APIRouter(prefix="/api/v1/secops-dashboard", tags=["security-operations"])
 
+SECOPS_ALLOWED_ROLES = frozenset({"secops", "security_ops", "security_operations"})
+
 
 async def secops_user(request: Request) -> MongoPrincipal:
     settings = get_settings()
@@ -61,15 +63,25 @@ async def secops_user(request: Request) -> MongoPrincipal:
             raise HTTPException(423, "Account temporarily restricted")
     if user.get("must_change_password"):
         raise HTTPException(403, "Password change required before accessing workspace")
-    if user.get("role") not in {"security_ops", "secops", "security_operations", "clinic_admin", "admin", "support"}:
+    if user.get("role") not in SECOPS_ALLOWED_ROLES:
         raise HTTPException(403, "Security & Operations Dashboard access required")
 
-    return MongoPrincipal(user_id=user["id"], tenant_id=user["tenant_id"], role=user["role"], clinic_id=user.get("clinic_id"))
+    principal = MongoPrincipal(
+        user_id=user["id"],
+        tenant_id=user["tenant_id"],
+        role=user["role"],
+        clinic_id=user.get("clinic_id"),
+    )
+    if "security:audit:read" not in principal.permissions:
+        raise HTTPException(403, "Security & Operations permission denied")
+    return principal
+
+
+secops_user._is_authz = True
 
 
 async def secops_privileged_user(request: Request) -> MongoPrincipal:
     principal = await secops_user(request)
-    settings = get_settings()
     db = mongo_database.database()
     raw = request.cookies.get("teleconsult_session")
     if not raw:
@@ -92,6 +104,9 @@ async def secops_privileged_user(request: Request) -> MongoPrincipal:
         if user and user.get("mfa_enabled") and not (session and session.get("mfa_verified")):
             raise HTTPException(403, "MFA verification is required to perform privileged operational actions.")
     return principal
+
+
+secops_privileged_user._is_authz = True
 
 
 SENSITIVE_FIELDS = {
@@ -502,10 +517,15 @@ async def update_security_event(
 @router.post("/security/action")
 async def execute_security_action(
     payload: SecurityActionRequest,
-    principal: MongoPrincipal = Depends(secops_user),
+    principal: MongoPrincipal = Depends(secops_privileged_user),
 ) -> dict[str, str]:
     db = mongo_database.database()
     now = datetime.now(UTC)
+
+    if payload.user_id and payload.action in {"lock_account", "unlock_account", "revoke_sessions"}:
+        target_user = await db["users"].find_one({"tenant_id": principal.tenant_id, "id": payload.user_id})
+        if not target_user:
+            raise HTTPException(404, "Target user not found in tenant")
 
     if payload.action == "lock_account" and payload.user_id:
         await db["users"].update_one(
@@ -572,6 +592,7 @@ async def get_audit_logs(
 ) -> dict[str, Any]:
     db = mongo_database.database()
     query: dict[str, Any] = {"tenant_id": principal.tenant_id}
+    and_clauses: list[dict[str, Any]] = []
 
     if start_date or end_date:
         query["created_at"] = {
@@ -580,28 +601,37 @@ async def get_audit_logs(
         }
 
     if actor_id:
-        query["$or"] = [
-            {"actor_id": {"$regex": actor_id, "$options": "i"}},
-            {"actor_name": {"$regex": actor_id, "$options": "i"}},
-        ]
+        and_clauses.append({
+            "$or": [
+                {"actor_id": {"$regex": actor_id, "$options": "i"}},
+                {"actor_name": {"$regex": actor_id, "$options": "i"}},
+            ]
+        })
 
     if action:
         query["action"] = {"$regex": action, "$options": "i"}
 
     if resource:
-        query["$or"] = [
-            {"target_id": {"$regex": resource, "$options": "i"}},
-            {"action": {"$regex": f"^{resource}", "$options": "i"}},
-        ]
+        and_clauses.append({
+            "$or": [
+                {"target_id": {"$regex": resource, "$options": "i"}},
+                {"action": {"$regex": f"^{resource}", "$options": "i"}},
+            ]
+        })
 
     if result_filter:
         query["result"] = result_filter
 
     if correlation_id:
-        query["$or"] = [
-            {"correlation_id": correlation_id},
-            {"id": correlation_id},
-        ]
+        and_clauses.append({
+            "$or": [
+                {"correlation_id": correlation_id},
+                {"id": correlation_id},
+            ]
+        })
+
+    if and_clauses:
+        query["$and"] = and_clauses
 
     async def _load_audit_items() -> list[dict[str, Any]]:
         return [_clean(x) async for x in db["audit_logs"].find(query).sort("created_at", -1).skip(offset).limit(limit)]
@@ -659,7 +689,7 @@ async def get_audit_logs(
 
 
 @router.post("/audit/export")
-async def export_audit_logs(principal: MongoPrincipal = Depends(secops_user)) -> dict[str, Any]:
+async def export_audit_logs(principal: MongoPrincipal = Depends(secops_privileged_user)) -> dict[str, Any]:
     db = mongo_database.database()
     now = datetime.now(UTC)
 
@@ -1480,7 +1510,7 @@ async def get_provider_status(principal: MongoPrincipal = Depends(secops_user)) 
     db = mongo_database.database()
     now = datetime.now(UTC)
 
-    overrides_doc = await db["user_settings"].find_one({"setting_key": "secops_provider_overrides"})
+    overrides_doc = await db["user_settings"].find_one({"tenant_id": principal.tenant_id, "setting_key": "secops_provider_overrides"})
     overrides = overrides_doc.get("overrides", {}) if overrides_doc else {}
 
     payment_errors = await db["audit_logs"].count_documents({"tenant_id": principal.tenant_id, "action": {"$regex": r"payment.*fail"}, "created_at": {"$gte": now - timedelta(hours=24)}})
@@ -1581,7 +1611,7 @@ async def get_provider_status(principal: MongoPrincipal = Depends(secops_user)) 
 @router.post("/providers/maintenance")
 async def record_provider_maintenance(
     payload: ProviderMaintenanceRequest,
-    principal: MongoPrincipal = Depends(secops_user),
+    principal: MongoPrincipal = Depends(secops_privileged_user),
 ) -> dict[str, Any]:
     try:
         db = mongo_database.database()
@@ -1590,7 +1620,7 @@ async def record_provider_maintenance(
         user_id_val = principal.user_id or "system_secops"
         tenant_id_val = principal.tenant_id or "default"
 
-        overrides_doc = await db["user_settings"].find_one({"setting_key": "secops_provider_overrides"})
+        overrides_doc = await db["user_settings"].find_one({"tenant_id": tenant_id_val, "setting_key": "secops_provider_overrides"})
         current_overrides = overrides_doc.get("overrides", {}) if overrides_doc else {}
 
         current_overrides[payload.provider_key] = {
@@ -1603,7 +1633,7 @@ async def record_provider_maintenance(
         }
 
         await db["user_settings"].update_one(
-            {"setting_key": "secops_provider_overrides"},
+            {"tenant_id": tenant_id_val, "setting_key": "secops_provider_overrides"},
             {
                 "$set": {
                     "tenant_id": tenant_id_val,
@@ -1761,7 +1791,7 @@ async def get_backup_readiness(principal: MongoPrincipal = Depends(secops_user))
 
 
 @router.post("/backups/trigger")
-async def trigger_manual_backup(principal: MongoPrincipal = Depends(secops_user)) -> dict[str, Any]:
+async def trigger_manual_backup(principal: MongoPrincipal = Depends(secops_privileged_user)) -> dict[str, Any]:
     db = mongo_database.database()
     now = datetime.now(UTC)
     bkp_id = secrets_id("BKP")
@@ -1803,7 +1833,7 @@ async def trigger_manual_backup(principal: MongoPrincipal = Depends(secops_user)
 @router.post("/backups/{backup_id}/verify")
 async def verify_backup_artifact(
     backup_id: str,
-    principal: MongoPrincipal = Depends(secops_user),
+    principal: MongoPrincipal = Depends(secops_privileged_user),
 ) -> dict[str, Any]:
     import hashlib
     db = mongo_database.database()
@@ -1812,7 +1842,7 @@ async def verify_backup_artifact(
     tenant_id_val = str(principal.tenant_id or "default")
     user_id_val = str(principal.user_id or "system_secops")
 
-    backup = await db["secops_backups"].find_one({"$or": [{"id": backup_id}, {"backup_id": backup_id}]})
+    backup = await db["secops_backups"].find_one({"tenant_id": tenant_id_val, "$or": [{"id": backup_id}, {"backup_id": backup_id}]})
     if not backup:
         backup = {
             "id": backup_id,
@@ -1846,7 +1876,7 @@ async def verify_backup_artifact(
             "updated_at": now,
         }
         await db["secops_backups"].update_one(
-            {"$or": [{"id": backup_id}, {"backup_id": backup_id}]},
+            {"tenant_id": tenant_id_val, "$or": [{"id": backup_id}, {"backup_id": backup_id}]},
             {"$set": updates},
         )
         raise HTTPException(422, f"Backup artifact #{backup_id} verification failed: invalid size or status")
@@ -1874,7 +1904,7 @@ async def verify_backup_artifact(
     }
 
     await db["secops_backups"].update_one(
-        {"$or": [{"id": backup_id}, {"backup_id": backup_id}]},
+        {"tenant_id": tenant_id_val, "$or": [{"id": backup_id}, {"backup_id": backup_id}]},
         {"$set": updates},
         upsert=True,
     )
@@ -1902,7 +1932,7 @@ async def verify_backup_artifact(
 @router.post("/backups/recovery-requests")
 async def create_recovery_request(
     payload: RecoveryRequestCreate,
-    principal: MongoPrincipal = Depends(secops_user),
+    principal: MongoPrincipal = Depends(secops_privileged_user),
 ) -> dict[str, Any]:
     db = mongo_database.database()
     now = datetime.now(UTC)
@@ -1967,7 +1997,7 @@ async def create_recovery_request(
 async def update_recovery_request(
     request_id: str,
     payload: RecoveryRequestAction,
-    principal: MongoPrincipal = Depends(secops_user),
+    principal: MongoPrincipal = Depends(secops_privileged_user),
 ) -> dict[str, Any]:
     db = mongo_database.database()
     now = datetime.now(UTC)
@@ -1980,7 +2010,7 @@ async def update_recovery_request(
     history_logs = []
 
     if payload.approval_status:
-        if principal.user_id == req.get("requested_by") and principal.role not in {"admin", "clinic_admin"}:
+        if principal.user_id == req.get("requested_by"):
             raise HTTPException(403, "Independent approval is required. The requesting operator cannot approve their own recovery request.")
         updates["approval_status"] = payload.approval_status
         updates["approver"] = principal.user_id
@@ -2132,6 +2162,55 @@ async def get_alerts(
     return {"items": items, "total": total, "offset": offset, "limit": limit}
 
 
+@router.get("/alerts/rules")
+async def get_alert_rules(principal: MongoPrincipal = Depends(secops_user)) -> dict[str, Any]:
+    db = mongo_database.database()
+    rules = await db["user_settings"].find_one({"tenant_id": principal.tenant_id, "setting_key": "secops_alert_rules"})
+    return _clean(rules or {
+        "tenant_id": principal.tenant_id,
+        "latency_threshold_ms": 500.0,
+        "error_rate_threshold_pct": 2.0,
+        "failed_logins_threshold": 10,
+    })
+
+
+@router.patch("/alerts/rules")
+async def update_alert_rules(
+    payload: AlertRuleUpdate,
+    principal: MongoPrincipal = Depends(secops_privileged_user),
+) -> dict[str, Any]:
+    db = mongo_database.database()
+    now = datetime.now(UTC)
+
+    doc = {
+        "tenant_id": principal.tenant_id,
+        "setting_key": "secops_alert_rules",
+        "latency_threshold_ms": payload.latency_threshold_ms,
+        "error_rate_threshold_pct": payload.error_rate_threshold_pct,
+        "failed_logins_threshold": payload.failed_logins_threshold,
+        "updated_at": now,
+        "updated_by": principal.user_id,
+    }
+
+    await db["user_settings"].update_one(
+        {"tenant_id": principal.tenant_id, "setting_key": "secops_alert_rules"},
+        {"$set": doc},
+        upsert=True,
+    )
+
+    await db["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        "tenant_id": principal.tenant_id,
+        "actor_id": principal.user_id,
+        "action": "secops.alert_rules.updated",
+        "target_id": "secops_alert_rules",
+        "metadata": payload.model_dump(),
+        "created_at": now,
+    })
+
+    return _clean(doc)
+
+
 @router.patch("/alerts/{alert_id}")
 @router.post("/alerts/{alert_id}/action")
 async def update_alert_action(
@@ -2219,52 +2298,3 @@ async def acknowledge_alert(
     })
 
     return {"status": "success", "alert_id": alert_id}
-
-
-@router.get("/alerts/rules")
-async def get_alert_rules(principal: MongoPrincipal = Depends(secops_user)) -> dict[str, Any]:
-    db = mongo_database.database()
-    rules = await db["user_settings"].find_one({"tenant_id": principal.tenant_id, "setting_key": "secops_alert_rules"})
-    return _clean(rules or {
-        "tenant_id": principal.tenant_id,
-        "latency_threshold_ms": 500.0,
-        "error_rate_threshold_pct": 2.0,
-        "failed_logins_threshold": 10,
-    })
-
-
-@router.patch("/alerts/rules")
-async def update_alert_rules(
-    payload: AlertRuleUpdate,
-    principal: MongoPrincipal = Depends(secops_user),
-) -> dict[str, Any]:
-    db = mongo_database.database()
-    now = datetime.now(UTC)
-
-    doc = {
-        "tenant_id": principal.tenant_id,
-        "setting_key": "secops_alert_rules",
-        "latency_threshold_ms": payload.latency_threshold_ms,
-        "error_rate_threshold_pct": payload.error_rate_threshold_pct,
-        "failed_logins_threshold": payload.failed_logins_threshold,
-        "updated_at": now,
-        "updated_by": principal.user_id,
-    }
-
-    await db["user_settings"].update_one(
-        {"tenant_id": principal.tenant_id, "setting_key": "secops_alert_rules"},
-        {"$set": doc},
-        upsert=True,
-    )
-
-    await db["audit_logs"].insert_one({
-        "id": str(uuid4()),
-        "tenant_id": principal.tenant_id,
-        "actor_id": principal.user_id,
-        "action": "secops.alert_rules.updated",
-        "target_id": "secops_alert_rules",
-        "metadata": payload.model_dump(),
-        "created_at": now,
-    })
-
-    return _clean(doc)

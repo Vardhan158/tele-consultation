@@ -169,7 +169,9 @@ async def _load_context(environ: dict[str, Any], data: dict[str, Any]) -> tuple[
         "$or": [
             {"token_hash": token_digest},
             {"patient_token_hash": token_digest},
+            {"patient_prev_token_hash": token_digest},
             {"doctor_token_hash": token_digest},
+            {"doctor_prev_token_hash": token_digest},
             {"token": str(token)},
             {"id": str(token)},
         ]
@@ -177,6 +179,9 @@ async def _load_context(environ: dict[str, Any], data: dict[str, Any]) -> tuple[
 
     if not video_session:
         raise ValueError("Consultation token is invalid")
+
+    if str(video_session.get("status") or "").lower() in {"completed", "ended", "cancelled"}:
+        raise ValueError("Consultation session has already ended")
 
     req_apt_id = (data or {}).get("appointmentId") or (data or {}).get("appointment_id")
     appointment_id = str(video_session.get("appointment_id"))
@@ -191,8 +196,48 @@ async def _load_context(environ: dict[str, Any], data: dict[str, Any]) -> tuple[
     })
     if not apt_doc:
         raise ValueError("Appointment not found")
+    if str(apt_doc.get("status") or "").lower() in {"completed", "cancelled", "expired"}:
+        raise ValueError("Consultation session has already ended")
 
-    token_role = "doctor" if video_session.get("doctor_token_hash") == token_digest else "patient"
+    def _parse_token_expiry(raw_exp: Any) -> datetime | None:
+        if raw_exp is None or raw_exp == "":
+            return None
+        if isinstance(raw_exp, str):
+            try:
+                parsed = datetime.fromisoformat(raw_exp.replace("Z", "+00:00"))
+            except ValueError as err:
+                raise ValueError("Consultation token has expired") from err
+        elif isinstance(raw_exp, datetime):
+            parsed = raw_exp
+        else:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed
+
+    if video_session.get("doctor_token_hash") == token_digest:
+        matched_role = "doctor"
+        token_exp = _parse_token_expiry(video_session.get("doctor_token_expires_at") or video_session.get("token_expires_at"))
+    elif video_session.get("doctor_prev_token_hash") == token_digest:
+        matched_role = "doctor"
+        token_exp = _parse_token_expiry(video_session.get("doctor_prev_token_expires_at"))
+        if token_exp is None:
+            raise ValueError("Consultation token has expired")
+    elif video_session.get("patient_token_hash") == token_digest:
+        matched_role = "patient"
+        token_exp = _parse_token_expiry(video_session.get("patient_token_expires_at") or video_session.get("token_expires_at"))
+    elif video_session.get("patient_prev_token_hash") == token_digest:
+        matched_role = "patient"
+        token_exp = _parse_token_expiry(video_session.get("patient_prev_token_expires_at"))
+        if token_exp is None:
+            raise ValueError("Consultation token has expired")
+    else:
+        matched_role = "patient"
+        token_exp = _parse_token_expiry(video_session.get("token_expires_at"))
+
+    if token_exp is not None and token_exp <= now_dt:
+        raise ValueError("Consultation token has expired")
+
     raw_session = await _principal(environ)
     if not raw_session:
         raise ValueError("Authentication session is missing")
@@ -216,9 +261,9 @@ async def _load_context(environ: dict[str, Any], data: dict[str, Any]) -> tuple[
         raise ValueError("Authenticated user was not found")
     if user_doc.get("active") is False or _user_restricted(user_doc, now_dt) or user_doc.get("must_change_password"):
         raise ValueError("Authenticated user account is deactivated or restricted")
-    role = user_doc.get("role", token_role)
+    role = user_doc.get("role", matched_role)
 
-    if role != token_role:
+    if role != matched_role:
         raise ValueError("Consultation token role does not match authenticated user")
     if role == "patient" and str(apt_doc.get("patient_id")) != str(user_id):
         raise ValueError("Patient is not assigned to this appointment")
@@ -257,6 +302,8 @@ async def connect(sid: str, environ: dict[str, Any], auth: dict[str, Any] | None
             "Authenticated user was not found": "user_not_found",
             "Authenticated user account is deactivated or restricted": "account_deactivated",
             "Consultation token is invalid": "invalid_consultation_token",
+            "Consultation token has expired": "expired_consultation_token",
+            "Consultation session has already ended": "consultation_ended",
             "Appointment not found": "appointment_not_found",
             "Patient is not assigned to this appointment": "patient_appointment_mismatch",
             "Doctor is not assigned to this appointment": "doctor_appointment_mismatch",

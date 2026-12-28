@@ -281,7 +281,7 @@ async def clinic_admin_dep(request: Request) -> MongoPrincipal:
             raise HTTPException(403, "Account is deactivated")
         if user.get("must_change_password"):
             raise HTTPException(403, "Password change required before accessing workspace")
-        if user.get("role") not in {"clinic_admin", "admin", "secops", "platform_admin", "security_operations"}:
+        if user.get("role") not in {"clinic_admin", "admin", "platform_admin"}:
             raise HTTPException(403, "Clinic administrator access required")
         principal = MongoPrincipal(
             user_id=user["id"],

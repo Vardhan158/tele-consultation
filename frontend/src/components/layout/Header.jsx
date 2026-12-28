@@ -48,9 +48,10 @@ export default function Header({
   const canReadAdminNotifs = role === "clinic_admin" || role === "admin";
   const isDoctor = role === "doctor";
   const isPatient = role === "patient";
+  const isSecOps = role === "secops" || role === "security_ops" || role === "security_operations";
   const rawName =
     activeUser?.full_name ||
-    (isPlatformAdmin ? "Platform Admin" : isAdmin ? "Clinic Admin" : isDoctor ? "Doctor" : "Patient");
+    (isPlatformAdmin ? "Platform Admin" : isAdmin ? "Clinic Admin" : isSecOps ? "SecOps Analyst" : isDoctor ? "Doctor" : "Patient");
   const name =
     isDoctor && activeUser?.full_name
       ? formatDoctorName(activeUser.full_name) || rawName
@@ -58,10 +59,12 @@ export default function Header({
   const roleLabel = isPlatformAdmin
     ? "Platform Administrator"
     : isAdmin
-    ? "Clinic Administrator"
-    : isDoctor
-      ? "Doctor"
-      : "Patient";
+      ? "Clinic Administrator"
+      : isSecOps
+        ? "Security Operations"
+        : isDoctor
+          ? "Doctor"
+          : "Patient";
   const initials = getPersonInitials(name, {
     stripDoctorPrefix: isDoctor,
     fallback: isDoctor ? "D" : "A",
@@ -162,7 +165,6 @@ export default function Header({
         return "Reports";
       case "clinic-support-staff":
         return "Support staff";
-      case "clinic-secops":
       case "secops":
         return "Security & Operations";
       case "clinic-settings":
@@ -234,9 +236,11 @@ export default function Header({
               onSelectTab(
                 isAdmin
                   ? "clinic-overview"
-                  : isDoctor
-                    ? "doctor-dashboard"
-                    : "dashboard",
+                  : isSecOps
+                    ? "secops"
+                    : isDoctor
+                      ? "doctor-dashboard"
+                      : "dashboard",
               )
             }
           >
@@ -244,9 +248,11 @@ export default function Header({
               ? "Platform Admin Workspace"
               : isAdmin
                 ? "Clinic Admin Workspace"
-                : isDoctor
-                  ? "Doctor Portal"
-                  : "Patient Portal"}
+                : isSecOps
+                  ? "SecOps Workspace"
+                  : isDoctor
+                    ? "Doctor Portal"
+                    : "Patient Portal"}
           </span>
           <span className="hidden sm:inline">/</span>
           <span className="font-semibold text-[#162623] truncate">
