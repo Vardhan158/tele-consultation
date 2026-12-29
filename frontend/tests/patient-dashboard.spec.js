@@ -268,10 +268,12 @@ test.describe("Patient Dashboard fixes & responsiveness", () => {
     await expect(page).toHaveURL(/\/find-doctors$/);
 
     await page.goto("/dashboard");
+    await expect(page.getByText("Quick Actions")).toBeVisible();
     await page.getByRole("button", { name: /Prescriptions & Rx/i }).click();
     await expect(page).toHaveURL(/\/prescriptions$/);
 
     await page.goto("/dashboard");
+    await expect(page.getByText("Quick Actions")).toBeVisible();
     await page.getByRole("button", { name: /View Invoices/i }).click();
     await expect(page).toHaveURL(/\/payments$/);
 

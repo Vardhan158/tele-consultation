@@ -25,8 +25,12 @@ export function AuthProvider({ children }) {
   const refreshPromiseRef = useRef(null);
   const authEpochRef = useRef(0);
 
-  const refreshUser = useCallback(async () => {
-    if (refreshPromiseRef.current) {
+  const refreshUser = useCallback(async (force = false) => {
+    if (force) {
+      refreshPromiseRef.current = null;
+      authEpochRef.current += 1;
+      clearClientApiCache();
+    } else if (refreshPromiseRef.current) {
       return refreshPromiseRef.current;
     }
 

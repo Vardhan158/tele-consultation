@@ -22,6 +22,9 @@ export default function FollowUpCareScreen({ onNavigate }) {
   const [followUpInput, setFollowUpInput] = useState("");
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
   const [followUpError, setFollowUpError] = useState("");
+  const [tasksError, setTasksError] = useState("");
+  const [readingsError, setReadingsError] = useState("");
+  const [updatingTaskIds, setUpdatingTaskIds] = useState({});
 
   // Form State
   const [dateTime, setDateTime] = useState(getDefaultLocalDateTime());
@@ -53,8 +56,9 @@ export default function FollowUpCareScreen({ onNavigate }) {
   };
 
   const loadFollowUpData = async () => {
+    setTasksError("");
     try {
-      const data = await supportApi.followUp().catch(() => []);
+      const data = await supportApi.followUp();
       if (Array.isArray(data) && data.length > 0) {
         setFollowUpPlan(data[0]);
         setTasks(
@@ -73,14 +77,52 @@ export default function FollowUpCareScreen({ onNavigate }) {
         setFollowUpPlan(null);
         setTasks([]);
       }
-    } catch {
-      // Handled
+    } catch (err) {
+      setFollowUpPlan(null);
+      setTasks([]);
+      setTasksError(err?.message || "Unable to load follow-up care tasks.");
+    }
+  };
+
+  const toggleFollowUpTask = async (id) => {
+    if (updatingTaskIds[id]) return;
+    const target = tasks.find((t) => t.id === id);
+    if (!target) return;
+    const nextCompleted = !target.completed;
+    const nextStatus = nextCompleted ? "completed" : "pending";
+    setTasksError("");
+    setUpdatingTaskIds((prev) => ({ ...prev, [id]: true }));
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              completed: nextCompleted,
+              completedNote: nextCompleted ? "Completed" : "",
+            }
+          : t,
+      ),
+    );
+    try {
+      await supportApi.updateFollowUpStatus(id, nextStatus);
+    } catch (err) {
+      setTasks((prev) =>
+        prev.map((t) => (t.id === id ? target : t)),
+      );
+      setToastMessage(err?.message || "Failed to update follow-up task status.");
+    } finally {
+      setUpdatingTaskIds((prev) => {
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
     }
   };
 
   const loadBpReadings = async () => {
+    setReadingsError("");
     try {
-      const items = await supportApi.bpReadings().catch(() => []);
+      const items = await supportApi.bpReadings();
       if (Array.isArray(items)) {
         setReadings(
           items.map((r) => {
@@ -103,9 +145,12 @@ export default function FollowUpCareScreen({ onNavigate }) {
             };
           }),
         );
+      } else {
+        setReadings([]);
       }
-    } catch {
-      // Handled
+    } catch (err) {
+      setReadings([]);
+      setReadingsError(err?.message || "Unable to load blood pressure readings.");
     }
   };
 
@@ -1069,7 +1114,18 @@ export default function FollowUpCareScreen({ onNavigate }) {
                 </div>
 
                 {/* Tasks List */}
-                {tasks.length === 0 ? (
+                {tasksError ? (
+                  <div className="py-6 text-center space-y-2.5">
+                    <p className="text-xs font-medium text-red-700">{tasksError}</p>
+                    <button
+                      type="button"
+                      onClick={loadFollowUpData}
+                      className="px-3.5 py-1.5 rounded-lg border border-[#577877]/30 text-xs font-semibold text-[#162623] hover:bg-[#F0F5F7] cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : tasks.length === 0 ? (
                   <div className="py-8 text-center text-[#577877] text-xs font-medium">
                     No follow-up tasks assigned yet.
                   </div>
@@ -1080,7 +1136,13 @@ export default function FollowUpCareScreen({ onNavigate }) {
                         key={task.id}
                         className="py-3.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                       >
-                        <div className="flex items-start gap-3.5 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleFollowUpTask(task.id)}
+                          disabled={Boolean(updatingTaskIds[task.id])}
+                          aria-pressed={task.completed}
+                          className="flex items-start gap-3.5 flex-1 text-left cursor-pointer disabled:opacity-60"
+                        >
                           <span
                             className={`w-5 h-5 rounded mt-0.5 flex items-center justify-center shrink-0 ${
                               task.completed
@@ -1109,7 +1171,7 @@ export default function FollowUpCareScreen({ onNavigate }) {
                               {task.subtitle}
                             </p>
                           </div>
-                        </div>
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -1118,11 +1180,25 @@ export default function FollowUpCareScreen({ onNavigate }) {
 
               {/* CARD 2: Blood pressure log & Trend chart */}
               <div className="bg-white rounded-2xl border border-[#577877]/15 p-6 shadow-xs space-y-6">
-                <div>
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-base sm:text-lg font-bold text-[#162623]">
                     Blood pressure log
                   </h2>
+                  {readingsError && (
+                    <button
+                      type="button"
+                      onClick={loadBpReadings}
+                      className="text-xs font-semibold text-red-700 hover:underline cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
+                {readingsError && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {readingsError}
+                  </p>
+                )}
 
                 {/* Stats strip */}
                 <div className="grid grid-cols-2 gap-4">

@@ -108,7 +108,10 @@ async def change_password(payload: PasswordChange, principal: Principal = Depend
     if password_matches(payload.new_password, user.get("password_hash", "")):
         raise HTTPException(status_code=400, detail="New password must be different")
     await database["users"].update_one({"tenant_id": principal.tenant_id, "id": principal.user_id}, {"$set": {"password_hash": password_hash(payload.new_password), "password_changed_at": datetime.now(UTC)}})
-    await database["user_sessions"].update_many({"tenant_id": principal.tenant_id, "user_id": principal.user_id, "revoked_at": None}, {"$set": {"revoked_at": datetime.now(UTC)}})
+    await database["user_sessions"].update_many(
+        {"tenant_id": principal.tenant_id, "user_id": principal.user_id, "$or": [{"revoked_at": {"$exists": False}}, {"revoked_at": None}]},
+        {"$set": {"revoked_at": datetime.now(UTC)}},
+    )
     return {"status": "password_changed"}
 
 

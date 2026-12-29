@@ -206,6 +206,9 @@ class RateLimiterMiddleware:
             return
 
         settings = get_settings()
+        # Rate limiting remains active in every environment unless explicitly
+        # disabled by configuration. Development mode must not disable this
+        # security control or make automated rate-limit tests meaningless.
         if not getattr(settings, "rate_limiting_enabled", True):
             await self.app(scope, receive, send)
             return

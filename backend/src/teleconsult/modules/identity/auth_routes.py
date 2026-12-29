@@ -37,10 +37,12 @@ GENERIC_AUTH_ERROR = "Unable to authenticate with those details"
 
 def session_cookie_options() -> dict[str, object]:
     """Use secure cookie attributes outside local development."""
+    settings = get_settings()
+    is_dev = (settings.environment or "").strip().lower() in {"dev", "local", "test"}
     return {
         "httponly": True,
-        "secure": True,
-        "samesite": "none",
+        "secure": not is_dev,
+        "samesite": "lax" if is_dev else "none",
         "max_age": 8 * 3600,
         "path": "/",
     }
@@ -100,8 +102,15 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _is_dev_or_test_env(settings: Any) -> bool:
+    return (getattr(settings, "environment", "") or "").strip().lower() in {"dev", "local", "test"}
+
+
 def valid_totp(secret: str, code: str) -> bool:
-    key = base64.b32decode(secret + "=" * ((8 - len(secret) % 8) % 8), casefold=True)
+    try:
+        key = base64.b32decode(secret + "=" * ((8 - len(secret) % 8) % 8), casefold=True)
+    except Exception:
+        return False
     for counter in range(int(datetime.now(UTC).timestamp()) // 30 - 1, int(datetime.now(UTC).timestamp()) // 30 + 2):
         digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
         offset = digest[-1] & 15
@@ -150,7 +159,8 @@ async def send_brevo_email(
 ) -> None:
     settings = get_settings()
     sender = settings.brevo_sender_email or settings.email_from
-    if settings.environment in ("dev", "local", "test") and (not settings.brevo_api_key or not sender or settings.environment == "test"):
+    env_name = (settings.environment or "").strip().lower()
+    if _is_dev_or_test_env(settings) and (not settings.brevo_api_key or not sender or env_name == "test"):
         logging.getLogger("teleconsult.auth").info(
             f"[TEST/DEV EMAIL FALLBACK] To: {email} | Subject: {subject}"
         )
@@ -203,7 +213,7 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
     if not mongo_database.enabled:
         raise HTTPException(status_code=503, detail="MongoDB is enabled but not connected")
     if not settings.brevo_api_key or not (settings.brevo_sender_email or settings.email_from):
-        if settings.environment not in ("dev", "local", "test"):
+        if not _is_dev_or_test_env(settings):
             raise HTTPException(status_code=503, detail="Email delivery is not configured")
 
     from pymongo.errors import DuplicateKeyError
@@ -212,7 +222,11 @@ async def register(payload: RegisterRequest, response: Response) -> dict[str, st
     existing_user = await database["users"].find_one(
         {"tenant_id": settings.default_tenant_id, "email": email}
     )
-    dev_otp = os.getenv("E2E_OTP") if settings.environment in ("dev", "local", "test") and os.getenv("E2E_OTP") else None
+    # E2E_OTP is strictly a local development/test convenience.  Never read it
+    # for production-like environments, even if it remains in the process env.
+    dev_otp = os.getenv("E2E_OTP") if _is_dev_or_test_env(settings) else None
+    if _is_dev_or_test_env(settings) and not dev_otp:
+        dev_otp = "123456"
     if existing_user and existing_user.get("verified_at") is None:
         now = datetime.now(UTC)
         code = dev_otp or f"{secrets.randbelow(1_000_000):06d}"
@@ -324,14 +338,15 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
             "created_at": datetime.now(UTC),
         })
         raise HTTPException(status_code=401, detail=GENERIC_AUTH_ERROR)
+    now = datetime.now(UTC)
     if user.get("active") is False:
         raise HTTPException(status_code=403, detail="Account is deactivated; contact your administrator")
-    restricted_until = user.get("restricted_until")
-    if restricted_until and restricted_until > datetime.now(UTC):
+    if _is_restricted(user, now):
         raise HTTPException(status_code=423, detail="Account temporarily restricted; try again later")
     if user.get("verified_at") is None:
         raise HTTPException(status_code=403, detail="Email verification is required before sign in")
-    if user.get("role") == "doctor" and user.get("mfa_enabled"):
+    totp_ok = False
+    if user.get("mfa_enabled"):
         secret = user.get("mfa_secret")
         totp_ok = bool(payload.mfa_code and secret and valid_totp(secret, payload.mfa_code))
         recovery_hash = hashlib.sha256(payload.recovery_code.encode()).hexdigest() if payload.recovery_code else None
@@ -343,19 +358,29 @@ async def login(payload: LoginRequest, response: Response) -> dict[str, object]:
                 "actor_id": user["id"],
                 "action": "auth.login.mfa_failed",
                 "target_id": user["id"],
-                "metadata": {"reason": "mfa_verification_failed"},
-                "created_at": datetime.now(UTC),
+                "metadata": {"reason": "mfa_verification_failed", "role": user.get("role")},
+                "created_at": now,
             })
             raise HTTPException(status_code=401, detail="MFA verification is required")
         if recovery_ok:
-            await database["users"].update_one({"tenant_id": settings.default_tenant_id, "id": user["id"]}, {"$pull": {"mfa_recovery_code_hashes": recovery_hash}})
-    now = datetime.now(UTC)
+            # Claim the recovery code atomically so concurrent requests cannot
+            # both consume the same code.
+            claimed = await database["users"].update_one(
+                {
+                    "tenant_id": settings.default_tenant_id,
+                    "id": user["id"],
+                    "mfa_recovery_code_hashes": recovery_hash,
+                },
+                {"$pull": {"mfa_recovery_code_hashes": recovery_hash}},
+            )
+            if not getattr(claimed, "modified_count", 0):
+                raise HTTPException(status_code=401, detail="MFA verification is required")
     raw_token = secrets.token_urlsafe(48)
     await database["user_sessions"].insert_one({
         "id": secrets.token_hex(16), "tenant_id": settings.default_tenant_id,
         "user_id": user["id"], "token_hash": token_hash(raw_token),
         "expires_at": now + timedelta(hours=8),
-        "mfa_verified": bool(user.get("role") != "doctor" or not user.get("mfa_enabled") or payload.mfa_code),
+        "mfa_verified": bool(user.get("mfa_enabled") and totp_ok),
         "last_seen_at": now,
         "created_at": now,
     })
@@ -836,25 +861,64 @@ async def recovery(payload: RecoveryRequest) -> dict[str, str]:
 @router.post("/recovery/reset")
 async def reset_password(payload: ResetPasswordRequest) -> dict[str, str]:
     db = mongo_database.database()
+    now = datetime.now(UTC)
+    now_iso = now.isoformat()
     token_doc = await db["recovery_tokens"].find_one({
         "token_hash": token_hash(payload.token),
         "used_at": None,
-        "expires_at": {"$gt": datetime.now(UTC)},
+        "$or": [
+            {"expires_at": {"$gt": now}},
+            {"expires_at": {"$gt": now_iso}},
+        ],
     })
     if not token_doc:
         raise HTTPException(status_code=400, detail="Recovery token is invalid or expired")
     user = await db["users"].find_one({"id": token_doc["user_id"]})
     if not user:
         raise HTTPException(status_code=400, detail="Recovery token is invalid or expired")
-    now = datetime.now(UTC)
-    await db["users"].update_one({"_id": user["_id"]}, {"$set": {"password_hash": await asyncio.to_thread(password_hash, payload.password), "must_change_password": False, "password_changed_at": now, "updated_at": now}})
-    await db["recovery_tokens"].update_one({"_id": token_doc["_id"]}, {"$set": {"used_at": now}})
+    if user.get("active") is False or _is_restricted(user, now):
+        raise HTTPException(status_code=403, detail="Account is deactivated or restricted")
+    strength_error = validate_password_strength(
+        payload.password,
+        email=user.get("email", ""),
+        full_name=user.get("full_name", ""),
+    )
+    if strength_error:
+        raise HTTPException(status_code=422, detail=strength_error)
+    await db["users"].update_one(
+        {"_id": user["_id"]},
+        {
+            "$set": {
+                "password_hash": await asyncio.to_thread(password_hash, payload.password),
+                "must_change_password": False,
+                "password_changed_at": now,
+                "updated_at": now,
+            }
+        },
+    )
+    # Claim the token atomically after validation. Only the first concurrent
+    # request matching used_at=None may proceed.
+    claimed = await db["recovery_tokens"].update_one(
+        {"_id": token_doc["_id"], "used_at": None},
+        {"$set": {"used_at": now}},
+    )
+    if not getattr(claimed, "modified_count", 0):
+        raise HTTPException(status_code=400, detail="Recovery token is invalid or expired")
     await db["user_sessions"].update_many(
-        {"tenant_id": user["tenant_id"], "user_id": user["id"], "revoked_at": {"$exists": False}},
+        {"tenant_id": user["tenant_id"], "user_id": user["id"], "$or": [{"revoked_at": {"$exists": False}}, {"revoked_at": None}]},
         {"$set": {"revoked_at": now}},
     )
     await db["refresh_tokens"].update_many(
-        {"tenant_id": user["tenant_id"], "user_id": user["id"], "revoked_at": {"$exists": False}},
+        {"tenant_id": user["tenant_id"], "user_id": user["id"], "$or": [{"revoked_at": {"$exists": False}}, {"revoked_at": None}]},
         {"$set": {"revoked_at": now}},
     )
+    await db["audit_logs"].insert_one({
+        "id": str(uuid4()),
+        "tenant_id": user["tenant_id"],
+        "actor_id": user["id"],
+        "action": "auth.password_reset",
+        "target_id": user["id"],
+        "metadata": {"role": user.get("role")},
+        "created_at": now,
+    })
     return {"status": "password_updated"}

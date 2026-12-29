@@ -38,6 +38,10 @@ COLLECTIONS = {
     "consultation_summaries": {"bsonType": "object", "required": ["tenant_id", "appointment_id"]},
     "medical_records": {"bsonType": "object", "required": ["tenant_id", "patient_id"]},
     "follow_up_plans": {"bsonType": "object", "required": ["tenant_id", "patient_id"]},
+    "followup_chats": {"bsonType": "object", "required": ["tenant_id", "appointment_id"]},
+    "medical_intakes": {"bsonType": "object", "required": ["tenant_id", "patient_id", "id"]},
+    "vitals_blood_pressure": {"bsonType": "object", "required": ["tenant_id", "patient_id", "systolic", "diastolic", "reading_at"]},
+    "granular_consents": {"bsonType": "object", "required": ["tenant_id", "patient_id"]},
     "notifications": {"bsonType": "object", "required": ["tenant_id", "recipient_id"]},
     "notification_preferences": {"bsonType": "object", "required": ["tenant_id", "user_id"]},
     "consents": {"bsonType": "object", "required": ["tenant_id", "patient_id", "consent_type"]},
@@ -214,8 +218,59 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
     "follow_up_plans": [
         ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_followups_patient_created"}),
         ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"name": "idx_followups_appointment"}),
+        (
+            [("tenant_id", ASCENDING), ("id", ASCENDING)],
+            {
+                "name": "uq_followups_tenant_id",
+                "unique": True,
+                "partialFilterExpression": {"id": {"$type": "string"}},
+            },
+        ),
     ],
-    "medical_records": [([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {})],
+    "followup_chats": [
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING), ("created_at", ASCENDING)], {"name": "idx_followup_chats_apt_created"}),
+    ],
+    "medical_intakes": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("submitted_at", DESCENDING)], {"name": "idx_medical_intakes_patient_submitted"}),
+        (
+            [("tenant_id", ASCENDING), ("id", ASCENDING)],
+            {
+                "name": "uq_medical_intakes_tenant_id",
+                "unique": True,
+                "partialFilterExpression": {"id": {"$type": "string"}},
+            },
+        ),
+        (
+            [("tenant_id", ASCENDING), ("idempotency_key", ASCENDING)],
+            {
+                "name": "uq_medical_intakes_idempotency",
+                "unique": True,
+                "partialFilterExpression": {"idempotency_key": {"$type": "string"}},
+            },
+        ),
+    ],
+    "vitals_blood_pressure": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("reading_at", ASCENDING)], {"name": "idx_vitals_bp_patient_reading"}),
+        (
+            [("tenant_id", ASCENDING), ("id", ASCENDING)],
+            {
+                "name": "uq_vitals_bp_tenant_id",
+                "unique": True,
+                "partialFilterExpression": {"id": {"$type": "string"}},
+            },
+        ),
+    ],
+    "granular_consents": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {"name": "idx_granular_consents_patient_created"}),
+    ],
+    "recovery_tokens": [
+        ([("token_hash", ASCENDING)], {"name": "idx_recovery_tokens_hash"}),
+        ([("expires_at", ASCENDING)], {"expireAfterSeconds": 0, "name": "ttl_recovery_tokens_expires"}),
+    ],
+    "medical_records": [
+        ([("tenant_id", ASCENDING), ("patient_id", ASCENDING), ("created_at", DESCENDING)], {}),
+        ([("tenant_id", ASCENDING), ("appointment_id", ASCENDING)], {"name": "idx_medical_records_appointment"}),
+    ],
     "user_settings": [
         ([("tenant_id", ASCENDING), ("user_id", ASCENDING)], {"name": "idx_user_settings_tenant_user"}),
     ],
@@ -403,30 +458,121 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict[str, Any]]]] = {
 }
 
 
+_INSECURE_PLACEHOLDER_PASSWORDS = frozenset({
+    "AdminPassword123!",
+    "PlatformPassword123!",
+    "Password123!",
+    "changeme",
+    "admin",
+    "password",
+})
+
+
+async def _provision_admin_if_missing(
+    db: Any,
+    *,
+    tenant_id: str,
+    user_id: str,
+    email: str,
+    password: str,
+    full_name: str,
+    mobile_number: str,
+    role: str,
+    is_prod: bool,
+    now_dt: datetime,
+) -> None:
+    import logging
+
+    logger = logging.getLogger("teleconsult.bootstrap")
+    users_col = db["users"]
+    clean_email = (email or "").strip().lower()
+    if not clean_email or not password:
+        if hasattr(users_col, "find_one"):
+            existing_role = await users_col.find_one({"tenant_id": tenant_id, "role": role})
+            if existing_role is None:
+                logger.warning(
+                    "Skipping %s bootstrap provisioning: email/password environment variables not configured.",
+                    role,
+                )
+        return
+
+    if hasattr(users_col, "find_one"):
+        existing = await users_col.find_one({
+            "tenant_id": tenant_id,
+            "$or": [{"email": clean_email}, {"id": user_id}],
+        })
+        if existing is not None:
+            # Never overwrite existing password_hash, id, role, verified_at, or account state on restart.
+            return
+
+    if is_prod:
+        from teleconsult.modules.identity.auth_routes import validate_password_strength
+
+        if password in _INSECURE_PLACEHOLDER_PASSWORDS:
+            raise RuntimeError(
+                f"Refusing to provision production {role} account with insecure placeholder password."
+            )
+        strength_err = validate_password_strength(password, email=clean_email, full_name=full_name)
+        if strength_err:
+            raise RuntimeError(
+                f"Refusing to provision production {role} account: {strength_err}"
+            )
+
+    admin_doc = {
+        "id": user_id,
+        "user_id": user_id,
+        "tenant_id": tenant_id,
+        "full_name": full_name,
+        "email": clean_email,
+        "mobile_number": mobile_number,
+        "password_hash": password_hash(password),
+        "role": role,
+        "active": True,
+        "mfa_enabled": False,
+        "must_change_password": False,
+        "verified_at": now_dt,
+        "created_at": now_dt,
+    }
+    await users_col.update_one(
+        {"tenant_id": tenant_id, "email": clean_email},
+        {"$setOnInsert": admin_doc},
+        upsert=True,
+    )
+    logger.info("Provisioned initial %s account (%s) for tenant %s.", role, clean_email, tenant_id)
+
+
 async def ensure_clinic_seeded(db: Any = None) -> None:
     db = mongo_database.database() if db is None else db
     settings = get_settings()
     tenant_id = settings.default_tenant_id or "1"
-    now_iso = datetime.now(UTC).isoformat()
+    is_prod = (settings.environment or "").strip().lower() in {"prod", "production", "staging"}
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
 
-    # 1. Seed / Upsert Clinic Settings
-    admin_email = os.getenv("CLINIC_ADMIN_EMAIL", "clinic-admin@teleconsult.local")
-    admin_password = os.getenv("CLINIC_ADMIN_PASSWORD", "AdminPassword123!")
+    admin_email = (os.getenv("CLINIC_ADMIN_EMAIL") or "").strip().lower()
+    admin_password = os.getenv("CLINIC_ADMIN_PASSWORD") or ""
+    platform_admin_email = (os.getenv("PLATFORM_ADMIN_EMAIL") or "").strip().lower()
+    platform_admin_password = os.getenv("PLATFORM_ADMIN_PASSWORD") or ""
+
     clinic_name = os.getenv("CLINIC_NAME", "Kaizen Care Telehealth Center")
     clinic_tz = os.getenv("CLINIC_TIMEZONE", "Asia/Kolkata")
+    clinic_address = os.getenv("CLINIC_ADDRESS", "Kaizen Care Health Tower, MG Road, Bengaluru, Karnataka 560001, India")
+    clinic_contact_email = os.getenv("CLINIC_CONTACT_EMAIL", "support@kaizencare.in")
+    clinic_contact_phone = os.getenv("CLINIC_CONTACT_PHONE", "+91 80 4567 8900")
+    clinic_hours = os.getenv("CLINIC_OPERATING_HOURS", "Mon - Sat: 08:00 AM - 08:00 PM IST")
 
     clinic_settings_doc = {
         "tenant_id": tenant_id,
         "clinic_name": clinic_name,
-        "address": os.getenv("CLINIC_ADDRESS", "Kaizen Care Health Tower, MG Road, Bengaluru, Karnataka 560001, India"),
-        "contact_email": os.getenv("CLINIC_CONTACT_EMAIL", "support@kaizencare.in"),
-        "contact_phone": os.getenv("CLINIC_CONTACT_PHONE", "+91 80 4567 8900"),
+        "address": clinic_address,
+        "contact_email": clinic_contact_email,
+        "contact_phone": clinic_contact_phone,
         "timezone": clinic_tz,
         "cancellation_deadline_hours": 24,
         "intake_policy": "clinic_configured",
         "prescriptions_enabled": True,
-        "operating_hours": os.getenv("CLINIC_OPERATING_HOURS", "Mon - Sat: 08:00 AM - 08:00 PM IST"),
-        "authorized_administrators": [admin_email],
+        "operating_hours": clinic_hours,
+        "authorized_administrators": [admin_email] if admin_email else [],
         "email_alerts_new_doctor": True,
         "email_alerts_daily_summary": True,
         "email_alerts_payment_failures": True,
@@ -434,7 +580,6 @@ async def ensure_clinic_seeded(db: Any = None) -> None:
         "visit_formats": [{"label": "Video consultation, Audio consultation", "enabled": True}],
         "updated_at": now_iso,
     }
-    # 0. Seed / Upsert Primary Clinic Document in `clinics` Collection
     clinic_id = "clinic-001"
     clinic_doc = {
         "id": clinic_id,
@@ -442,67 +587,70 @@ async def ensure_clinic_seeded(db: Any = None) -> None:
         "tenant_id": tenant_id,
         "name": clinic_name,
         "clinic_name": clinic_name,
-        "address": os.getenv("CLINIC_ADDRESS", "Kaizen Care Health Tower, MG Road, Bengaluru, Karnataka 560001, India"),
-        "contact_email": os.getenv("CLINIC_CONTACT_EMAIL", "support@kaizencare.in"),
-        "contact_phone": os.getenv("CLINIC_CONTACT_PHONE", "+91 80 4567 8900"),
+        "address": clinic_address,
+        "contact_email": clinic_contact_email,
+        "contact_phone": clinic_contact_phone,
         "timezone": clinic_tz,
-        "operating_hours": os.getenv("CLINIC_OPERATING_HOURS", "Mon - Sat: 08:00 AM - 08:00 PM IST"),
+        "operating_hours": clinic_hours,
         "active": True,
         "status": "active",
         "created_at": now_iso,
         "updated_at": now_iso,
     }
-    hashed_pwd = password_hash(admin_password)
-    admin_user_id = "00000000-0000-0000-0000-000000000001"
-    platform_admin_email = os.getenv("PLATFORM_ADMIN_EMAIL", "platform-admin@teleconsult.local")
-    platform_admin_password = os.getenv("PLATFORM_ADMIN_PASSWORD", "PlatformPassword123!")
-    platform_admin_user_id = "00000000-0000-0000-0000-000000000009"
-    await asyncio.gather(
-        db["clinics"].update_one({"tenant_id": tenant_id}, {"$set": clinic_doc}, upsert=True),
-        db["clinic_settings"].update_one({"tenant_id": tenant_id}, {"$set": clinic_settings_doc}, upsert=True),
-        db["users"].update_one(
-            {"tenant_id": tenant_id, "email": admin_email},
-            {
-                "$set": {
-                    "id": admin_user_id,
-                    "user_id": admin_user_id,
-                    "tenant_id": tenant_id,
-                    "full_name": "Clinic Administrator",
-                    "email": admin_email,
-                    "mobile_number": "0000000000",
-                    "password_hash": hashed_pwd,
-                    "role": "clinic_admin",
-                    "verified_at": now_iso,
-                    "created_at": now_iso,
-                }
-            },
-            upsert=True,
-        ),
-        db["users"].update_one(
-            {"tenant_id": tenant_id, "email": platform_admin_email},
-            {
-                "$set": {
-                    "id": platform_admin_user_id,
-                    "user_id": platform_admin_user_id,
-                    "tenant_id": tenant_id,
-                    "full_name": "Platform Administrator",
-                    "email": platform_admin_email,
-                    "mobile_number": "0000000009",
-                    "password_hash": password_hash(platform_admin_password),
-                    "role": "platform_admin",
-                    "verified_at": now_iso,
-                    "created_at": now_iso,
-                }
-            },
-            upsert=True,
-        ),
-    )
 
-    import logging
-    logging.getLogger("uvicorn").info(
-        f"Clinic credentials ({admin_email}) and platform admin ({platform_admin_email}) "
-        f"seeded successfully into database."
+    async def _seed_clinic_if_missing() -> None:
+        clinics_col = db["clinics"]
+        if hasattr(clinics_col, "find_one"):
+            if await clinics_col.find_one({"tenant_id": tenant_id}) is not None:
+                return
+        await clinics_col.update_one(
+            {"tenant_id": tenant_id},
+            {"$setOnInsert": clinic_doc},
+            upsert=True,
+        )
+
+    async def _seed_settings_if_missing() -> None:
+        settings_col = db["clinic_settings"]
+        if hasattr(settings_col, "find_one"):
+            if await settings_col.find_one({"tenant_id": tenant_id}) is not None:
+                return
+        await settings_col.update_one(
+            {"tenant_id": tenant_id},
+            {"$setOnInsert": clinic_settings_doc},
+            upsert=True,
+        )
+
+    await asyncio.gather(
+        _seed_clinic_if_missing(),
+        _seed_settings_if_missing(),
+        _provision_admin_if_missing(
+            db,
+            tenant_id=tenant_id,
+            user_id="00000000-0000-0000-0000-000000000001",
+            email=admin_email,
+            password=admin_password,
+            full_name="Clinic Administrator",
+            mobile_number="0000000000",
+            role="clinic_admin",
+            is_prod=is_prod,
+            now_dt=now_dt,
+        ),
+        _provision_admin_if_missing(
+            db,
+            tenant_id=tenant_id,
+            user_id="00000000-0000-0000-0000-000000000009",
+            email=platform_admin_email,
+            password=platform_admin_password,
+            full_name="Platform Administrator",
+            mobile_number="0000000009",
+            role="platform_admin",
+            is_prod=is_prod,
+            now_dt=now_dt,
+        ),
     )
+    if not is_prod:
+        from teleconsult.kernel.mongodb.in_memory import seed_enterprise_defaults
+        await seed_enterprise_defaults(db)
 
 
 async def ensure_schema(db: Any = None) -> dict[str, Any]:

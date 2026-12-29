@@ -150,9 +150,11 @@ class Settings(BaseSettings):
 
         Hardcoded secrets have been purged. Production environments MUST supply valid secrets via environment variables.
         """
-        if self.environment.lower() in ("prod", "production", "staging"):
+        env_name = (self.environment or "").strip().lower()
+        if env_name in ("prod", "production", "staging"):
             missing: list[str] = []
-            if not self.mongodb_enabled or not self.mongodb_uri.strip():
+            mongo_uri = self.mongodb_uri.strip()
+            if not self.mongodb_enabled or not mongo_uri or mongo_uri.lower() in {"memory", "mock", "inmemory"}:
                 missing.append("MONGODB_URI")
             if not self.razorpay_key_id.strip() or not self.razorpay_key_secret.strip():
                 missing.append("RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET")

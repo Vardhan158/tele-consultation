@@ -18,7 +18,7 @@ async def test_appointment_access_rules_regression() -> None:
     await mongo_database.connect()
 
     # Ensure test patient user exists with known password_hash
-    patient_id = "00000000-0000-0000-0000-000000000002"
+    patient_id = "00000000-0000-0000-0000-000000000003"
     db = mongo_database.database()
     await db["users"].update_one(
         {"tenant_id": settings.default_tenant_id, "email": "patient-e2e@teleconsult.local"},

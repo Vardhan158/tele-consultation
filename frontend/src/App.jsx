@@ -25,6 +25,7 @@ const NotificationsScreen = lazy(() => import("./components/screens/Notification
 const SettingsScreen = lazy(() => import("./components/screens/SettingsScreen"));
 const ProfileScreen = lazy(() => import("./components/screens/ProfileScreen"));
 const ConsentScreen = lazy(() => import("./components/screens/ConsentScreen"));
+const MedicalIntakeScreen = lazy(() => import("./components/screens/MedicalIntakeScreen"));
 const SupportScreen = lazy(() => import("./components/screens/SupportScreen"));
 const MyInsuranceScreen = lazy(() => import("./components/screens/MyInsuranceScreen"));
 const DoctorDashboardScreen = lazy(() => import("./components/screens/DoctorDashboardScreen"));
@@ -59,6 +60,8 @@ const PATH_TO_TAB = {
   "/settings": "settings",
   "/profile": "profile",
   "/consent": "consent",
+  "/intake": "intake",
+  "/medical-intake": "intake",
   "/support": "support",
   "/secops": "secops",
   "/doctor/dashboard": "doctor-dashboard",
@@ -288,7 +291,7 @@ function AppContent() {
         onBack={() => navigateEntry("landing")}
         initialMode={routedEntryMode}
         onAuthenticated={() => {
-          refreshUser().then((res) => {
+          refreshUser(true).then((res) => {
             if (!res?.authenticated) {
               navigate("/login", { replace: true });
             } else {
@@ -488,6 +491,9 @@ function AppContent() {
         );
       case "consent":
         return <ConsentScreen onNavigate={handleNavigate} />;
+      case "intake":
+      case "medical-intake":
+        return <MedicalIntakeScreen onNavigate={handleNavigate} />;
       case "support":
         return (
           <SupportScreen

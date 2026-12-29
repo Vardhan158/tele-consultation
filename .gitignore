@@ -23,3 +23,5 @@ backend/private_storage/
 scratch/
 *.zip
 test-results/
+.tmp/
+backend/.venv.old/

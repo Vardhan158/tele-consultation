@@ -586,3 +586,33 @@ async def test_deactivated_doctor_can_turn_off_urgent_care_duty_without_auto_app
     assert doc["approval_status"] == "suspended"
     assert doc["active"] is False
     assert doc["urgent_care_duty"] is False
+
+
+@pytest.mark.asyncio
+async def test_seed_pending_fixtures_endpoint_security_and_production_isolation(sec_db: SecurityFakeDb, monkeypatch):
+    from teleconsult.modules.admin import routes as admin_routes
+    from starlette.requests import Request
+
+    # 1. Negative Test: Production environment blocks test fixture seeding with 404
+    monkeypatch.setattr(get_settings(), "environment", "production")
+    req_prod = Request({"type": "http", "headers": []})
+    with pytest.raises(HTTPException) as prod_exc:
+        await admin_routes.seed_pending_doctor_fixtures(req_prod)
+    assert prod_exc.value.status_code == 404
+    assert "disabled in production" in prod_exc.value.detail
+
+    # 2. Positive Test in Dev environment: Seeding inserts synthetic pending doctors
+    monkeypatch.setattr(get_settings(), "environment", "dev")
+    req_dev = Request({"type": "http", "headers": [(b"x-dev-admin-id", b"admin-super"), (b"x-dev-tenant-id", b"00000000-0000-0000-0000-000000000001")]})
+    res = await admin_routes.seed_pending_doctor_fixtures(req_dev)
+    assert res["status"] == "seeded"
+    assert res["doc1_id"].startswith("doc-pending-seed-")
+    assert res["doc2_id"].startswith("doc-pending-seed-")
+
+    # Verify doctors exist in pending approval_status
+    doc1 = await sec_db["doctors"].find_one({"id": res["doc1_id"]})
+    doc2 = await sec_db["doctors"].find_one({"id": res["doc2_id"]})
+    assert doc1["approval_status"] == "pending"
+    assert doc1["approved_for_consultation"] is False
+    assert doc2["approval_status"] == "pending"
+    assert doc2["approved_for_consultation"] is False

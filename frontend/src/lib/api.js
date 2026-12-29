@@ -295,6 +295,7 @@ export const patientApi = {
     invalidateClientCachePrefix("/patient/profile");
     return res;
   },
+  getIntake: () => apiRequest("/patient/intake"),
   submitIntake: async (intake) => {
     const res = await apiRequest("/patient/intake", {
       method: "POST",
@@ -852,6 +853,11 @@ export const abdmApi = {
 
 export const supportApi = {
   followUp: () => apiRequest("/patient/follow-up"),
+  updateFollowUpStatus: (planId, status) =>
+    apiRequest(`/patient/follow-up/${planId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
   bpReadings: () => apiRequest("/patient/vitals/blood-pressure"),
   saveBpReading: (payload) =>
     apiRequest("/patient/vitals/blood-pressure", {

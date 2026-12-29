@@ -1178,6 +1178,69 @@ class ToggleDoctorStatusRequest(BaseModel):
     reason: str | None = None
 
 
+@router.post("/doctors/seed-pending-fixtures")
+async def seed_pending_doctor_fixtures(request: Request):
+    """Seed synthetic pending doctors for Playwright and integration test suites.
+
+    Strictly disabled and inaccessible in production environments.
+    """
+    settings = get_settings()
+    if settings.environment.lower() in ("prod", "production"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Test fixture endpoints are disabled in production environments",
+        )
+
+    principal = await _verify_admin(request)
+    if not mongo_database.enabled:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    db = mongo_database.database()
+
+    if db.name != "teleconsult_test" and settings.environment.lower() != "dev":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Test fixture endpoints are strictly restricted to isolated test databases",
+        )
+
+    tenant_id = str(principal.tenant_id or settings.default_tenant_id)
+    now_iso = datetime.now(UTC).isoformat()
+
+    doc1_id = f"doc-pending-seed-{secrets.token_hex(4)}"
+    doc2_id = f"doc-pending-seed-{secrets.token_hex(4)}"
+
+    await db["doctors"].insert_one({
+        "id": doc1_id,
+        "user_id": doc1_id,
+        "tenant_id": tenant_id,
+        "full_name": "Dr. Synthetic Pending One",
+        "specialty": "Internal Medicine",
+        "qualification": "MBBS, MD",
+        "registration_number": f"KMC-{secrets.token_hex(3)}",
+        "experience_years": 6,
+        "approval_status": "pending",
+        "active": True,
+        "approved_for_consultation": False,
+        "created_at": now_iso,
+    })
+
+    await db["doctors"].insert_one({
+        "id": doc2_id,
+        "user_id": doc2_id,
+        "tenant_id": tenant_id,
+        "full_name": "Dr. Synthetic Pending Two",
+        "specialty": "Pediatrics",
+        "qualification": "MBBS, DCH",
+        "registration_number": f"KMC-{secrets.token_hex(3)}",
+        "experience_years": 4,
+        "approval_status": "pending",
+        "active": True,
+        "approved_for_consultation": False,
+        "created_at": now_iso,
+    })
+
+    return {"status": "seeded", "doc1_id": doc1_id, "doc2_id": doc2_id}
+
+
 @router.patch("/doctors/{doctor_id}/status")
 async def toggle_doctor_status(
     doctor_id: str,
@@ -2512,7 +2575,9 @@ DEFAULT_CLINIC_SETTINGS = {
     "intake_policy": "clinic_configured",
     "prescriptions_enabled": True,
     "operating_hours": "Mon - Sat: 08:00 AM - 08:00 PM IST",
-    "authorized_administrators": [os.getenv("CLINIC_ADMIN_EMAIL", "clinic-admin@teleconsult.local")],
+    "authorized_administrators": [
+        e for e in [(os.getenv("CLINIC_ADMIN_EMAIL") or "").strip().lower()] if e
+    ],
     "email_alerts_new_doctor": True,
     "email_alerts_daily_summary": True,
     "email_alerts_payment_failures": True,

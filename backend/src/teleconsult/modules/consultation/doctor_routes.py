@@ -162,7 +162,15 @@ async def doctor_join_consultation(appointment_id: str, principal: Principal = D
         source="doctor_routes",
         now=now,
     )
-    return {"session_id": UUID(int=hash(video["id"]) & 0xffffffffffffffffffffffffffffffff) if len(video["id"]) != 36 else UUID(video["id"]), "room_id": video.get("room_id", f"teleconsult-{appointment_id}"), "room_url": None, "token": raw_token, "status": video.get("status", "waiting")}
+    raw_vid = str(video["id"])
+    if len(raw_vid) == 36:
+        try:
+            session_uuid = UUID(raw_vid)
+        except ValueError:
+            session_uuid = UUID(bytes=hashlib.md5(raw_vid.encode(), usedforsecurity=False).digest())
+    else:
+        session_uuid = UUID(bytes=hashlib.md5(raw_vid.encode(), usedforsecurity=False).digest())
+    return {"session_id": session_uuid, "room_id": video.get("room_id", f"teleconsult-{appointment_id}"), "room_url": None, "token": raw_token, "status": video.get("status", "waiting")}
 
 
 class DoctorSlot(BaseModel):

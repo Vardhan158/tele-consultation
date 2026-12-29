@@ -163,6 +163,9 @@ def _match_query(doc: dict[str, Any], query: dict[str, Any]) -> bool:
                         return False
         else:
             if doc_val != val:
+                # MongoDB matches a scalar query against an array element.
+                if isinstance(doc_val, list) and val in doc_val:
+                    continue
                 # Type-lenient matching for numbers and UUID strings
                 if str(doc_val) != str(val):
                     return False
@@ -204,7 +207,7 @@ class InMemoryCollection:
             if "id" not in new_doc:
                 new_doc["id"] = str(uuid4())
             new_doc["_id"] = new_doc["id"]
-            self._apply_update(new_doc, update)
+            self._apply_update(new_doc, update, is_insert=True)
             self.docs.append(new_doc)
             return dict(new_doc)
         return None
@@ -242,7 +245,7 @@ class InMemoryCollection:
             if "id" not in new_doc:
                 new_doc["id"] = str(uuid4())
             new_doc["_id"] = new_doc["id"]
-            self._apply_update(new_doc, update)
+            self._apply_update(new_doc, update, is_insert=True)
             self.docs.append(new_doc)
             return type("UpdateResult", (), {"matched_count": 0, "modified_count": 1, "upserted_id": new_doc["id"]})()
         return type("UpdateResult", (), {"matched_count": 0, "modified_count": 0, "upserted_id": None})()
@@ -285,7 +288,10 @@ class InMemoryCollection:
     async def create_indexes(self, *args: Any, **kwargs: Any) -> list[str]:
         return ["index_created"]
 
-    def _apply_update(self, doc: dict[str, Any], update: dict[str, Any]) -> None:
+    def _apply_update(self, doc: dict[str, Any], update: dict[str, Any], *, is_insert: bool = False) -> None:
+        if is_insert and "$setOnInsert" in update:
+            for k, v in update["$setOnInsert"].items():
+                _set_nested(doc, k, v)
         if "$set" in update:
             for k, v in update["$set"].items():
                 _set_nested(doc, k, v)
@@ -342,6 +348,8 @@ class InMemoryDatabase:
 async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     """Seed comprehensive test accounts and clinical artifacts across all enterprise roles."""
     settings = get_settings()
+    if (settings.environment or "").strip().lower() in {"prod", "production", "staging"}:
+        raise RuntimeError("seed_enterprise_defaults cannot run in production/staging environments")
     tenant_id = settings.default_tenant_id or "1"
     now = datetime.now(UTC)
     now_iso = now.isoformat()
@@ -352,7 +360,7 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     await db["users"].update_one(
         {"tenant_id": tenant_id, "email": admin_email},
         {
-            "$set": {
+            "$setOnInsert": {
                 "id": admin_id,
                 "user_id": admin_id,
                 "tenant_id": tenant_id,
@@ -375,7 +383,9 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     await db["users"].update_one(
         {"tenant_id": tenant_id, "email": platform_admin_email},
         {
-            "$set": {
+            # Bootstrap provisioning is intentionally insert-only.  A restart must
+            # never rotate an administrator's password or reset account metadata.
+            "$setOnInsert": {
                 "id": platform_admin_id,
                 "user_id": platform_admin_id,
                 "tenant_id": tenant_id,
@@ -398,7 +408,7 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     await db["users"].update_one(
         {"tenant_id": tenant_id, "email": doctor_email},
         {
-            "$set": {
+            "$setOnInsert": {
                 "id": doc_user_id,
                 "user_id": doc_user_id,
                 "tenant_id": tenant_id,
@@ -430,6 +440,54 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
                 "consultation_fee": 800,
                 "approval_status": "approved",
                 "active": True,
+                "approved_for_consultation": True,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    # Seed Synthetic Pending Doctors for E2E Approval/Rejection Verification
+    p_doc1_id = "doc-pending-e2e-01"
+    await db["doctors"].update_one(
+        {"tenant_id": tenant_id, "id": p_doc1_id},
+        {
+            "$set": {
+                "id": p_doc1_id,
+                "user_id": "00000000-0000-0000-0000-000000000091",
+                "tenant_id": tenant_id,
+                "full_name": "Dr. Synthetic Pending Alpha",
+                "specialty": "General Medicine",
+                "qualification": "MBBS",
+                "registration_number": "KMC-PENDING-001",
+                "experience_years": 5,
+                "consultation_fee": 500,
+                "approval_status": "pending",
+                "active": True,
+                "approved_for_consultation": False,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    p_doc2_id = "doc-pending-e2e-02"
+    await db["doctors"].update_one(
+        {"tenant_id": tenant_id, "id": p_doc2_id},
+        {
+            "$set": {
+                "id": p_doc2_id,
+                "user_id": "00000000-0000-0000-0000-000000000092",
+                "tenant_id": tenant_id,
+                "full_name": "Dr. Synthetic Pending Beta",
+                "specialty": "Dermatology",
+                "qualification": "MBBS, MD",
+                "registration_number": "KMC-PENDING-002",
+                "experience_years": 8,
+                "consultation_fee": 600,
+                "approval_status": "pending",
+                "active": True,
+                "approved_for_consultation": False,
                 "created_at": now_iso,
             }
         },
@@ -550,8 +608,8 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
 
     # Seed Confirmed Appointment for Patient with Dr. Arvind Rao
     appt_id = f"apt-{patient_id[:8]}-001"
-    appt_start = (now + timedelta(days=1)).replace(hour=10, minute=0, second=0).isoformat()
-    appt_end = (now + timedelta(days=1)).replace(hour=10, minute=30, second=0).isoformat()
+    appt_start = (now - timedelta(minutes=5)).isoformat()
+    appt_end = (now + timedelta(minutes=25)).isoformat()
     await db["appointments"].update_one(
         {"tenant_id": tenant_id, "id": appt_id},
         {
@@ -566,6 +624,35 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
                 "specialty": "Cardiology",
                 "starts_at": appt_start,
                 "ends_at": appt_end,
+                "status": "confirmed",
+                "type": "video",
+                "consultation_mode": "video",
+                "payment_status": "captured",
+                "payment_amount": 800,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    # Dedicated WebRTC Test Appointment
+    webrtc_apt_id = "apt-cp02-webrtc-007"
+    webrtc_start = now.isoformat()
+    webrtc_end = (now + timedelta(hours=2)).isoformat()
+    await db["appointments"].update_one(
+        {"tenant_id": tenant_id, "id": webrtc_apt_id},
+        {
+            "$set": {
+                "id": webrtc_apt_id,
+                "appointment_id": webrtc_apt_id,
+                "tenant_id": tenant_id,
+                "patient_id": patient_id,
+                "doctor_id": doc_id,
+                "doctor_name": "Dr. Arvind Rao",
+                "patient_name": "Devika Pillai",
+                "specialty": "Cardiology",
+                "starts_at": webrtc_start,
+                "ends_at": webrtc_end,
                 "status": "confirmed",
                 "type": "video",
                 "consultation_mode": "video",
@@ -592,6 +679,7 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
                 "mobile_number": "+918045678901",
                 "password_hash": password_hash("SupportPassword123!"),
                 "role": "support",
+                "department_ids": ["dept-gen-001"],
                 "verified_at": now_iso,
                 "created_at": now_iso,
             }
@@ -599,7 +687,48 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
         upsert=True,
     )
 
-    # 5. SecOps Account
+    # Support Supervisor Account
+    sup_user_id = "00000000-0000-0000-0000-00000000000e"
+    sup_email = "support-supervisor@teleconsult.local"
+    await db["users"].update_one(
+        {"tenant_id": tenant_id, "email": sup_email},
+        {
+            "$set": {
+                "id": sup_user_id,
+                "user_id": sup_user_id,
+                "tenant_id": tenant_id,
+                "full_name": "Support Supervisor Vikram",
+                "email": sup_email,
+                "mobile_number": "+918045678908",
+                "password_hash": password_hash("SupportSup123!"),
+                "role": "support_supervisor",
+                "department_ids": ["dept-gen-001"],
+                "verified_at": now_iso,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    # Seed Support Department Master
+    await db["support_departments"].update_one(
+        {"tenant_id": tenant_id, "id": "dept-gen-001"},
+        {
+            "$set": {
+                "id": "dept-gen-001",
+                "key": "dept-gen-001",
+                "tenant_id": tenant_id,
+                "name": "General Operations & Diagnostics",
+                "status": "active",
+                "active": True,
+                "modules": ["overview", "tickets", "billing", "patients", "doctors"],
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    # 5. SecOps Accounts & Aliases
     secops_user_id = "00000000-0000-0000-0000-000000000005"
     secops_email = "secops@teleconsult.local"
     await db["users"].update_one(
@@ -612,8 +741,48 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
                 "full_name": "SecOps Officer Priya",
                 "email": secops_email,
                 "mobile_number": "+918045678902",
-                "password_hash": password_hash("SecOpsPassword123!"),
+                "password_hash": password_hash("SecOps123!"),
                 "role": "secops",
+                "verified_at": now_iso,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    alias1_email = "security-ops-alias@teleconsult.local"
+    await db["users"].update_one(
+        {"tenant_id": tenant_id, "email": alias1_email},
+        {
+            "$set": {
+                "id": "00000000-0000-0000-0000-000000000051",
+                "user_id": "00000000-0000-0000-0000-000000000051",
+                "tenant_id": tenant_id,
+                "full_name": "SecOps Alias One",
+                "email": alias1_email,
+                "mobile_number": "+918045678951",
+                "password_hash": password_hash("RoleTest123!"),
+                "role": "security_ops",
+                "verified_at": now_iso,
+                "created_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+
+    alias2_email = "secops-alias@teleconsult.local"
+    await db["users"].update_one(
+        {"tenant_id": tenant_id, "email": alias2_email},
+        {
+            "$set": {
+                "id": "00000000-0000-0000-0000-000000000052",
+                "user_id": "00000000-0000-0000-0000-000000000052",
+                "tenant_id": tenant_id,
+                "full_name": "SecOps Alias Two",
+                "email": alias2_email,
+                "mobile_number": "+918045678952",
+                "password_hash": password_hash("SecOpsAlias123!"),
+                "role": "security_operations",
                 "verified_at": now_iso,
                 "created_at": now_iso,
             }
@@ -625,7 +794,7 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     await db["clinics"].update_one(
         {"tenant_id": tenant_id},
         {
-            "$set": {
+            "$setOnInsert": {
                 "id": "clinic-001",
                 "clinic_id": "clinic-001",
                 "tenant_id": tenant_id,
@@ -646,7 +815,7 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     await db["clinic_settings"].update_one(
         {"tenant_id": tenant_id},
         {
-            "$set": {
+            "$setOnInsert": {
                 "tenant_id": tenant_id,
                 "clinic_name": "Kaizen Care Telehealth Center",
                 "address": "Kaizen Care Health Tower, MG Road, Bengaluru, Karnataka 560001, India",

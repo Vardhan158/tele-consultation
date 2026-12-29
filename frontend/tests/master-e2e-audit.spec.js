@@ -106,10 +106,12 @@ test.describe('Kaizen Care Comprehensive E2E & Multi-Role Audit', () => {
   });
 
   test('03: Doctor Authentication & Clinician Dashboard', async ({ page }) => {
+    await page.context().clearCookies();
     await page.goto('/login');
+    await page.evaluate(() => localStorage.clear());
     await page.locator('input[name="email"]').fill('doctor@teleconsult.local');
     await page.locator('input[name="password"]').fill('DoctorPassword123!');
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.getByRole('button', { name: /sign in securely/i }).click();
 
     // Verify redirect to doctor dashboard
     await expect(page).toHaveURL(/\/doctor\/dashboard$/);
@@ -126,10 +128,12 @@ test.describe('Kaizen Care Comprehensive E2E & Multi-Role Audit', () => {
   });
 
   test('04: Clinic Administrator Workspace & Operational Controls', async ({ page }) => {
+    await page.context().clearCookies();
     await page.goto('/login');
+    await page.evaluate(() => localStorage.clear());
     await page.locator('input[name="email"]').fill('clinic-admin@teleconsult.local');
     await page.locator('input[name="password"]').fill('AdminPassword123!');
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.getByRole('button', { name: /sign in securely/i }).click();
 
     // Verify redirect to clinic overview
     await expect(page).toHaveURL(/\/clinic\/overview$/);
@@ -139,6 +143,9 @@ test.describe('Kaizen Care Comprehensive E2E & Multi-Role Audit', () => {
     // Verify Doctor Management tab
     await page.goto('/clinic/doctors');
     await expect(page).toHaveURL(/\/clinic\/doctors$/);
+    const doctorSearch = page.locator('input[placeholder*="Search clinicians"]').first();
+    await expect(doctorSearch).toBeVisible();
+    await doctorSearch.fill('Arvind');
     await expect(page.getByText(/Dr\. Arvind Rao/i).first()).toBeVisible();
 
     // Verify Clinic Settings tab
@@ -167,7 +174,7 @@ test.describe('Kaizen Care Comprehensive E2E & Multi-Role Audit', () => {
     await page.goto('/login');
     await page.locator('input[name="email"]').fill("admin'OR'1'='1@clinic.com");
     await page.locator('input[name="password"]').fill('password');
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.getByRole('button', { name: /sign in securely/i }).click();
     await expect(page.getByText(/Unable to authenticate with those details/i)).toBeVisible();
   });
 

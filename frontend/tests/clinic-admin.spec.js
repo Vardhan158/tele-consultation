@@ -3,8 +3,6 @@ import { expect, test } from '@playwright/test';
 const enabled = process.env.CLINIC_ADMIN_E2E === 'true';
 const email = process.env.CLINIC_ADMIN_E2E_EMAIL || 'clinic-admin@teleconsult.local';
 const password = process.env.CLINIC_ADMIN_E2E_PASSWORD || 'AdminPassword123!';
-const approveId = process.env.CLINIC_ADMIN_PENDING_APPROVE_ID;
-const rejectId = process.env.CLINIC_ADMIN_PENDING_REJECT_ID;
 
 test.describe('Clinic Administrator workspace', () => {
   test.beforeEach(async ({ page }) => {
@@ -13,7 +11,8 @@ test.describe('Clinic Administrator workspace', () => {
     await page.locator('input[name="email"]').fill(email);
     await page.locator('input[name="password"]').fill(password);
     await page.getByRole('button', { name: /sign in/i }).click();
-    await expect(page.getByText(/Clinic Administrator|Clinic Operations & Key Performance Indicators/i).first()).toBeVisible();
+    await expect(page).not.toHaveURL(/\/login$/, { timeout: 15000 });
+    await expect(page.getByText(/Clinic Administrator|Clinic Operations|Overview/i).first()).toBeVisible({ timeout: 15000 });
   });
 
   test('renders dashboard metrics and switches operational sections', async ({ page }) => {
@@ -31,26 +30,59 @@ test.describe('Clinic Administrator workspace', () => {
     await expect(page.getByText(/Clinic Administrator|Clinic Operations/i).first()).toBeVisible();
   });
 
-  test('approves and rejects pending doctors with a reason', async ({ page }) => {
-    test.skip(!approveId || !rejectId, 'Requires pending doctor IDs');
+  test('approves and rejects pending doctors with a reason', async ({ page, request, playwright }) => {
+    const apiBase = process.env.E2E_API_BASE_URL || 'http://127.0.0.1:8000';
+
+    // 1. Log in as Admin to obtain auth token & seed fresh synthetic pending doctors
+    const adminLoginRes = await request.post(`${apiBase}/api/v1/auth/login`, {
+      data: { email: email, password: password },
+    });
+    expect(adminLoginRes.status()).toBe(200);
+    const { token } = await adminLoginRes.json();
+
+    const seedRes = await request.post(`${apiBase}/admin/doctors/seed-pending-fixtures`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(seedRes.status()).toBe(200);
+    const { doc1_id, doc2_id } = await seedRes.json();
+
     await page.goto('/clinic/doctors');
-    await expect(page.getByRole('heading', { name: 'Synthetic Doctor B' })).toHaveCount(0);
     await page.getByRole('button', { name: /^Pending/i }).first().click();
 
-    const approveRow = page.getByTestId(`admin-row-${approveId}`);
-    await expect(approveRow).toBeVisible();
-    await approveRow.getByTestId(`approve-${approveId}`).click();
+    // 2. Approve doctor doc1_id and verify persistence
+    const targetApproveRow = page.getByTestId(`admin-row-${doc1_id}`);
+    await expect(targetApproveRow).toBeVisible({ timeout: 10000 });
+
+    await targetApproveRow.getByTestId(`approve-${doc1_id}`).click();
     await page.locator('textarea').fill('Verified credentials for synthetic Clinic A test');
-    await page.getByRole('button', { name: /Confirm Approval/i }).click();
-    await expect(page.getByTestId(`admin-row-${approveId}`)).toHaveCount(0);
+    const [approveResponse] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes(`/doctor/${doc1_id}/approve`)),
+      page.getByRole('button', { name: /Confirm Approval/i }).click(),
+    ]);
+    expect(approveResponse.status()).toBe(200);
+    await expect(page.getByTestId(`admin-row-${doc1_id}`)).toHaveCount(0);
     await expect(page.getByText(/approved successfully/i).first()).toBeVisible();
 
-    const rejectRow = page.getByTestId(`admin-row-${rejectId}`);
-    await expect(rejectRow).toBeVisible();
-    await rejectRow.getByTestId(`reject-${rejectId}`).click();
-    await page.locator('textarea').fill('Credentials did not meet clinic requirements');
-    await page.getByRole('button', { name: /Confirm Rejection/i }).click();
-    await expect(page.getByTestId(`reject-${rejectId}`)).toHaveCount(0);
+    // 3. Reject doctor doc2_id with reason and verify persistence
+    const targetRejectRow = page.getByTestId(`admin-row-${doc2_id}`);
+    await expect(targetRejectRow).toBeVisible({ timeout: 10000 });
+
+    await targetRejectRow.getByTestId(`reject-${doc2_id}`).click();
+    await page.locator('textarea').fill('Credentials did not meet clinic statutory requirements');
+    const [rejectResponse] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes(`/doctor/${doc2_id}/reject`)),
+      page.getByRole('button', { name: /Confirm Rejection/i }).click(),
+    ]);
+    expect(rejectResponse.status()).toBe(200);
+    await expect(page.getByTestId(`admin-row-${doc2_id}`)).toHaveCount(0);
+
+    // 4. Verify unauthorized request (no token/cookies) cannot approve/reject
+    const unauthReq = await playwright.request.newContext({ baseURL: apiBase });
+    const unauthorizedRes = await unauthReq.post(`/doctor/${doc1_id}/approve`, {
+      data: { reason: "Unauthorized attempt" },
+    });
+    expect([401, 403]).toContain(unauthorizedRes.status());
+    await unauthReq.dispose();
   });
 
   test('cancels and reschedules appointments through the API', async ({ page }) => {

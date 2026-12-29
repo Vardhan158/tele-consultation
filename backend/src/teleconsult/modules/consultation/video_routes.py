@@ -36,6 +36,18 @@ async def consultation_config(principal: Principal = Depends(require("consultati
     return {"ice_servers": servers}
 
 
+def _to_uuid(val: Any) -> UUID:
+    if isinstance(val, UUID):
+        return val
+    val_str = str(val or "")
+    if len(val_str) == 36:
+        try:
+            return UUID(val_str)
+        except ValueError:
+            pass
+    return UUID(bytes=hashlib.md5(val_str.encode(), usedforsecurity=False).digest())
+
+
 async def _find_video_session(db, tenant_id: str, session_id: UUID | str, patient_id: str | None = None) -> dict | None:
     s_str = str(session_id)
     query: dict[str, Any] = {"tenant_id": str(tenant_id)}
@@ -50,7 +62,7 @@ async def _find_video_session(db, tenant_id: str, session_id: UUID | str, patien
     async for doc in cursor:
         vid = doc.get("id")
         if vid:
-            computed_uuid = UUID(int=hash(str(vid)) & 0xffffffffffffffffffffffffffffffff) if len(str(vid)) != 36 else UUID(str(vid))
+            computed_uuid = _to_uuid(vid)
             if str(computed_uuid) == s_str:
                 return doc
     return None
@@ -67,7 +79,7 @@ async def consultation_status(
     video = await _find_video_session(db, principal.tenant_id, session_id, patient_id=principal.user_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video session not found")
-    v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
+    v_id = _to_uuid(video["id"])
     return VideoStatusResponse(session_id=v_id, status=video.get("status", "waiting"))
 
 
@@ -228,7 +240,7 @@ async def join_waiting_room(
         now=now,
     )
 
-    v_id = UUID(int=hash(str(video_doc["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video_doc["id"])) != 36 else UUID(str(video_doc["id"]))
+    v_id = _to_uuid(video_doc["id"])
     return VideoJoinResponse(
         session_id=v_id,
         room_id=video_doc.get("room_id", f"teleconsult-{appointment_id}"),
@@ -257,7 +269,7 @@ async def mark_connected(
         {"_id": video["_id"]},
         {"$set": {"status": "connecting", "connected_at": now_iso}}
     )
-    v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
+    v_id = _to_uuid(video["id"])
     return VideoStatusResponse(session_id=v_id, status="connecting")
 
 
@@ -313,7 +325,7 @@ async def admit_patient(
             source="video_routes",
             now=now_admit,
         )
-    v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
+    v_id = _to_uuid(video["id"])
     return VideoStatusResponse(session_id=v_id, status="in_progress")
 
 
@@ -366,7 +378,7 @@ async def complete_consultation(
         )
     # Ending the video call does NOT clinically complete the appointment;
     # completion requires authorized clinical encounter finalization.
-    v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
+    v_id = _to_uuid(video["id"])
     return VideoStatusResponse(session_id=v_id, status="completed")
 
 
@@ -386,7 +398,7 @@ async def mark_disconnected(
         {"_id": video["_id"]},
         {"$set": {"status": "disconnected", "disconnected_at": now_iso}}
     )
-    v_id = UUID(int=hash(str(video["id"])) & 0xffffffffffffffffffffffffffffffff) if len(str(video["id"])) != 36 else UUID(str(video["id"]))
+    v_id = _to_uuid(video["id"])
     return VideoStatusResponse(session_id=v_id, status="disconnected")
 
 

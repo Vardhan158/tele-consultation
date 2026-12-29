@@ -17,7 +17,7 @@ async def test_waiting_room_access_and_security() -> None:
     await mongo_database.connect()
 
     # Ensure patient user exists in test database
-    patient_id = "00000000-0000-0000-0000-000000000002"
+    patient_id = "00000000-0000-0000-0000-000000000003"
     from teleconsult.modules.identity.auth_routes import password_hash
     db = mongo_database.database()
     await db["users"].update_one(

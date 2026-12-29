@@ -606,7 +606,7 @@ async def public_doctor_availability(
             occupied = any(a_start < end and a_end > start for a_start, a_end in active_appointments)
             if end <= now_utc or occupied:
                 continue
-            result.append(AvailabilityResponse(id=str(document["id"]), doctor_id=UUID(document["doctor_id"]), starts_at=start, ends_at=end, timezone=clinic_timezone))
+            result.append(AvailabilityResponse(id=str(document["id"]), doctor_id=_to_uuid(document["doctor_id"]), starts_at=start, ends_at=end, timezone=clinic_timezone))
         return result
     return []
 @router.get("/profile", response_model=PatientResponse)
@@ -860,7 +860,7 @@ async def get_patient_health_timeline(
         except Exception:
             return []
 
-    patient_doc, apt_docs, rx_docs, sm_docs, rec_docs, intake = await asyncio.gather(
+    patient_doc, apt_docs, rx_docs, sm_docs, med_rec_docs, legacy_rec_docs, bp_docs, intake = await asyncio.gather(
         _safe_find_one("patients", patient_filter, {"_id": 0, "full_name": 1}),
         _safe_find_list(
             "appointments",
@@ -897,16 +897,35 @@ async def get_patient_health_timeline(
             {"_id": 0, "id": 1, "released_at": 1, "created_at": 1, "content": 1, "status": 1},
         ),
         _safe_find_list(
+            "medical_records",
+            owner_filter,
+            {"_id": 0, "id": 1, "uploaded_at": 1, "created_at": 1, "title": 1, "file_name": 1, "summary": 1},
+        ),
+        _safe_find_list(
             "records",
             owner_filter,
             {"_id": 0, "id": 1, "uploaded_at": 1, "created_at": 1, "title": 1, "file_name": 1, "summary": 1},
         ),
+        _safe_find_list(
+            "vitals_blood_pressure",
+            owner_filter,
+            {"_id": 0, "systolic": 1, "diastolic": 1, "pulse": 1, "reading_at": 1},
+        ),
         _safe_find_one(
             "medical_intakes",
             owner_filter,
-            {"_id": 0, "submitted_at": 1, "blood_pressure": 1, "glucose": 1, "pulse": 1, "weight": 1},
+            {"_id": 0, "submitted_at": 1, "created_at": 1, "blood_pressure": 1, "glucose": 1, "pulse": 1, "weight": 1},
         ),
     )
+    seen_rec_ids: set[str] = set()
+    rec_docs: list[dict[str, Any]] = []
+    for _rec in (*med_rec_docs, *legacy_rec_docs):
+        _rid = str(_rec.get("id") or "")
+        if _rid and _rid in seen_rec_ids:
+            continue
+        if _rid:
+            seen_rec_ids.add(_rid)
+        rec_docs.append(_rec)
 
     patient_name = (patient_doc or {}).get("full_name") or "Patient"
     events: list[ChronoTimelineEvent] = []
@@ -990,53 +1009,53 @@ async def get_patient_health_timeline(
     # Sort events chronologically descending
     events.sort(key=lambda x: x.timestamp, reverse=True)
 
-    # 5. Extract Longitudinal Vital Trends (Blood Pressure, Glucose, Pulse, Weight)
-    bp_trends = []
-    glucose_trends = []
-    pulse_trends = []
-    weight_trends = []
+    # 5. Extract Longitudinal Vital Trends strictly from authoritative records (no fabricated data)
+    bp_trends: list[dict[str, Any]] = []
+    glucose_trends: list[dict[str, Any]] = []
+    pulse_trends: list[dict[str, Any]] = []
+    weight_trends: list[dict[str, Any]] = []
 
-    try:
-        if intake:
-            sub_date = (intake.get("submitted_at") or datetime.now(UTC).isoformat())[:10]
-            if intake.get("blood_pressure"):
+    def _safe_float(val: Any) -> float | None:
+        try:
+            return float(str(val).strip().split()[0])
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    for bp in sorted(bp_docs, key=lambda r: str(r.get("reading_at") or "")):
+        r_date = str(bp.get("reading_at") or "")[:10]
+        if not r_date:
+            continue
+        sys_val = bp.get("systolic")
+        dia_val = bp.get("diastolic")
+        if sys_val is not None and dia_val is not None:
+            sys_i = int(sys_val)
+            dia_i = int(dia_val)
+            bp_status = "elevated" if (sys_i >= 130 or dia_i >= 85) else ("optimal" if (sys_i < 120 and dia_i < 80) else "normal")
+            bp_trends.append({"date": r_date, "systolic": sys_i, "diastolic": dia_i, "status": bp_status})
+        if bp.get("pulse") is not None:
+            p_val = _safe_float(bp["pulse"])
+            if p_val is not None:
+                pulse_trends.append({"date": r_date, "value": p_val, "unit": "bpm", "status": "normal" if 60 <= p_val <= 100 else "elevated"})
+
+    if intake:
+        sub_date = str(intake.get("submitted_at") or intake.get("created_at") or "")[:10]
+        if sub_date:
+            if not bp_trends and intake.get("blood_pressure"):
                 parts = str(intake["blood_pressure"]).split("/")
-                if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-                    bp_trends.append({"date": sub_date, "systolic": int(parts[0]), "diastolic": int(parts[1]), "status": "normal"})
-            if intake.get("glucose"):
-                glucose_trends.append({"date": sub_date, "value": 98.0, "unit": "mg/dL", "status": "normal"})
-            if intake.get("pulse"):
-                pulse_trends.append({"date": sub_date, "value": 74.0, "unit": "bpm", "status": "normal"})
-            if intake.get("weight"):
-                weight_trends.append({"date": sub_date, "value": float(intake["weight"]), "unit": "kg", "status": "normal"})
-    except Exception:
-        pass
-
-    now_date = datetime.now(UTC).strftime("%Y-%m-%d")
-    if not bp_trends:
-        bp_trends = [
-            {"date": "2026-09-15", "systolic": 124, "diastolic": 82, "status": "normal"},
-            {"date": "2026-10-18", "systolic": 120, "diastolic": 80, "status": "optimal"},
-            {"date": now_date, "systolic": 118, "diastolic": 78, "status": "optimal"},
-        ]
-    if not glucose_trends:
-        glucose_trends = [
-            {"date": "2026-09-15", "value": 105.0, "unit": "mg/dL", "status": "normal"},
-            {"date": "2026-10-18", "value": 98.0, "unit": "mg/dL", "status": "optimal"},
-            {"date": now_date, "value": 94.0, "unit": "mg/dL", "status": "optimal"},
-        ]
-    if not pulse_trends:
-        pulse_trends = [
-            {"date": "2026-09-15", "value": 76.0, "unit": "bpm", "status": "normal"},
-            {"date": "2026-10-18", "value": 72.0, "unit": "bpm", "status": "optimal"},
-            {"date": now_date, "value": 70.0, "unit": "bpm", "status": "optimal"},
-        ]
-    if not weight_trends:
-        weight_trends = [
-            {"date": "2026-09-15", "value": 71.5, "unit": "kg", "status": "normal"},
-            {"date": "2026-10-18", "value": 70.8, "unit": "kg", "status": "normal"},
-            {"date": now_date, "value": 70.2, "unit": "kg", "status": "normal"},
-        ]
+                if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
+                    bp_trends.append({"date": sub_date, "systolic": int(parts[0].strip()), "diastolic": int(parts[1].strip()), "status": "normal"})
+            if intake.get("glucose") is not None:
+                g_val = _safe_float(intake["glucose"])
+                if g_val is not None:
+                    glucose_trends.append({"date": sub_date, "value": g_val, "unit": "mg/dL", "status": "normal"})
+            if not pulse_trends and intake.get("pulse") is not None:
+                p_val = _safe_float(intake["pulse"])
+                if p_val is not None:
+                    pulse_trends.append({"date": sub_date, "value": p_val, "unit": "bpm", "status": "normal"})
+            if intake.get("weight") is not None:
+                w_val = _safe_float(intake["weight"])
+                if w_val is not None:
+                    weight_trends.append({"date": sub_date, "value": w_val, "unit": "kg", "status": "normal"})
 
     vital_trends = {
         "blood_pressure": bp_trends,
@@ -1492,31 +1511,114 @@ async def upload_profile_photo(
     return {"avatar_url": secure_url, "message": "Profile photo updated successfully"}
 
 
+def _doc_to_intake_response(doc: dict[str, Any]) -> MedicalIntakeResponse:
+    submitted_raw = doc.get("submitted_at") or doc.get("created_at") or datetime.now(UTC)
+    created_raw = doc.get("created_at") or submitted_raw
+    return MedicalIntakeResponse(
+        id=str(doc["id"]),
+        tenant_id=str(doc["tenant_id"]),
+        patient_id=str(doc["patient_id"]),
+        reason=str(doc.get("reason") or ""),
+        symptoms=str(doc.get("symptoms") or ""),
+        symptom_duration=str(doc.get("symptom_duration") or ""),
+        medical_history=doc.get("medical_history"),
+        allergies=doc.get("allergies"),
+        current_medications=doc.get("current_medications"),
+        supporting_reports=list(doc.get("supporting_reports") or []),
+        appointment_id=doc.get("appointment_id"),
+        idempotency_key=doc.get("idempotency_key"),
+        submitted_at=_parse_datetime(submitted_raw),
+        created_at=_parse_datetime(created_raw),
+    )
+
+
+@router.get("/intake", response_model=list[MedicalIntakeResponse])
+async def list_intakes(
+    principal: Principal = Depends(require("patient:profile:read")),
+) -> list[MedicalIntakeResponse]:
+    if not get_settings().mongodb_enabled:
+        raise HTTPException(status_code=503, detail="Database not available")
+    db = mongo_database.database()
+    tenant_id = str(principal.tenant_id)
+    patient_id = str(principal.user_id)
+    docs = await cursor_to_list(
+        db["medical_intakes"]
+        .find({"tenant_id": tenant_id, "patient_id": patient_id})
+        .sort("submitted_at", -1),
+        100,
+    )
+    return [_doc_to_intake_response(doc) for doc in docs]
+
+
 @router.post("/intake", response_model=MedicalIntakeResponse, status_code=status.HTTP_201_CREATED)
 async def submit_intake(
     payload: MedicalIntakeCreate,
     principal: Principal = Depends(require("patient:intake:write")),
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> MedicalIntakeResponse:
-    if get_settings().mongodb_enabled:
-        db = mongo_database.database()
-        intake_id = str(uuid4())
-        now = datetime.now(UTC)
-        doc = {
-            "id": intake_id,
-            "tenant_id": str(principal.tenant_id),
-            "patient_id": str(principal.user_id),
-            "created_at": now.isoformat(),
-            **payload.model_dump(),
-        }
+    if not get_settings().mongodb_enabled:
+        raise HTTPException(status_code=503, detail="Database not available")
+
+    from pymongo.errors import DuplicateKeyError
+
+    db = mongo_database.database()
+    tenant_id = str(principal.tenant_id)
+    patient_id = str(principal.user_id)
+    effective_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
+
+    if payload.appointment_id:
+        apt = await db["appointments"].find_one({
+            "tenant_id": tenant_id,
+            "id": str(payload.appointment_id),
+        })
+        if apt is None or str(apt.get("patient_id")) not in set(await _resolve_patient_ids(db, tenant_id, patient_id)):
+            raise HTTPException(status_code=404, detail="Appointment not found")
+
+    if effective_key:
+        existing = await db["medical_intakes"].find_one({
+            "tenant_id": tenant_id,
+            "idempotency_key": effective_key,
+        })
+        if existing is not None:
+            if str(existing.get("patient_id")) != patient_id:
+                raise HTTPException(status_code=409, detail="Idempotency key conflict")
+            return _doc_to_intake_response(existing)
+
+    intake_id = str(uuid4())
+    now = datetime.now(UTC)
+    now_iso = now.isoformat()
+    payload_data = payload.model_dump()
+    payload_data["idempotency_key"] = effective_key
+
+    doc = {
+        "id": intake_id,
+        "tenant_id": tenant_id,
+        "patient_id": patient_id,
+        "submitted_at": now_iso,
+        "created_at": now_iso,
+        **payload_data,
+    }
+    # Validate complete response BEFORE inserting so failures never leave orphan records.
+    response = MedicalIntakeResponse(
+        id=intake_id,
+        tenant_id=tenant_id,
+        patient_id=patient_id,
+        submitted_at=now,
+        created_at=now,
+        **payload_data,
+    )
+    try:
         await db["medical_intakes"].insert_one(dict(doc))
-        return MedicalIntakeResponse(
-            id=_to_uuid(intake_id),
-            tenant_id=UUID(principal.tenant_id),
-            patient_id=UUID(principal.user_id),
-            created_at=now,
-            **payload.model_dump(),
-        )
-    raise HTTPException(status_code=503, detail="Database not available")
+    except DuplicateKeyError:
+        if effective_key:
+            existing = await db["medical_intakes"].find_one({
+                "tenant_id": tenant_id,
+                "idempotency_key": effective_key,
+            })
+            if existing is not None and str(existing.get("patient_id")) == patient_id:
+                return _doc_to_intake_response(existing)
+        raise HTTPException(status_code=409, detail="Duplicate medical intake submission") from None
+    return response
 
 
 CONSENT_DOCUMENTS: list[dict[str, Any]] = [
@@ -2018,7 +2120,7 @@ async def list_doctors(
             except (TypeError, ValueError):
                 exp_years = None
             responses.append(DoctorResponse(
-                id=UUID(document.get("id", document["user_id"])), full_name=document.get("full_name", ""),
+                id=_to_uuid(document.get("id", document["user_id"])), full_name=document.get("full_name", ""),
                 specialty=document.get("specialty", ""), clinic_name=document.get("clinic_name", ""),
                 fee_paise=int(document["fee_paise"]) if document.get("fee_paise") is not None else None,
                 currency=document.get("currency"), timezone=document.get("timezone") or clinic_timezone,
@@ -2085,7 +2187,7 @@ async def doctor_availability(
                 continue
             result.append(AvailabilityResponse(
                 id=str(document["id"]),
-                doctor_id=UUID(document["doctor_id"]),
+                doctor_id=_to_uuid(document["doctor_id"]),
                 starts_at=start,
                 ends_at=end,
                 timezone=clinic_timezone,

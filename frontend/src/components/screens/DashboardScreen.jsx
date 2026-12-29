@@ -45,6 +45,8 @@ export default function DashboardScreen({ onNavigate }) {
   const [state, setState] = useState("loading");
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [taskError, setTaskError] = useState("");
+  const [updatingTaskIds, setUpdatingTaskIds] = useState({});
   const [emergencyModalOpen, setEmergencyModalOpen] = useState(false);
   const mountedRef = useRef(true);
 
@@ -112,10 +114,40 @@ export default function DashboardScreen({ onNavigate }) {
     loadDashboard();
   }, [loadDashboard]);
 
-  const toggleTask = (id) => {
+  const toggleTask = async (id) => {
+    if (updatingTaskIds[id]) return;
+    const target = tasks.find((t) => t.id === id);
+    if (!target) return;
+    const nextDone = !target.done;
+    const nextStatus = nextDone ? "completed" : "pending";
+    setTaskError("");
+    setUpdatingTaskIds((prev) => ({ ...prev, [id]: true }));
     setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+      prev.map((t) =>
+        t.id === id ? { ...t, done: nextDone, meta: nextStatus } : t,
+      ),
     );
+    try {
+      await supportApi.updateFollowUpStatus(id, nextStatus);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, done: target.done, meta: target.meta } : t,
+        ),
+      );
+      setTaskError(
+        err?.message || "Could not save your care plan task update. Please retry.",
+      );
+    } finally {
+      if (mountedRef.current) {
+        setUpdatingTaskIds((prev) => {
+          const copy = { ...prev };
+          delete copy[id];
+          return copy;
+        });
+      }
+    }
   };
 
   if (state === "loading") {
@@ -754,6 +786,21 @@ export default function DashboardScreen({ onNavigate }) {
               </div>
 
               {/* Interactive Tasks Checklist */}
+              {taskError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center justify-between gap-2"
+                >
+                  <span>{taskError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTaskError("")}
+                    className="text-red-700 hover:underline font-semibold shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
               <div className="space-y-2.5">
                 {tasks.map((task) => (
                   <div

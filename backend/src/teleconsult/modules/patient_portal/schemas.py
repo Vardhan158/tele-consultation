@@ -263,12 +263,17 @@ class MedicalIntakeCreate(BaseModel):
     allergies: str | None = Field(default=None, max_length=2000)
     current_medications: str | None = Field(default=None, max_length=2000)
     supporting_reports: list[str] = Field(default_factory=list, max_length=10)
+    appointment_id: str | None = Field(default=None, max_length=128)
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 class MedicalIntakeResponse(MedicalIntakeCreate):
     model_config = ConfigDict(from_attributes=True)
-    id: UUID
+    id: UUID | str
+    tenant_id: str
+    patient_id: str
     submitted_at: datetime
+    created_at: datetime | None = None
 
 
 class EmergencyContactInfo(BaseModel):

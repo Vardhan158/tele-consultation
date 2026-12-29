@@ -140,16 +140,18 @@ async def test_checkpoint13_financial_and_insurance_support_mongodb(mongodb_test
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="https://test") as supervisor_client:
         sess_sup = f"sess-sup13-{sfx}"
+        hash_val = token_hash(sess_sup)
         await db["user_sessions"].insert_one({
             "id": sess_sup,
             "tenant_id": TEST_TENANT,
             "user_id": supervisor_id,
-            "token_hash": token_hash(sess_sup),
+            "token_hash": hash_val,
             "created_at": now,
-            "expires_at": now + timedelta(hours=2),
+            "expires_at": now + timedelta(days=1),
             "last_seen_at": now,
         })
-        supervisor_client.cookies.set("teleconsult_session", sess_sup)
+        supervisor_client.cookies.set("teleconsult_session", sess_sup, domain="test")
+        supervisor_client.headers["Authorization"] = f"Bearer {sess_sup}"
 
         # A. Patient Payment Diagnostics Lookup
         pay_res = await supervisor_client.get(

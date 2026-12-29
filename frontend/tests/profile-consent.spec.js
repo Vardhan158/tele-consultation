@@ -103,12 +103,44 @@ test.describe('Kaizentrix patient profile and consent', () => {
     await expect(page.locator('div.care-card', { hasText: 'Consent activity history' }).getByText(/Withdrawn/i).first()).toBeVisible();
   });
 
-  test('medical intake UI route gap is confirmed without altering clinical workflows', async ({ page }) => {
+  test('patient medical intake workflow operates end-to-end with validation, persistence and idempotency', async ({ page }) => {
     await page.goto('/medical-intake');
-    await expect(page).toHaveURL(/\/(medical-intake|dashboard)$/);
-    await expect(page.getByRole('heading', { name: /medical intake/i })).toHaveCount(0);
-    await page.goto('/intake');
-    await expect(page.getByRole('heading', { name: /medical intake/i })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /medical intake assessment/i })).toBeVisible();
+
+    // If an existing intake exists from prior runs, click submit updated intake to reset to form
+    const updateBtn = page.getByRole('button', { name: /submit updated intake assessment/i });
+    if (await updateBtn.isVisible().catch(() => false)) {
+      await updateBtn.click();
+    }
+
+    // 1. Validation error on empty required fields
+    const submitBtn = page.getByRole('button', { name: /submit medical intake/i });
+    await expect(submitBtn).toBeVisible();
+    await submitBtn.click();
+    await expect(page.getByText(/primary reason for visit is required/i)).toBeVisible();
+    await expect(page.getByText(/current symptoms description is required/i)).toBeVisible();
+
+    // 2. Fill valid patient intake assessment
+    await page.locator('input[name="reason"]').fill('Persistent tension headache and mild fatigue');
+    await page.locator('textarea[name="symptoms"]').fill('Throbbing frontal pain, sensitivity to light, onset 3 days ago');
+    await page.locator('input[name="symptom_duration"]').fill('3 days');
+    await page.locator('input[name="medical_history"]').fill('Mild seasonal allergies');
+    await page.locator('input[name="allergies"]').fill('Penicillin');
+    await page.locator('input[name="current_medications"]').fill('Paracetamol 500mg PRN');
+
+    // 3. Submit intake and verify API integration + success state
+    const [submitRes] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/patient/intake') && r.request().method() === 'POST'),
+      submitBtn.click(),
+    ]);
+    expect([200, 201]).toContain(submitRes.status());
+    await expect(page.getByText(/your medical intake has been submitted securely/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /persistent tension headache and mild fatigue/i })).toBeVisible();
+
+    // 4. Reload page and verify persistence across page reload
+    await page.reload();
+    await expect(page.getByRole('heading', { name: /persistent tension headache and mild fatigue/i })).toBeVisible();
+    await expect(page.getByText(/throbbing frontal pain/i)).toBeVisible();
   });
 
   test('unauthenticated profile access is protected', async ({ page }) => {

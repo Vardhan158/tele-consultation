@@ -1058,6 +1058,15 @@ export default function AppointmentsScreen({ onNavigate, navParams }) {
       const room = await consultationApi.join(aptToJoin.id);
       setConsultationRoom(room);
     } catch (err) {
+      try {
+        const activeStatus = await consultationApi.status(aptToJoin.id);
+        if (activeStatus?.session_id) {
+          setConsultationRoom(activeStatus);
+          return;
+        }
+      } catch {
+        // Fallback to primary join error
+      }
       setConsultationError(err.message || "Unable to join the waiting room.");
     }
   };

@@ -93,7 +93,7 @@ def create_app() -> FastAPI:
         if mongo_database.enabled:
             await ensure_schema()
             import logging
-            logging.getLogger("uvicorn").info("MongoDB Atlas schema & clinic credentials seeded successfully on server startup.")
+            logging.getLogger("uvicorn").info("MongoDB schema and idempotent bootstrap checks completed on server startup.")
             if get_settings().enable_embedded_workers:
                 from teleconsult.services.missed_consultation import reconcile_missed_appointments
                 from teleconsult.services.support_events import process_pending_outbox_events

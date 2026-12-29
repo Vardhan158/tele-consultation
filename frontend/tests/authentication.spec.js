@@ -37,10 +37,11 @@ test.describe('Kaizentrix patient authentication', () => {
     if (!Object.values(registration).every(Boolean)) {
       blocked(test, 'E2E_REGISTRATION_* development data is not configured');
     }
+    const regEmail = `reg_test_${Date.now()}@teleconsult.local`;
     await page.goto('/register');
     await page.locator('input[name="full_name"]').fill(registration.full_name);
     await page.locator('input[name="mobile_number"]').fill(registration.mobile_number);
-    await page.locator('input[name="email"]').fill(registration.email);
+    await page.locator('input[name="email"]').fill(regEmail);
     await page.locator('input[name="password"]').fill(registration.password);
     await page.locator('input[name="confirm_password"]').fill(registration.password);
     await page.locator('input[name="terms_accepted"]').check();
@@ -56,10 +57,11 @@ test.describe('Kaizentrix patient authentication', () => {
       blocked(test, 'approved E2E registration data and OTP are not configured');
     }
     const apiBase = process.env.E2E_API_BASE_URL || 'http://127.0.0.1:8000';
+    const testEmail = `otp_test_${Date.now()}@teleconsult.local`;
     await page.goto('/register');
     await page.locator('input[name="full_name"]').fill(registration.full_name);
     await page.locator('input[name="mobile_number"]').fill(registration.mobile_number);
-    await page.locator('input[name="email"]').fill(registration.email);
+    await page.locator('input[name="email"]').fill(testEmail);
     await page.locator('input[name="password"]').fill(registration.password);
     await page.locator('input[name="confirm_password"]').fill(registration.password);
     await page.locator('input[name="terms_accepted"]').check();
@@ -91,7 +93,7 @@ test.describe('Kaizentrix patient authentication', () => {
 
     // 3. Reused OTP cannot be verified a second time
     const reuseRes = await page.request.post(`${apiBase}/auth/verify-email`, {
-      data: { email: registration.email, code: process.env.E2E_OTP },
+      data: { email: testEmail, code: process.env.E2E_OTP },
     });
     expect(reuseRes.status()).toBe(400);
   });

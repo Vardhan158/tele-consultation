@@ -7,12 +7,18 @@ from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
+from dotenv import load_dotenv
 
 from teleconsult.config.settings import get_settings
 from teleconsult.kernel.mongodb.client import mongo_database
 from teleconsult.kernel.mongodb.schema import ensure_schema
 from teleconsult.modules.identity.auth_routes import password_hash
 
+# Load the repository test configuration before deriving synthetic identity
+# constants.  Otherwise the first settings access can cache the fallback
+# tenant ("1") before .env supplies the isolated test tenant UUID.
+load_dotenv()
+get_settings.cache_clear()
 TEST_TENANT = get_settings().default_tenant_id or "1"
 TEST_ADMIN_ID = "test-clinic-admin"
 TEST_DOCTOR_ID = "51ae2a4f-3fe9-4ca0-a106-3266454e4171"
