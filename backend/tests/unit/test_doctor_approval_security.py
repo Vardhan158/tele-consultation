@@ -156,6 +156,7 @@ class SecurityFakeCollection:
 
 class SecurityFakeDb:
     def __init__(self):
+        self.name = "teleconsult_test"
         self.cols: dict[str, SecurityFakeCollection] = {}
 
     def __getitem__(self, name: str) -> SecurityFakeCollection:
@@ -593,16 +594,39 @@ async def test_seed_pending_fixtures_endpoint_security_and_production_isolation(
     from teleconsult.modules.admin import routes as admin_routes
     from starlette.requests import Request
 
-    # 1. Negative Test: Production environment blocks test fixture seeding with 404
-    monkeypatch.setattr(get_settings(), "environment", "production")
-    req_prod = Request({"type": "http", "headers": []})
-    with pytest.raises(HTTPException) as prod_exc:
-        await admin_routes.seed_pending_doctor_fixtures(req_prod)
-    assert prod_exc.value.status_code == 404
-    assert "disabled in production" in prod_exc.value.detail
+    # 1. Negative Test: Production and Staging environments block test fixture seeding with 404
+    for restricted_env in ("production", "staging"):
+        monkeypatch.setattr(get_settings(), "environment", restricted_env)
+        monkeypatch.setattr(get_settings(), "enable_test_fixture_endpoints", True)
+        req_env = Request({"type": "http", "headers": [(b"x-dev-admin-id", b"admin-super")]})
+        with pytest.raises(HTTPException) as env_exc:
+            await admin_routes.seed_pending_doctor_fixtures(req_env)
+        assert env_exc.value.status_code == 404
+        assert "disabled in production and staging" in env_exc.value.detail
 
-    # 2. Positive Test in Dev environment: Seeding inserts synthetic pending doctors
+    # 2. Negative Test: Test fixture flag disabled blocks with 403
     monkeypatch.setattr(get_settings(), "environment", "dev")
+    monkeypatch.setattr(get_settings(), "enable_test_fixture_endpoints", False)
+    req_disabled = Request({"type": "http", "headers": [(b"x-dev-admin-id", b"admin-super")]})
+    with pytest.raises(HTTPException) as flag_exc:
+        await admin_routes.seed_pending_doctor_fixtures(req_disabled)
+    assert flag_exc.value.status_code == 403
+    assert "Test fixture endpoints are disabled" in flag_exc.value.detail
+
+    # 3. Negative Test: Database name != "teleconsult_test" blocks with 403
+    monkeypatch.setattr(get_settings(), "environment", "dev")
+    monkeypatch.setattr(get_settings(), "enable_test_fixture_endpoints", True)
+    monkeypatch.setattr(sec_db, "name", "kaizentrix_care_dev")
+    req_wrong_db = Request({"type": "http", "headers": [(b"x-dev-admin-id", b"admin-super"), (b"x-dev-tenant-id", b"00000000-0000-0000-0000-000000000001")]})
+    with pytest.raises(HTTPException) as db_exc:
+        await admin_routes.seed_pending_doctor_fixtures(req_wrong_db)
+    assert db_exc.value.status_code == 403
+    assert "strictly restricted to isolated test database" in db_exc.value.detail
+
+    # 4. Positive Test: Valid test environment + enabled flag + teleconsult_test DB
+    monkeypatch.setattr(sec_db, "name", "teleconsult_test")
+    monkeypatch.setattr(get_settings(), "environment", "dev")
+    monkeypatch.setattr(get_settings(), "enable_test_fixture_endpoints", True)
     req_dev = Request({"type": "http", "headers": [(b"x-dev-admin-id", b"admin-super"), (b"x-dev-tenant-id", b"00000000-0000-0000-0000-000000000001")]})
     res = await admin_routes.seed_pending_doctor_fixtures(req_dev)
     assert res["status"] == "seeded"

@@ -1182,13 +1182,21 @@ class ToggleDoctorStatusRequest(BaseModel):
 async def seed_pending_doctor_fixtures(request: Request):
     """Seed synthetic pending doctors for Playwright and integration test suites.
 
-    Strictly disabled and inaccessible in production environments.
+    Strictly isolated: Requires test environment, ENABLE_TEST_FIXTURE_ENDPOINTS=true,
+    and database name strictly equal to 'teleconsult_test'.
     """
     settings = get_settings()
-    if settings.environment.lower() in ("prod", "production"):
+    env = settings.environment.lower()
+    if env in ("prod", "production", "staging"):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Test fixture endpoints are disabled in production environments",
+            detail="Test fixture endpoints are strictly disabled in production and staging environments",
+        )
+
+    if not settings.enable_test_fixture_endpoints:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Test fixture endpoints are disabled. Set ENABLE_TEST_FIXTURE_ENDPOINTS=true in test runner environment.",
         )
 
     principal = await _verify_admin(request)
@@ -1196,10 +1204,10 @@ async def seed_pending_doctor_fixtures(request: Request):
         raise HTTPException(status_code=503, detail="Database unavailable")
     db = mongo_database.database()
 
-    if db.name != "teleconsult_test" and settings.environment.lower() != "dev":
+    if db.name != "teleconsult_test":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Test fixture endpoints are strictly restricted to isolated test databases",
+            detail="Test fixture endpoints are strictly restricted to isolated test database 'teleconsult_test'",
         )
 
     tenant_id = str(principal.tenant_id or settings.default_tenant_id)
