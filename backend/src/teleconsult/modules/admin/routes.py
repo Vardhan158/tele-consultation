@@ -1657,8 +1657,16 @@ async def save_service(
     principal = await _verify_admin(request)
     settings = get_settings()
 
+    if not payload.name or not payload.name.strip():
+        raise HTTPException(status_code=422, detail="Service name is required.")
+    if not payload.specialty or not payload.specialty.strip():
+        raise HTTPException(status_code=422, detail="Specialty is required.")
+    if not payload.effective_date or len(payload.effective_date.strip()) != 10:
+        raise HTTPException(status_code=422, detail="Effective date must be in YYYY-MM-DD format.")
     if not payload.assigned_doctors:
         raise HTTPException(status_code=422, detail="Please assign at least one eligible clinician to this service.")
+    if not payload.appointment_types:
+        raise HTTPException(status_code=422, detail="Please select at least one applicable appointment type.")
     if payload.currency != "INR":
         raise HTTPException(status_code=422, detail="Only INR currency is currently supported.")
     if payload.duration_minutes <= 0:
@@ -2805,6 +2813,20 @@ DEFAULT_CLINIC_SETTINGS = {
     "email_alerts_new_doctor": True,
     "email_alerts_daily_summary": True,
     "email_alerts_payment_failures": True,
+    "appointment_types": [
+        "Initial Consultation",
+        "Follow-up Consultation",
+        "Urgent Consultation",
+        "Specialty Assessment",
+        "Prescription Review",
+    ],
+    "tax_config": {
+        "status": "unconfigured",
+        "tax_rate_pct": None,
+        "tax_name": None,
+        "is_configured": False,
+        "remarks": "No statutory addon tax configured for this clinic.",
+    },
 }
 
 
@@ -2839,8 +2861,9 @@ async def get_clinic_settings(request: Request) -> dict[str, Any]:
                 "email_alerts_new_doctor": doc.get("email_alerts_new_doctor", True),
                 "email_alerts_daily_summary": doc.get("email_alerts_daily_summary", True),
                 "email_alerts_payment_failures": doc.get("email_alerts_payment_failures", True),
-                "appointment_types": doc.get("appointment_types", []),
-                "visit_formats": doc.get("visit_formats", []),
+                "appointment_types": doc.get("appointment_types") or DEFAULT_CLINIC_SETTINGS["appointment_types"],
+                "visit_formats": doc.get("visit_formats", ["Video consultation", "In-person visit"]),
+                "tax_config": doc.get("tax_config") or DEFAULT_CLINIC_SETTINGS["tax_config"],
             }
     return DEFAULT_CLINIC_SETTINGS
 

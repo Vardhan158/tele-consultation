@@ -23,6 +23,7 @@ export default function ServiceFeeConfigTab() {
     assigned_doctors: [],
     appointment_types: [],
   });
+  const [taxConfig, setTaxConfig] = useState(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [doctorSearch, setDoctorSearch] = useState("");
@@ -42,6 +43,9 @@ export default function ServiceFeeConfigTab() {
               )
             : [],
         );
+        if (settingsRes?.tax_config) {
+          setTaxConfig(settingsRes.tax_config);
+        }
         let parsed = [];
         if (
           settingsRes?.appointment_types &&
@@ -593,40 +597,58 @@ export default function ServiceFeeConfigTab() {
                 </p>
               </div>
 
-              {/* Dynamic Pricing Summary Card (Requirement 1) */}
-              <div className="sm:col-span-2 rounded-xl border border-[#25836F]/20 bg-[#F0F5F7] p-4 space-y-2">
-                <div className="flex items-center justify-between text-xs font-bold text-[#162623]">
-                  <span className="flex items-center gap-1.5 text-[#25836F]">
-                    <span className="material-symbols-outlined text-sm">payments</span>
-                    Dynamic Patient Pricing Summary
-                  </span>
-                  <span className="text-[10px] text-[#577877] font-mono">
-                    Currency: {form.currency || "INR"}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px] text-[#577877]">
-                  <div>
-                    <span>Base Consultation Fee:</span>{" "}
-                    <strong className="text-[#162623]">₹{Number(form.base_fee || 0).toFixed(2)}</strong>
+              {/* Dynamic Pricing Summary Card (Requirement 1 & 5) */}
+              {(() => {
+                const baseFee = Number(form.base_fee || 0);
+                const platformFee = Number(form.platform_fee || 0);
+                const isTaxConfigured = taxConfig?.is_configured && Number(taxConfig?.tax_rate_pct || 0) > 0;
+                const taxRatePct = isTaxConfigured ? Number(taxConfig.tax_rate_pct) : 0;
+                const taxAmount = isTaxConfigured ? (baseFee + platformFee) * (taxRatePct / 100) : 0;
+                const totalPayable = baseFee + platformFee + taxAmount;
+                return (
+                  <div className="sm:col-span-2 rounded-xl border border-[#25836F]/20 bg-[#F0F5F7] p-4 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#162623]">
+                      <span className="flex items-center gap-1.5 text-[#25836F]">
+                        <span className="material-symbols-outlined text-sm">payments</span>
+                        Dynamic Patient Pricing Summary
+                      </span>
+                      <span className="text-[10px] text-[#577877] font-mono">
+                        Currency: {form.currency || "INR"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11px] text-[#577877]">
+                      <div>
+                        <span>Base Consultation Fee:</span>{" "}
+                        <strong className="text-[#162623]">₹{baseFee.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <span>Platform Convenience Fee:</span>{" "}
+                        <strong className="text-[#162623]">₹{platformFee.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <span>Applicable Tax Status:</span>{" "}
+                        {isTaxConfigured ? (
+                          <strong className="text-[#162623]">
+                            ₹{taxAmount.toFixed(2)} ({taxConfig.tax_name || "GST"} @ {taxRatePct}%)
+                          </strong>
+                        ) : (
+                          <span className="text-amber-800 font-semibold font-mono text-[10px]">
+                            Unconfigured (Not Applied)
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        <span>Doctor Fee Split:</span>{" "}
+                        <strong className="text-[#162623]">₹{baseFee.toFixed(2)}</strong>
+                      </div>
+                      <div className="col-span-2 border-t border-[#577877]/15 pt-2 mt-1 flex items-center justify-between font-bold text-xs text-[#25836F]">
+                        <span>Total Patient Payable Amount:</span>
+                        <span className="text-sm">₹{totalPayable.toFixed(2)}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <span>Platform Convenience Fee:</span>{" "}
-                    <strong className="text-[#162623]">₹{Number(form.platform_fee || 0).toFixed(2)}</strong>
-                  </div>
-                  <div>
-                    <span>Applicable Taxes (GST):</span>{" "}
-                    <strong className="text-[#162623]">₹0.00 (Included)</strong>
-                  </div>
-                  <div>
-                    <span>Doctor Fee Split:</span>{" "}
-                    <strong className="text-[#162623]">₹{Number(form.base_fee || 0).toFixed(2)}</strong>
-                  </div>
-                  <div className="col-span-2 border-t border-[#577877]/15 pt-2 mt-1 flex items-center justify-between font-bold text-xs text-[#25836F]">
-                    <span>Total Patient Payable Amount:</span>
-                    <span className="text-sm">₹{(Number(form.base_fee || 0) + Number(form.platform_fee || 0)).toFixed(2)}</span>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               <div className="sm:col-span-2 text-right space-x-2 pt-3 border-t border-[#577877]/15 mt-2">
                 <button
