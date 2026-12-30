@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { adminApi } from "../../../lib/api";
 import { useToast } from "../../common/Toast";
 
@@ -18,8 +18,50 @@ export default function DoctorManagementTab() {
   const [suspendModal, setSuspendModal] = useState(null); // { doctorId: string, doctorName: string }
   const [suspendReason, setSuspendReason] = useState("");
   const [uploadDocType, setUploadDocType] = useState("medical_council_certificate");
+  const [doctorAuditLogs, setDoctorAuditLogs] = useState([]);
 
-  const loadDoctors = useCallback(() => {
+  useEffect(() => {
+    if (selectedDoctor?.id) {
+      adminApi
+        .getDoctorAuditTimeline(selectedDoctor.id)
+        .then((logs) => setDoctorAuditLogs(Array.isArray(logs) ? logs : []))
+        .catch(() => setDoctorAuditLogs([]));
+    } else {
+      setDoctorAuditLogs([]);
+    }
+  }, [selectedDoctor?.id]);
+
+  const handleApproveDocument = async (doctorId, docId) => {
+    setActionLoading(docId);
+    try {
+      await adminApi.approveDoctorDocument(doctorId, docId, "Credential document reviewed and verified by Clinic Admin");
+      showToast("Credential document approved successfully.", "success");
+      loadDoctors();
+      const updatedLogs = await adminApi.getDoctorAuditTimeline(doctorId).catch(() => []);
+      setDoctorAuditLogs(updatedLogs || []);
+    } catch (err) {
+      showToast(err.message || "Failed to approve credential document.", "error");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleRejectDocument = async (doctorId, docId) => {
+    setActionLoading(docId);
+    try {
+      await adminApi.rejectDoctorDocument(doctorId, docId, "Credential document rejected after manual audit");
+      showToast("Credential document rejected.", "info");
+      loadDoctors();
+      const updatedLogs = await adminApi.getDoctorAuditTimeline(doctorId).catch(() => []);
+      setDoctorAuditLogs(updatedLogs || []);
+    } catch (err) {
+      showToast(err.message || "Failed to reject credential document.", "error");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const loadDoctors = () => {
     setLoading(true);
     adminApi
       .doctors()
@@ -33,11 +75,12 @@ export default function DoctorManagementTab() {
         );
       })
       .finally(() => setLoading(false));
-  }, [showToast]);
+  };
 
   useEffect(() => {
     loadDoctors();
-  }, [loadDoctors]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -660,6 +703,26 @@ export default function DoctorManagementTab() {
                           >
                             Download
                           </button>
+                          {doc.status !== "verified" && (
+                            <button
+                              type="button"
+                              disabled={actionLoading === (doc.id || doc.document_type)}
+                              onClick={() => handleApproveDocument(selectedDoctor.id, doc.id || doc.document_type)}
+                              className="rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white cursor-pointer hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              Approve
+                            </button>
+                          )}
+                          {doc.status !== "rejected" && (
+                            <button
+                              type="button"
+                              disabled={actionLoading === (doc.id || doc.document_type)}
+                              onClick={() => handleRejectDocument(selectedDoctor.id, doc.id || doc.document_type)}
+                              className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 font-semibold text-red-800 cursor-pointer hover:bg-red-100 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -811,14 +874,42 @@ export default function DoctorManagementTab() {
                   </label>
                 </div>
 
-                <div className="font-semibold text-[#162623] mt-3 mb-1">
-                  Audit History
-                </div>
-                <div className="text-[11px] text-[#577877]">
-                  Account registered on{" "}
-                  {selectedDoctor.created_at
-                    ? new Date(selectedDoctor.created_at).toLocaleString()
-                    : "System Record"}
+                <div className="border-t border-[#577877]/15 pt-3 mt-4">
+                  <div className="font-semibold text-[#162623] mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1">
+                      <span className="material-symbols-outlined text-sm text-[#25836F]">history</span>
+                      Doctor Audit History & Event Timeline
+                    </span>
+                    <span className="text-[11px] text-[#577877] font-normal">
+                      {doctorAuditLogs.length} Event(s)
+                    </span>
+                  </div>
+                  {doctorAuditLogs.length > 0 ? (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {doctorAuditLogs.map((log, lIdx) => (
+                        <div key={log.id || lIdx} className="rounded-lg bg-[#F0F5F7] p-2.5 text-[11px] text-[#577877] space-y-1 border border-[#577877]/10">
+                          <div className="flex items-center justify-between font-semibold text-[#162623]">
+                            <span className="capitalize">{log.action?.replace(".", " / ") || "Audit Event"}</span>
+                            <span className="text-[10px] text-[#577877] font-mono">
+                              {log.created_at ? new Date(log.created_at).toLocaleString() : "N/A"}
+                            </span>
+                          </div>
+                          <div>
+                            <strong>Actor:</strong> {log.actor_name || log.actor_id || "System"} ({log.actor_role || "admin"})
+                          </div>
+                          {log.metadata && Object.keys(log.metadata).length > 0 && (
+                            <div className="text-[10px] font-mono bg-white p-1.5 rounded border border-[#577877]/15 truncate">
+                              {JSON.stringify(log.metadata)}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[#577877] italic py-1">
+                      Registered on {selectedDoctor.created_at ? new Date(selectedDoctor.created_at).toLocaleString() : "System Record"}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

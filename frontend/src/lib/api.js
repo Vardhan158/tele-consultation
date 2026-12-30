@@ -1004,6 +1004,18 @@ export const adminApi = {
     apiRequest(`/admin/doctors/${id}/reverify-license`, {
       method: "POST",
     }),
+  approveDoctorDocument: (doctorId, documentId, notes = "Credential document reviewed and verified") =>
+    apiRequest(`/admin/doctors/${doctorId}/documents/${documentId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    }),
+  rejectDoctorDocument: (doctorId, documentId, notes = "Credential document rejected") =>
+    apiRequest(`/admin/doctors/${doctorId}/documents/${documentId}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    }),
+  getDoctorAuditTimeline: (doctorId) =>
+    apiRequest(`/admin/doctors/${doctorId}/audit-timeline`),
   downloadDoctorCredential: async (id, inline = false) => {
     const response = await fetch(
       `${API_BASE_URL}/doctor/${id}/credentials${inline ? "?inline=true" : ""}`,

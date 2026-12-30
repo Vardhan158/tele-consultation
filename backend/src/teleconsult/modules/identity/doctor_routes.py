@@ -788,6 +788,14 @@ async def upload_doctor_document(doctor_id: str, document_type: str, request: Re
     if len(data) > MAX_CREDENTIAL_BYTES:
         raise HTTPException(status_code=413, detail="Document file exceeds the 10 MB limit")
 
+    # Magic Byte Content Header Validation (Requirement 5)
+    if content_type == "application/pdf" and not data.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail="Corrupt or invalid PDF file header signature")
+    elif content_type == "image/png" and not data.startswith(b"\x89PNG"):
+        raise HTTPException(status_code=415, detail="Corrupt or invalid PNG file header signature")
+    elif content_type in ("image/jpeg", "image/jpg") and not data.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=415, detail="Corrupt or invalid JPEG file header signature")
+
     db = mongo_database.database()
     doctor = await db["doctors"].find_one({
         "tenant_id": settings.default_tenant_id,

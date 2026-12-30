@@ -1339,6 +1339,105 @@ async def reverify_doctor_license(doctor_id: str, request: Request) -> dict[str,
     }
 
 
+class DocumentReviewRequest(BaseModel):
+    notes: str = Field(default="Credential document reviewed and verified", min_length=3, max_length=500)
+
+
+@router.post("/doctors/{doctor_id}/documents/{document_id}/approve")
+async def approve_doctor_document(doctor_id: str, document_id: str, payload: DocumentReviewRequest, request: Request):
+    """Approve a doctor's uploaded credential document after manual review."""
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    if not settings.mongodb_enabled:
+        raise HTTPException(503, "Database unavailable")
+    db = mongo_database.database()
+    now_iso = datetime.now(UTC).isoformat()
+
+    doc = await db["doctor_credentials"].find_one({
+        "tenant_id": settings.default_tenant_id,
+        "$or": [{"id": document_id}, {"_id": document_id}],
+    })
+    if not doc:
+        raise HTTPException(404, "Credential document not found")
+
+    await db["doctor_credentials"].update_one(
+        {"tenant_id": settings.default_tenant_id, "$or": [{"id": document_id}, {"_id": document_id}]},
+        {"$set": {
+            "status": "verified",
+            "reviewed_by_user_id": str(principal.user_id),
+            "reviewed_by_name": str(principal.user_id),
+            "reviewed_at": now_iso,
+            "review_notes": payload.notes,
+        }},
+    )
+    await _audit_log(
+        principal,
+        action="doctor.document_approval",
+        resource_type="doctor",
+        resource_id=doctor_id,
+        metadata={"document_id": document_id, "notes": payload.notes, "status": "verified"},
+    )
+    return {"status": "verified", "document_id": document_id, "reviewed_at": now_iso}
+
+
+@router.post("/doctors/{doctor_id}/documents/{document_id}/reject")
+async def reject_doctor_document(doctor_id: str, document_id: str, payload: DocumentReviewRequest, request: Request):
+    """Reject a doctor's uploaded credential document after manual review."""
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    if not settings.mongodb_enabled:
+        raise HTTPException(503, "Database unavailable")
+    db = mongo_database.database()
+    now_iso = datetime.now(UTC).isoformat()
+
+    doc = await db["doctor_credentials"].find_one({
+        "tenant_id": settings.default_tenant_id,
+        "$or": [{"id": document_id}, {"_id": document_id}],
+    })
+    if not doc:
+        raise HTTPException(404, "Credential document not found")
+
+    await db["doctor_credentials"].update_one(
+        {"tenant_id": settings.default_tenant_id, "$or": [{"id": document_id}, {"_id": document_id}]},
+        {"$set": {
+            "status": "rejected",
+            "reviewed_by_user_id": str(principal.user_id),
+            "reviewed_by_name": str(principal.user_id),
+            "reviewed_at": now_iso,
+            "review_notes": payload.notes,
+        }},
+    )
+    await _audit_log(
+        principal,
+        action="doctor.document_rejection",
+        resource_type="doctor",
+        resource_id=doctor_id,
+        metadata={"document_id": document_id, "notes": payload.notes, "status": "rejected"},
+    )
+    return {"status": "rejected", "document_id": document_id, "reviewed_at": now_iso}
+
+
+@router.get("/doctors/{doctor_id}/audit-timeline")
+async def get_doctor_audit_timeline(doctor_id: str, request: Request):
+    """Retrieve full chronological audit timeline for a specific clinician."""
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    if not settings.mongodb_enabled:
+        raise HTTPException(503, "Database unavailable")
+    db = mongo_database.database()
+
+    cursor = db["audit_logs"].find({
+        "tenant_id": settings.default_tenant_id,
+        "$or": [
+            {"resource_id": doctor_id},
+            {"metadata.doctor_id": doctor_id},
+            {"actor_id": doctor_id},
+        ],
+    }).sort("created_at", -1)
+    logs = await _cursor_to_list(cursor, 100)
+    return logs
+
+
 # --- 03. Service & Fee Configuration ---
 DEFAULT_SERVICES = [
     {
