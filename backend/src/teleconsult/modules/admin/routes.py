@@ -1147,20 +1147,13 @@ async def get_doctors(
                 "active": d.get("active", False),
                 "approved_for_consultation": d.get("approved_for_consultation", False),
                 "email_verified": bool(u_info.get("verified_at")),
-                "verification_status": d.get("verification_status", "verified_active"),
-                "verification_details": d.get("verification_details") or {
-                    "status": "VERIFIED_ACTIVE",
-                    "status_label": f"Verified with {d.get('medical_council', 'State Medical Council')}",
-                    "council_code": d.get("council_code", "SMC"),
-                    "confidence_score": d.get("confidence_score", 0.95),
-                    "hpr_verified": d.get("hpr_verified", False),
-                    "hpr_id": d.get("hpr_id"),
-                    "verification_source": "NMC_STATUTORY_INDEX",
-                },
-                "council_code": d.get("council_code", "SMC"),
+                "verification_status": d.get("verification_status") or "pending_verification",
+                "verification_details": d.get("verification_details") or None,
+                "is_simulated": bool((d.get("verification_details") or {}).get("is_simulated", True)),
+                "council_code": d.get("council_code") or (d.get("verification_details") or {}).get("council_code") or "SMC",
                 "hpr_id": d.get("hpr_id"),
                 "hpr_verified": d.get("hpr_verified", False),
-                "confidence_score": d.get("confidence_score", 0.95),
+                "confidence_score": d.get("confidence_score") or (d.get("verification_details") or {}).get("confidence_score"),
                 "created_at": d.get("created_at"),
                 "documents": all_docs_by_doctor.get(u_id, []),
                 "credential_document": ({
@@ -1182,15 +1175,15 @@ class ToggleDoctorStatusRequest(BaseModel):
 async def seed_pending_doctor_fixtures(request: Request):
     """Seed synthetic pending doctors for Playwright and integration test suites.
 
-    Strictly isolated: Requires test environment, ENABLE_TEST_FIXTURE_ENDPOINTS=true,
-    and database name strictly equal to 'teleconsult_test'.
+    Strictly isolated: Requires explicit test environment allowlist ('test', 'testing', 'local_test'),
+    ENABLE_TEST_FIXTURE_ENDPOINTS=true, and database name strictly equal to 'teleconsult_test'.
     """
     settings = get_settings()
-    env = settings.environment.lower()
-    if env in ("prod", "production", "staging"):
+    env = settings.environment.lower().strip()
+    if env not in ("test", "testing", "local_test"):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Test fixture endpoints are strictly disabled in production and staging environments",
+            detail="Test fixture endpoints are strictly restricted to isolated test environments ('test', 'testing', 'local_test')",
         )
 
     if not settings.enable_test_fixture_endpoints:

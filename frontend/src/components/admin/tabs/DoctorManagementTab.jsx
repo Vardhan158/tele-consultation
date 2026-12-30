@@ -164,6 +164,10 @@ export default function DoctorManagementTab() {
     (d) => d.approval_status === "pending",
   ).length;
 
+  const approvedCount = doctors.filter(
+    (d) => d.approval_status === "approved" || d.approved_for_consultation === true,
+  ).length;
+
   return (
     <div className="space-y-6 font-sans">
       {/* Cinematic Animated Banner */}
@@ -284,7 +288,7 @@ export default function DoctorManagementTab() {
                 : "text-[#577877]"
             }`}
           >
-            Approved
+            Approved ({approvedCount})
           </button>
         </div>
       </div>
@@ -392,25 +396,45 @@ export default function DoctorManagementTab() {
               </div>
 
               {/* NMC & State Council Statutory Registry Verification Card */}
-              {selectedDoctor.verification_status === "verified_active" &&
-              selectedDoctor.verification_details?.status ===
-                "VERIFIED_ACTIVE" ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+              {selectedDoctor.verification_status === "verified_active" ||
+              selectedDoctor.verification_details?.status === "VERIFIED_ACTIVE" ? (
+                <div className={`rounded-xl p-3.5 space-y-2 border ${
+                  selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                    ? "border-amber-200 bg-amber-50/80"
+                    : "border-emerald-200 bg-emerald-50/70"
+                }`}>
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 font-bold text-emerald-950 text-xs">
-                      <span className="material-symbols-outlined text-sm text-emerald-700">
-                        verified_user
+                    <div className={`flex items-center gap-1.5 font-bold text-xs ${
+                      selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                        ? "text-amber-950"
+                        : "text-emerald-950"
+                    }`}>
+                      <span className="material-symbols-outlined text-sm">
+                        {selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                          ? "construction"
+                          : "verified_user"}
                       </span>
                       <span>
-                        Statutory Medical Council Verification (NMC / SMC /
-                        ABDM)
+                        {selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                          ? "Simulated Credential Verification (Development Sandbox)"
+                          : "Statutory Medical Council Verification (NMC / SMC / ABDM)"}
                       </span>
                     </div>
-                    <span className="rounded-full bg-emerald-200/80 px-2 py-0.5 text-[10px] font-bold text-emerald-900 uppercase">
-                      VERIFIED ACTIVE
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                        ? "bg-amber-200 text-amber-950"
+                        : "bg-emerald-200/80 text-emerald-900"
+                    }`}>
+                      {selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                        ? "SIMULATED VERIFICATION"
+                        : "VERIFIED ACTIVE"}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] text-emerald-900">
+                  <div className={`grid grid-cols-2 gap-2 text-[11px] ${
+                    selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                      ? "text-amber-950"
+                      : "text-emerald-900"
+                  }`}>
                     <div>
                       <strong>Registry Council:</strong>{" "}
                       {selectedDoctor.verification_details?.council_name ||
@@ -420,32 +444,36 @@ export default function DoctorManagementTab() {
                     </div>
                     <div>
                       <strong>Match Confidence:</strong>{" "}
-                      {Math.round(
-                        (selectedDoctor.confidence_score || 0.95) * 100,
-                      )}
-                      % (Fuzzy Identity Match)
+                      {selectedDoctor.confidence_score !== null && selectedDoctor.confidence_score !== undefined
+                        ? `${Math.round(selectedDoctor.confidence_score * 100)}% (Fuzzy Identity Match)`
+                        : selectedDoctor.verification_details?.confidence_score !== undefined
+                          ? `${Math.round(selectedDoctor.verification_details.confidence_score * 100)}% (Fuzzy Identity Match)`
+                          : "N/A (Dynamic Score Pending)"}
                     </div>
                     <div>
                       <strong>Verification Receipt:</strong>{" "}
                       <span className="font-mono text-[10px]">
-                        {selectedDoctor.verification_details
-                          ?.verification_receipt_id ||
-                          selectedDoctor.verification_details
-                            ?.verification_id ||
-                          "NMC-VERIF-DEFAULT"}
+                        {selectedDoctor.verification_details?.verification_receipt_id ||
+                          selectedDoctor.verification_details?.verification_id ||
+                          "SIMULATED-VERIF-RECEIPT"}
                       </span>
                     </div>
                     <div>
                       <strong>ABDM HPR Status:</strong>{" "}
                       {selectedDoctor.hpr_id
-                        ? `Linked (${selectedDoctor.hpr_id})`
+                        ? `${selectedDoctor.hpr_verified ? "Sandbox Linked" : "Unverified Handle"} (${selectedDoctor.hpr_id})`
                         : "Not provided"}
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-[10px] text-emerald-700 italic">
-                      Verified under India Telemedicine Practice Guidelines
-                      (2020) & NMC Act.
+                    <span className={`text-[10px] italic ${
+                      selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                        ? "text-amber-800"
+                        : "text-emerald-700"
+                    }`}>
+                      {selectedDoctor.is_simulated || selectedDoctor.verification_details?.is_simulated !== false
+                        ? "Simulated development verification. Official live NMC/KMC API connection required prior to production launch."
+                        : "Verified under India Telemedicine Practice Guidelines (2020) & NMC Act."}
                     </span>
                     <button
                       type="button"
@@ -1056,16 +1084,32 @@ export default function DoctorManagementTab() {
 
                     {/* Statutory Verification Status Badge & ABDM ID */}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {doc.verification_status === "verified_active" &&
+                      {doc.verification_status === "verified_active" ||
                       doc.verification_details?.status === "VERIFIED_ACTIVE" ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 border border-emerald-200">
-                          <span className="material-symbols-outlined text-xs text-emerald-600">
-                            verified
+                        <div className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold border ${
+                          doc.is_simulated || doc.verification_details?.is_simulated !== false
+                            ? "bg-amber-50 text-amber-900 border-amber-300"
+                            : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        }`}>
+                          <span className={`material-symbols-outlined text-xs ${
+                            doc.is_simulated || doc.verification_details?.is_simulated !== false
+                              ? "text-amber-600"
+                              : "text-emerald-600"
+                          }`}>
+                            {doc.is_simulated || doc.verification_details?.is_simulated !== false
+                              ? "construction"
+                              : "verified"}
                           </span>
                           <span>
-                            NMC / {doc.council_code || "SMC"} Verified Active (
-                            {Math.round((doc.confidence_score || 0.95) * 100)}%
-                            match)
+                            {doc.is_simulated || doc.verification_details?.is_simulated !== false
+                              ? "Simulated Verification"
+                              : "Officially Verified Active"}{" "}
+                            (NMC / {doc.council_code || "SMC"})
+                            {doc.confidence_score !== null && doc.confidence_score !== undefined
+                              ? ` — ${Math.round(doc.confidence_score * 100)}% match`
+                              : doc.verification_details?.confidence_score !== undefined
+                                ? ` — ${Math.round(doc.verification_details.confidence_score * 100)}% match`
+                                : ""}
                           </span>
                         </div>
                       ) : (
@@ -1083,7 +1127,9 @@ export default function DoctorManagementTab() {
                           <span className="material-symbols-outlined text-xs text-teal-600">
                             badge
                           </span>
-                          <span>ABDM: {doc.hpr_id}</span>
+                          <span>
+                            ABDM ({doc.hpr_verified ? "Sandbox Linked" : "Unverified Handle"}): {doc.hpr_id}
+                          </span>
                         </div>
                       )}
                       <button

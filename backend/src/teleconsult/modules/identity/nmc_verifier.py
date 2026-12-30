@@ -242,8 +242,10 @@ class DoctorVerificationResult(BaseModel):
     qualifications: list[str] = Field(default_factory=list)
     hpr_verified: bool = False
     hpr_id: str | None = None
-    verification_source: str
-    confidence_score: float
+    abdm_status: str = "unlinked"  # "official_verified" | "simulated_sandbox" | "unverified_syntax_error" | "unlinked"
+    verification_source: str = "SIMULATED_DEVELOPMENT_INDEX"
+    is_simulated: bool = True
+    confidence_score: float | None = None
     regulatory_compliance: str
     verification_receipt_id: str
     verified_at: str
@@ -480,21 +482,24 @@ class MedicalCouncilVerificationEngine:
                 ),
             )
 
-        # 4C. Confirmed Genuine Practitioner (Registration & Name match)
+        # 4C. Confirmed Practitioner Match (Simulated Development Registry)
         qualifications = registry_record.get("degrees", ["MBBS"])
         confidence = min(0.99, round(0.88 + (name_match * 0.11), 2))
-        remarks = f"Registration verified active on {council_name} roster. Degree records match {', '.join(qualifications)}."
+        remarks = f"Registration matched on simulated {council_name} development roster. Degree records match {', '.join(qualifications)}."
         
+        abdm_status = "unlinked"
         if payload.hpr_id:
             if hpr_valid:
-                remarks += f" Linked with verified Ayushman Bharat HP-ID ({formatted_hpr})."
+                abdm_status = "simulated_sandbox"
+                remarks += f" Linked with simulated Ayushman Bharat HP-ID ({formatted_hpr})."
             else:
-                remarks += f" Notice: Ayushman Bharat HP-ID '{payload.hpr_id}' is invalid (must be 14 digits or @hpr handle)."
+                abdm_status = "unverified_syntax_error"
+                remarks += f" Notice: Ayushman Bharat HP-ID '{payload.hpr_id}' is invalid."
 
         return DoctorVerificationResult(
             is_valid=True,
             status="VERIFIED_ACTIVE",
-            status_label=f"Verified Active with {council_name}",
+            status_label=f"Simulated Verification ({council_name})",
             registration_number=payload.registration_number,
             council_name=council_name,
             council_code=council_code,
@@ -503,9 +508,11 @@ class MedicalCouncilVerificationEngine:
             qualifications=qualifications,
             hpr_verified=hpr_valid,
             hpr_id=formatted_hpr,
-            verification_source="NMC_NATIONAL_MEDICAL_REGISTER",
+            abdm_status=abdm_status,
+            verification_source="SIMULATED_DEVELOPMENT_INDEX",
+            is_simulated=True,
             confidence_score=confidence,
-            regulatory_compliance="COMPLIANT: Verified in accordance with Telemedicine Practice Guidelines 2020 Clause 3.1 & NMC Act Section 31.",
+            regulatory_compliance="SIMULATED_SANDBOX: Verified against local development practitioner database.",
             verification_receipt_id=receipt_id,
             verified_at=now.isoformat(),
             remarks=remarks,

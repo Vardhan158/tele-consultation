@@ -497,15 +497,16 @@ async def seed_enterprise_defaults(db: InMemoryDatabase) -> None:
     for day_offset in range(1, 15):
         slot_date = (now + timedelta(days=day_offset)).strftime("%Y-%m-%d")
         slot_id = f"slot-{doc_id[:8]}-{day_offset}"
+        slot_start_iso = f"{slot_date}T10:00:00Z"
         await db["doctor_availability"].update_one(
-            {"tenant_id": tenant_id, "id": slot_id},
+            {"tenant_id": tenant_id, "doctor_id": doc_id, "starts_at": slot_start_iso},
             {
                 "$set": {
                     "id": slot_id,
                     "doctor_id": doc_id,
                     "tenant_id": tenant_id,
                     "date": slot_date,
-                    "starts_at": f"{slot_date}T10:00:00Z",
+                    "starts_at": slot_start_iso,
                     "ends_at": f"{slot_date}T10:30:00Z",
                     "slot_duration_minutes": 30,
                     "is_booked": False,
