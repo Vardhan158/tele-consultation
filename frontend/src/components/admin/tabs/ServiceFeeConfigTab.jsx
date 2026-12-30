@@ -42,11 +42,12 @@ export default function ServiceFeeConfigTab() {
               )
             : [],
         );
+        let parsed = [];
         if (
           settingsRes?.appointment_types &&
           Array.isArray(settingsRes.appointment_types)
         ) {
-          const parsed = settingsRes.appointment_types
+          parsed = settingsRes.appointment_types
             .flatMap((item) => {
               if (typeof item === "string")
                 return item.split(",").map((s) => s.trim());
@@ -54,10 +55,16 @@ export default function ServiceFeeConfigTab() {
               return label.split(",").map((s) => s.trim());
             })
             .filter(Boolean);
-          if (parsed.length > 0) {
-            setAppointmentTypes([...new Set(parsed)]);
-          }
         }
+        const defaultAuthTypes = [
+          "Initial Consultation",
+          "Follow-up Consultation",
+          "Urgent Consultation",
+          "Specialty Assessment",
+          "Prescription Review",
+        ];
+        const finalTypes = parsed.length > 0 ? [...new Set(parsed)] : defaultAuthTypes;
+        setAppointmentTypes(finalTypes.map((t) => t.replace("Emergency", "Urgent")));
       })
       .catch((err) => {
         showToast(err.message || "Failed to load services.", "error");
@@ -572,6 +579,52 @@ export default function ServiceFeeConfigTab() {
                       );
                     })
                   )}
+                </div>
+              </div>
+
+              {/* Express Urgent Consultation Warning Banner (Requirement 7) */}
+              <div className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-900 space-y-1">
+                <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                  <span className="material-symbols-outlined text-sm text-amber-700">warning</span>
+                  <span>Express Urgent Care & Medical Disclaimer</span>
+                </div>
+                <p>
+                  Virtual teleconsultations are strictly intended for non-emergency medical needs. For life-threatening emergencies, dial <strong>108</strong> or proceed to the nearest hospital emergency room immediately.
+                </p>
+              </div>
+
+              {/* Dynamic Pricing Summary Card (Requirement 1) */}
+              <div className="sm:col-span-2 rounded-xl border border-[#25836F]/20 bg-[#F0F5F7] p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-[#162623]">
+                  <span className="flex items-center gap-1.5 text-[#25836F]">
+                    <span className="material-symbols-outlined text-sm">payments</span>
+                    Dynamic Patient Pricing Summary
+                  </span>
+                  <span className="text-[10px] text-[#577877] font-mono">
+                    Currency: {form.currency || "INR"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[11px] text-[#577877]">
+                  <div>
+                    <span>Base Consultation Fee:</span>{" "}
+                    <strong className="text-[#162623]">₹{Number(form.base_fee || 0).toFixed(2)}</strong>
+                  </div>
+                  <div>
+                    <span>Platform Convenience Fee:</span>{" "}
+                    <strong className="text-[#162623]">₹{Number(form.platform_fee || 0).toFixed(2)}</strong>
+                  </div>
+                  <div>
+                    <span>Applicable Taxes (GST):</span>{" "}
+                    <strong className="text-[#162623]">₹0.00 (Included)</strong>
+                  </div>
+                  <div>
+                    <span>Doctor Fee Split:</span>{" "}
+                    <strong className="text-[#162623]">₹{Number(form.base_fee || 0).toFixed(2)}</strong>
+                  </div>
+                  <div className="col-span-2 border-t border-[#577877]/15 pt-2 mt-1 flex items-center justify-between font-bold text-xs text-[#25836F]">
+                    <span>Total Patient Payable Amount:</span>
+                    <span className="text-sm">₹{(Number(form.base_fee || 0) + Number(form.platform_fee || 0)).toFixed(2)}</span>
+                  </div>
                 </div>
               </div>
 

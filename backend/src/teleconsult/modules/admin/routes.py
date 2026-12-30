@@ -1656,7 +1656,35 @@ async def save_service(
 ) -> dict[str, Any]:
     principal = await _verify_admin(request)
     settings = get_settings()
+
+    if not payload.assigned_doctors:
+        raise HTTPException(status_code=422, detail="Please assign at least one eligible clinician to this service.")
+    if payload.currency != "INR":
+        raise HTTPException(status_code=422, detail="Only INR currency is currently supported.")
+    if payload.duration_minutes <= 0:
+        raise HTTPException(status_code=422, detail="Service duration must be a positive integer.")
+    if payload.base_fee < 0 or payload.platform_fee < 0:
+        raise HTTPException(status_code=422, detail="Base fee and platform fee must be non-negative.")
+
     srv_id = payload.id or f"srv-{secrets.token_hex(4)}"
+
+    if settings.mongodb_enabled:
+        db = mongo_database.database()
+        if payload.assigned_doctors and payload.appointment_types and payload.active:
+            conflict = await db["services"].find_one({
+                "tenant_id": settings.default_tenant_id,
+                "id": {"$ne": srv_id},
+                "active": True,
+                "effective_date": payload.effective_date,
+                "assigned_doctors": {"$in": payload.assigned_doctors},
+                "appointment_types": {"$in": payload.appointment_types},
+            })
+            if conflict:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Conflicting active service '{conflict.get('name')}' is already configured for assigned clinician(s) and appointment type(s) on effective date {payload.effective_date}."
+                )
+
     item = {
         "id": srv_id,
         "name": payload.name,

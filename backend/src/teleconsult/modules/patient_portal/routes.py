@@ -330,8 +330,10 @@ async def _get_cached_clinic_timezone(db: Any, tenant_id: str, default: str = "A
 
 
 async def _get_cached_active_services(db: Any, tenant_id: str) -> list[dict[str, Any]]:
+    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
     if isinstance(db, dict):
-        return await db["services"].find({"tenant_id": tenant_id, "active": True}).to_list(200)
+        raw = await db["services"].find({"tenant_id": tenant_id, "active": True}).to_list(200)
+        return [s for s in raw if str(s.get("effective_date") or "2000-01-01") <= today_str]
     cache_key = f"active_services:{tenant_id}:{id(db)}"
     cached = reference_cache.get(cache_key)
     if cached is not None:
@@ -350,10 +352,12 @@ async def _get_cached_active_services(db: Any, tenant_id: str) -> list[dict[str,
             "duration_minutes": 1,
             "assigned_doctors": 1,
             "appointment_types": 1,
+            "effective_date": 1,
         },
     ).to_list(200)
-    reference_cache.set(cache_key, services, ttl_seconds=60.0)
-    return services
+    filtered = [s for s in services if str(s.get("effective_date") or "2000-01-01") <= today_str]
+    reference_cache.set(cache_key, filtered, ttl_seconds=60.0)
+    return filtered
 
 
 @public_router.get("/doctors", response_model=list[DoctorResponse])
