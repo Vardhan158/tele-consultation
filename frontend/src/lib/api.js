@@ -1014,6 +1014,15 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ notes }),
     }),
+  revokeDoctorDocumentApproval: (doctorId, documentId, notes = "Approval revoked after administrative review") =>
+    apiRequest(`/admin/doctors/${doctorId}/documents/${documentId}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    }),
+  resubmitDoctorDocument: (doctorId, documentId) =>
+    apiRequest(`/admin/doctors/${doctorId}/documents/${documentId}/resubmit`, {
+      method: "POST",
+    }),
   getDoctorAuditTimeline: (doctorId) =>
     apiRequest(`/admin/doctors/${doctorId}/audit-timeline`),
   downloadDoctorCredential: async (id, inline = false) => {

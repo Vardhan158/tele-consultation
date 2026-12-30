@@ -19,6 +19,8 @@ export default function DoctorManagementTab() {
   const [suspendReason, setSuspendReason] = useState("");
   const [uploadDocType, setUploadDocType] = useState("medical_council_certificate");
   const [doctorAuditLogs, setDoctorAuditLogs] = useState([]);
+  const [revokeDocModal, setRevokeDocModal] = useState(null); // { doctorId: string, docId: string, docTitle: string }
+  const [revokeReason, setRevokeReason] = useState("");
 
   useEffect(() => {
     if (selectedDoctor?.id) {
@@ -56,6 +58,43 @@ export default function DoctorManagementTab() {
       setDoctorAuditLogs(updatedLogs || []);
     } catch (err) {
       showToast(err.message || "Failed to reject credential document.", "error");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleRevokeDocumentApproval = async () => {
+    if (!revokeDocModal || !revokeReason.trim()) {
+      showToast("Revocation reason is required.", "error");
+      return;
+    }
+    const { doctorId, docId } = revokeDocModal;
+    setActionLoading(docId);
+    try {
+      await adminApi.revokeDoctorDocumentApproval(doctorId, docId, revokeReason.trim());
+      showToast("Document approval revoked successfully.", "info");
+      setRevokeDocModal(null);
+      setRevokeReason("");
+      loadDoctors();
+      const updatedLogs = await adminApi.getDoctorAuditTimeline(doctorId).catch(() => []);
+      setDoctorAuditLogs(updatedLogs || []);
+    } catch (err) {
+      showToast(err.message || "Failed to revoke document approval.", "error");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleResubmitDocument = async (doctorId, docId) => {
+    setActionLoading(docId);
+    try {
+      await adminApi.resubmitDoctorDocument(doctorId, docId);
+      showToast("Document resubmitted for review.", "success");
+      loadDoctors();
+      const updatedLogs = await adminApi.getDoctorAuditTimeline(doctorId).catch(() => []);
+      setDoctorAuditLogs(updatedLogs || []);
+    } catch (err) {
+      showToast(err.message || "Failed to resubmit document for review.", "error");
     } finally {
       setActionLoading(null);
     }
@@ -647,7 +686,12 @@ export default function DoctorManagementTab() {
                             ? new Date(doc.uploaded_at).toLocaleString()
                             : "Unknown"}
                         </div>
-                        <div className="flex gap-2 pt-1">
+                        {(doc.review_notes || doc.rejection_reason || doc.revocation_reason) && (
+                          <div className="text-[10px] text-red-900 bg-white p-1.5 rounded border border-red-200">
+                            <strong>Review Notes:</strong> {doc.review_notes || doc.rejection_reason || doc.revocation_reason}
+                          </div>
+                        )}
+                        <div className="flex gap-2 pt-1 flex-wrap items-center">
                           <button
                             type="button"
                             onClick={async () => {
@@ -703,24 +747,50 @@ export default function DoctorManagementTab() {
                           >
                             Download
                           </button>
-                          {doc.status !== "verified" && (
+
+                          {/* 1. Pending Review: Display Approve & Reject buttons */}
+                          {(doc.status === "pending_verification" || doc.status === "pending_review") && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={actionLoading === (doc.id || doc.document_type)}
+                                onClick={() => handleApproveDocument(selectedDoctor.id, doc.id || doc.document_type)}
+                                className="rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white cursor-pointer hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionLoading === (doc.id || doc.document_type)}
+                                onClick={() => handleRejectDocument(selectedDoctor.id, doc.id || doc.document_type)}
+                                className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 font-semibold text-red-800 cursor-pointer hover:bg-red-100 disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+
+                          {/* 2. Approved: Hide Approve, show Revoke Approval button */}
+                          {(doc.status === "verified" || doc.status === "approved") && (
                             <button
                               type="button"
                               disabled={actionLoading === (doc.id || doc.document_type)}
-                              onClick={() => handleApproveDocument(selectedDoctor.id, doc.id || doc.document_type)}
-                              className="rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white cursor-pointer hover:bg-emerald-800 disabled:opacity-50"
+                              onClick={() => setRevokeDocModal({ doctorId: selectedDoctor.id, docId: doc.id || doc.document_type, docTitle: doc.document_title || doc.file_name })}
+                              className="rounded-lg border border-amber-400 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 cursor-pointer hover:bg-amber-100 disabled:opacity-50"
                             >
-                              Approve
+                              Revoke Approval
                             </button>
                           )}
-                          {doc.status !== "rejected" && (
+
+                          {/* 3. Rejected: Allow Resubmit for Review */}
+                          {doc.status === "rejected" && (
                             <button
                               type="button"
                               disabled={actionLoading === (doc.id || doc.document_type)}
-                              onClick={() => handleRejectDocument(selectedDoctor.id, doc.id || doc.document_type)}
-                              className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 font-semibold text-red-800 cursor-pointer hover:bg-red-100 disabled:opacity-50"
+                              onClick={() => handleResubmitDocument(selectedDoctor.id, doc.id || doc.document_type)}
+                              className="rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 font-semibold text-teal-800 cursor-pointer hover:bg-teal-100 disabled:opacity-50"
                             >
-                              Reject
+                              Resubmit for Review
                             </button>
                           )}
                         </div>
@@ -906,8 +976,8 @@ export default function DoctorManagementTab() {
                       ))}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-[#577877] italic py-1">
-                      Registered on {selectedDoctor.created_at ? new Date(selectedDoctor.created_at).toLocaleString() : "System Record"}
+                    <div className="text-[11px] text-[#577877] italic py-2 rounded-lg bg-[#F0F5F7] px-3 border border-[#577877]/15">
+                      Historical review records unavailable
                     </div>
                   )}
                 </div>
@@ -1334,6 +1404,54 @@ export default function DoctorManagementTab() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Revoke Document Approval Modal */}
+      {revokeDocModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#162623]/50 backdrop-blur-xs p-4">
+          <div className="care-card max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-[#162623] text-sm flex items-center gap-1.5 text-amber-900">
+                <span className="material-symbols-outlined text-amber-700 text-lg">gavel</span>
+                Revoke Document Approval
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRevokeDocModal(null)}
+                className="text-xs font-semibold text-[#577877] hover:underline cursor-pointer"
+              >
+                Cancel ✕
+              </button>
+            </div>
+            <p className="text-xs text-[#577877]">
+              Are you sure you want to revoke approval for <strong>{revokeDocModal.docTitle}</strong>? Please provide a mandatory administrative revocation reason.
+            </p>
+            <textarea
+              value={revokeReason}
+              onChange={(e) => setRevokeReason(e.target.value)}
+              placeholder="Enter mandatory administrative revocation reason…"
+              rows={3}
+              className="w-full rounded-xl border border-[#577877]/25 p-2.5 text-xs text-[#162623] focus:border-amber-700 focus:outline-none"
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRevokeDocModal(null)}
+                className="rounded-xl border border-[#577877]/25 px-3.5 py-1.5 text-xs font-semibold text-[#577877] hover:bg-[#F0F5F7]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!revokeReason.trim() || actionLoading === revokeDocModal.docId}
+                onClick={handleRevokeDocumentApproval}
+                className="rounded-xl bg-amber-800 px-3.5 py-1.5 text-xs font-semibold text-white shadow hover:bg-amber-900 disabled:opacity-50 cursor-pointer"
+              >
+                {actionLoading === revokeDocModal.docId ? "Revoking…" : "Confirm Revocation"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

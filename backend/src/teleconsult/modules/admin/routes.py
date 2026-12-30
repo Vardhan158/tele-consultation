@@ -1355,13 +1355,17 @@ async def approve_doctor_document(doctor_id: str, document_id: str, payload: Doc
 
     doc = await db["doctor_credentials"].find_one({
         "tenant_id": settings.default_tenant_id,
-        "$or": [{"id": document_id}, {"_id": document_id}],
+        "$or": [{"id": document_id}, {"_id": document_id}, {"document_type": document_id}],
     })
     if not doc:
         raise HTTPException(404, "Credential document not found")
 
+    if doc.get("status") in ("verified", "approved"):
+        raise HTTPException(400, detail="Credential document is already approved. Duplicate approval is rejected.")
+
+    target_doc_id = doc.get("id") or str(doc.get("_id"))
     await db["doctor_credentials"].update_one(
-        {"tenant_id": settings.default_tenant_id, "$or": [{"id": document_id}, {"_id": document_id}]},
+        {"tenant_id": settings.default_tenant_id, "$or": [{"id": target_doc_id}, {"_id": target_doc_id}]},
         {"$set": {
             "status": "verified",
             "reviewed_by_user_id": str(principal.user_id),
@@ -1375,9 +1379,9 @@ async def approve_doctor_document(doctor_id: str, document_id: str, payload: Doc
         action="doctor.document_approval",
         resource_type="doctor",
         resource_id=doctor_id,
-        metadata={"document_id": document_id, "notes": payload.notes, "status": "verified"},
+        metadata={"document_id": target_doc_id, "notes": payload.notes, "status": "verified"},
     )
-    return {"status": "verified", "document_id": document_id, "reviewed_at": now_iso}
+    return {"status": "verified", "document_id": target_doc_id, "reviewed_at": now_iso}
 
 
 @router.post("/doctors/{doctor_id}/documents/{document_id}/reject")
@@ -1392,19 +1396,21 @@ async def reject_doctor_document(doctor_id: str, document_id: str, payload: Docu
 
     doc = await db["doctor_credentials"].find_one({
         "tenant_id": settings.default_tenant_id,
-        "$or": [{"id": document_id}, {"_id": document_id}],
+        "$or": [{"id": document_id}, {"_id": document_id}, {"document_type": document_id}],
     })
     if not doc:
         raise HTTPException(404, "Credential document not found")
 
+    target_doc_id = doc.get("id") or str(doc.get("_id"))
     await db["doctor_credentials"].update_one(
-        {"tenant_id": settings.default_tenant_id, "$or": [{"id": document_id}, {"_id": document_id}]},
+        {"tenant_id": settings.default_tenant_id, "$or": [{"id": target_doc_id}, {"_id": target_doc_id}]},
         {"$set": {
             "status": "rejected",
             "reviewed_by_user_id": str(principal.user_id),
             "reviewed_by_name": str(principal.user_id),
             "reviewed_at": now_iso,
             "review_notes": payload.notes,
+            "rejection_reason": payload.notes,
         }},
     )
     await _audit_log(
@@ -1412,9 +1418,88 @@ async def reject_doctor_document(doctor_id: str, document_id: str, payload: Docu
         action="doctor.document_rejection",
         resource_type="doctor",
         resource_id=doctor_id,
-        metadata={"document_id": document_id, "notes": payload.notes, "status": "rejected"},
+        metadata={"document_id": target_doc_id, "notes": payload.notes, "status": "rejected"},
     )
-    return {"status": "rejected", "document_id": document_id, "reviewed_at": now_iso}
+    return {"status": "rejected", "document_id": target_doc_id, "reviewed_at": now_iso}
+
+
+@router.post("/doctors/{doctor_id}/documents/{document_id}/revoke")
+async def revoke_doctor_document_approval(doctor_id: str, document_id: str, payload: DocumentReviewRequest, request: Request):
+    """Revoke an approved doctor credential document with mandatory reason and confirmation."""
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    if not settings.mongodb_enabled:
+        raise HTTPException(503, "Database unavailable")
+    db = mongo_database.database()
+    now_iso = datetime.now(UTC).isoformat()
+
+    doc = await db["doctor_credentials"].find_one({
+        "tenant_id": settings.default_tenant_id,
+        "$or": [{"id": document_id}, {"_id": document_id}, {"document_type": document_id}],
+    })
+    if not doc:
+        raise HTTPException(404, "Credential document not found")
+
+    if doc.get("status") not in ("verified", "approved"):
+        raise HTTPException(400, detail="Only approved credential documents can have approval revoked.")
+
+    target_doc_id = doc.get("id") or str(doc.get("_id"))
+    await db["doctor_credentials"].update_one(
+        {"tenant_id": settings.default_tenant_id, "$or": [{"id": target_doc_id}, {"_id": target_doc_id}]},
+        {"$set": {
+            "status": "rejected",
+            "revocation_reason": payload.notes,
+            "review_notes": f"Revoked approval: {payload.notes}",
+            "revoked_by_user_id": str(principal.user_id),
+            "revoked_at": now_iso,
+        }},
+    )
+    await _audit_log(
+        principal,
+        action="doctor.document_revocation",
+        resource_type="doctor",
+        resource_id=doctor_id,
+        metadata={"document_id": target_doc_id, "revocation_reason": payload.notes, "status": "rejected"},
+    )
+    return {"status": "rejected", "document_id": target_doc_id, "revoked_at": now_iso}
+
+
+@router.post("/doctors/{doctor_id}/documents/{document_id}/resubmit")
+async def resubmit_doctor_document(doctor_id: str, document_id: str, request: Request):
+    """Resubmit a rejected doctor credential document for review."""
+    principal = await _verify_admin(request)
+    settings = get_settings()
+    if not settings.mongodb_enabled:
+        raise HTTPException(503, "Database unavailable")
+    db = mongo_database.database()
+    now_iso = datetime.now(UTC).isoformat()
+
+    doc = await db["doctor_credentials"].find_one({
+        "tenant_id": settings.default_tenant_id,
+        "$or": [{"id": document_id}, {"_id": document_id}, {"document_type": document_id}],
+    })
+    if not doc:
+        raise HTTPException(404, "Credential document not found")
+
+    if doc.get("status") not in ("rejected", "invalid"):
+        raise HTTPException(400, detail="Only rejected credential documents can be resubmitted for review.")
+
+    target_doc_id = doc.get("id") or str(doc.get("_id"))
+    await db["doctor_credentials"].update_one(
+        {"tenant_id": settings.default_tenant_id, "$or": [{"id": target_doc_id}, {"_id": target_doc_id}]},
+        {"$set": {
+            "status": "pending_verification",
+            "resubmitted_at": now_iso,
+        }},
+    )
+    await _audit_log(
+        principal,
+        action="doctor.document_resubmission",
+        resource_type="doctor",
+        resource_id=doctor_id,
+        metadata={"document_id": target_doc_id, "status": "pending_verification"},
+    )
+    return {"status": "pending_verification", "document_id": target_doc_id, "resubmitted_at": now_iso}
 
 
 @router.get("/doctors/{doctor_id}/audit-timeline")
@@ -1426,12 +1511,23 @@ async def get_doctor_audit_timeline(doctor_id: str, request: Request):
         raise HTTPException(503, "Database unavailable")
     db = mongo_database.database()
 
+    doctor = await db["doctors"].find_one({
+        "$or": [{"id": doctor_id}, {"user_id": doctor_id}, {"user_account_id": doctor_id}],
+    })
+    doc_ids = list(set(filter(None, [
+        doctor_id,
+        doctor.get("id") if doctor else None,
+        doctor.get("user_id") if doctor else None,
+        doctor.get("user_account_id") if doctor else None,
+    ])))
+
     cursor = db["audit_logs"].find({
-        "tenant_id": settings.default_tenant_id,
         "$or": [
-            {"resource_id": doctor_id},
-            {"metadata.doctor_id": doctor_id},
-            {"actor_id": doctor_id},
+            {"resource_id": {"$in": doc_ids}},
+            {"actor_id": {"$in": doc_ids}},
+            {"metadata.doctor_id": {"$in": doc_ids}},
+            {"metadata.resource_id": {"$in": doc_ids}},
+            {"metadata.target_doctor_id": {"$in": doc_ids}},
         ],
     }).sort("created_at", -1)
     logs = await _cursor_to_list(cursor, 100)
